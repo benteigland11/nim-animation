@@ -21,7 +21,7 @@
 ##     wall back: walnutBoiserie(mirror = true, sconces = true)
 ##   let spec = cafeSalonSpec()  # build via `cafeSalon(art, root())` or `set: room spec`
 import std/[macros, math, sets]
-import ./[api, forms, environment, craft, ornament_ops, craft_materials, cafecraft, bouquet, volumes]
+import ./[api, forms, environment, craft, ornament_ops, craft_materials, cafecraft, bouquet, volumes, buildings, palette]
 export forms, cafecraft, volumes
 export api except Vec3f
 export environment except Vec3f
@@ -97,6 +97,8 @@ type
     palette*: RoomPalette
     hasPalette*: bool
     wallBuilders*: array[WallSide, WallBuilder]
+    plainStreet*: bool     ## Glowing panels outside the windows, as older films had.
+    streetLamps*: float32  ## Share of rooms across the street with a lamp on, 0..1.
 
   BuiltRoom* = object
     spec*: RoomSpec
@@ -649,7 +651,7 @@ func roomSunShaftVolume*(spec: RoomSpec, density = shaftDensity, anisotropy = 0.
 proc buildRoomWall(art: var Sculpture, wSite: Mount, side: WallSide, cfg: WallConfig,
                    wallW, wallH: float32, spec: RoomSpec,
                    pal: CraftPalette, rpal: RoomPalette,
-                   stone, mortar, iron, globe: Finish) =
+                   stone, mortar, iron, globe: Finish; plainStreet: bool; streetLamps: float32) =
   let plaster = rpal.plaster
   let wainscot = rpal.wainscot
   let walnut = rpal.walnut
@@ -720,8 +722,8 @@ proc buildRoomWall(art: var Sculpture, wSite: Mount, side: WallSide, cfg: WallCo
                                  width = 0.52'f32, height = drapeH, clothFinish = drapeMat, sideSign = -1.0'f32, seed = float32(wIdx) * 2.1'f32)
         art.addDrapedArchCurtain(wSite.child("drape_R_" & $wIdx, moveBy(wx + winW * 0.58'f32, 0'f32, 0.06'f32)),
                                  width = 0.52'f32, height = drapeH, clothFinish = drapeMat, sideSign =  1.0'f32, seed = float32(wIdx) * 3.7'f32 + 1.0'f32)
-    # Automatic wide 28m distant sunlit Parisian street facade placed safely below incoming sun rays!
-    if cfg.streetBackdrop:
+    if cfg.streetBackdrop and plainStreet:
+      # Glowing panels. Only for finished films that were lit with them.
       let streetWarm = enamel(vec3(0.95, 0.86, 0.70), metal = 0.0'f32, roughness = 0.88'f32, glow = vec3(5.8, 4.7, 3.4))
       let skyGlow = enamel(vec3(0.96, 0.97, 1.0), metal = 0.0'f32, roughness = 0.95'f32, glow = vec3(11.5, 11.2, 10.6))
       let outSite = wSite.child("street_backdrop", moveBy(0'f32, 0'f32, -8.2'f32))
@@ -730,6 +732,20 @@ proc buildRoomWall(art: var Sculpture, wSite: Mount, side: WallSide, cfg: WallCo
       for sw in -5..5:
         art.put(outSite, "street_win_" & $sw, blockMesh(vec3(1.1'f32, 1.9'f32, 0.12'f32)), iron, moveBy(float32(sw) * 2.2'f32, 2.1'f32, 0.24'f32))
       art.put(wSite, "sky_haze", blockMesh(vec3(32.0'f32, 4.2'f32, 0.1'f32)), skyGlow, moveBy(0'f32, 5.4'f32, -11.5'f32))
+    elif cfg.streetBackdrop:
+      # The far side of a street, seen from a floor up and lit by the scene's own
+      # sun and sky. Its roofs stay under the sun's path into the room.
+      let outSite = wSite.child("street_backdrop", moveBy(0'f32, -3.2'f32, -8.2'f32))
+      let seed = spec.seed + uint32(ord(side) * 31)
+      for k, kind in [terrace, renderedFlats, terrace]:
+        var plan = planBuilding(kind, 9.6'f32, 3'f32, 6.2'f32 + 0.3'f32 * float32((k + ord(side)) mod 3), seed * 7 + uint32(k) + 2, streetLamps)
+        plan.roof = flatRoof
+        plan.bareRoof = true
+        # Pale paint: by day a street is brighter than the room it lights.
+        plan.tone = lerp(plan.tone, vec3(0.66, 0.61, 0.52), if k == 1: 0.95'f32 else: 0.80'f32)
+        art.putBuilding(outSite, "house_" & $k, building(plan), moveBy(9.6'f32 * float32(k - 1), 0'f32, -1.5'f32))
+      art.put(outSite, "street_road", blockMesh(vec3(60'f32, 0.2'f32, 5.6'f32)), weatheredAsphalt(), moveBy(0'f32, -0.14'f32, 4.4'f32))
+      art.put(outSite, "street_kerb", blockMesh(vec3(60'f32, 0.2'f32, 1.6'f32)), slabPaving(0.9'f32), moveBy(0'f32, -0.02'f32, 0.8'f32))
 
   of wtWalnutBoiserie, wtArchedStoneGallery:
     art.put(wSite, "plaster_core", blockMesh(vec3(wallW + 0.30'f32, wallH + 1.2'f32, 0.28'f32)),
@@ -822,7 +838,8 @@ proc buildArchitecturalRoom*(art: var Sculpture, site: Mount, spec: RoomSpec,
     else:
       art.buildRoomWall(wSite, side, spec.walls[side],
                         wallTransforms[side].span, spec.height, spec, pal, rpal,
-                        stone, mortar, iron, globe)
+                        stone, mortar, iron, globe,
+                        overrides.plainStreet or defined(sculptPristine), overrides.streetLamps)
 
   # 3. Structural Ceiling (Groin Vaults / Ribbed Dome / Coffered Walnut) + Suspended Chandelier
   var chAnchorY = spec.height

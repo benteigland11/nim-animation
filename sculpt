@@ -138,6 +138,8 @@ BRIEF_SECTIONS = {
         "## Set & Lighting (Interiors, Yards, Worlds — Avoid Cartoon/Clay Lighting)",
         "  Interior: architecturalRoom myRoom: size = (W, D, H), floor = fkInlaidMarble, wall left: frenchArchWindows(...)",
         "            set: room myRoomSpec(), sunShaft = true, practicalLights = false   # true at night",
+        "  Building: ex.art.addBuilding(root(), \"mill\", moveBy(0, 0, -14), brickWorks, wide = 16, tall = 9)",
+        "            # or renderedFlats, metalShed, terrace; lit = 0.4 at night. Yards get a ring of them by default",
         "  Yard:     set: yard size = 24.0, finish = weatheredAsphalt(), centerZ = 0.0   # or slabPaving()",
         "  Weather:  climate.clouds = 0.36 (0 clear .. 1 overcast), climate.visibility = 3200 metres.",
         "  Outdoor:  environment myWorld: climate: / ground(x, z): / atmosphere: / lights: / marks: / sound: / static: / live(t):",
@@ -698,7 +700,7 @@ architecturalRoom {safe_ident}Room:
   chandelier = true
   floor = fkInlaidMarble
   tileSize = 0.60
-  wall left:  frenchArchWindows(count = 2, drapes = true, streetBackdrop = false)
+  wall left:  frenchArchWindows(count = 2, drapes = true)
   wall back:  walnutBoiserie(mirror = true, sconces = true)
   wall right: enclosedPlaster()
   wall rear:  enclosedPlaster()
@@ -752,7 +754,7 @@ architecturalRoom {safe_ident}Cafe:
   chandelier = false
   floor = fkInlaidMarble
   tileSize = 0.60
-  wall left:  frenchArchWindows(count = 1, drapes = false, streetBackdrop = false)
+  wall left:  frenchArchWindows(count = 1, drapes = false)
   wall back:  walnutBoiserie(mirror = false, sconces = true)
   wall right: enclosedPlaster()
   wall rear:  enclosedPlaster()

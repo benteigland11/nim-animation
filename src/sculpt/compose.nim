@@ -30,13 +30,14 @@
 ##     cameras:
 ##       cut "wide", at = secs(0.0), eye = (2.4, 1.4, 2.8), aim = (0.4, 1.0, 0.4), mm = 35, fstop = 4.0
 import std/[algorithm, json, macros, math, os, osproc, strutils, tables]
-import ./[palette, scene_stage, grounded_rig, vehicle_shell, morph_plan, fracture_vfx, stagecast, livedin, realism, surface]
+import ./[palette, scene_stage, grounded_rig, vehicle_shell, morph_plan, fracture_vfx, stagecast, livedin, realism, surface, buildings]
 from ./speech import Phone, speechTrack, SpeechTrack
 from ./denoise import cinematic
 
 export palette, grounded_rig, vehicle_shell, morph_plan, cinematic
 export scene_stage except Vec3f
 export stagecast except Vec3f
+export buildings
 export livedin.neighbours, livedin.fieldStone, livedin.openCountry, livedin.putCountry, livedin.Country, livedin.unseenRoom, livedin.skyPane
 export math except sec
 export fracture_vfx except FacePosX, FaceNegX, FacePosY, FaceNegY, FacePosZ, FaceNegZ, Vec3f
@@ -549,7 +550,8 @@ proc addYardFloor*(sc: ComposedScene, size = 32.0'f32,
     ex.art.put(savedSite, "yard_floor", floorMesh, savedFinish)
     if surroundings and not savedSc.stage.pristine:
       ex.art.neighbours(savedSite.child("yard_around", moveBy(0, 0, centerZ)), clear,
-                        savedSc.stage.climate.sunDir, y)
+                        savedSc.stage.climate.sunDir, y,
+                        lit = lampsLit(savedSc.stage.climate.sunDir, savedSc.stage.climate.skyZenith, savedSc.stage.climate.sunColor))
   )
   sc
 

@@ -21,6 +21,7 @@ import std/[algorithm, macros, math, os, strutils, tables]
 import ./[api, forms, studio, cinema, director, effects, environment,
           volumes, caustics, entropy, optical_print, foley, rigid,
           room_dsl, spatial_grammar, prop_affordance, realism]
+from ./buildings import lampsLit
 import ../output/api as writer
 
 export forms, volumes, caustics, entropy, optical_print, foley, rigid,
@@ -394,8 +395,16 @@ proc addRoom*(stage: SceneStage, spec: RoomSpec, site = root(),
   ## `"chandelier"`, `"hearth"`, and `keepOuts` into `stage.anchors`, optionally attach
   ## a calibrated `roomSunShaftVolume`, and optionally inject practical point lights.
   var cachedArt: Sculpture
-  result = buildArchitecturalRoom(cachedArt, site, spec, overrides)
-  let cachedPieces = cachedArt.pieces
+  let savedStage = stage
+  proc street(): RoomOverrides =
+    ## What stands outside the windows depends on the look, which may come later.
+    result = overrides
+    if savedStage.pristine: result.plainStreet = true
+    if savedStage.hasClimate and result.streetLamps == 0:
+      result.streetLamps = lampsLit(savedStage.climate.sunDir, savedStage.climate.skyZenith, savedStage.climate.sunColor)
+  var built = street()
+  result = buildArchitecturalRoom(cachedArt, site, spec, built)
+  var cachedPieces = cachedArt.pieces
   stage.hasRoom = true
   for side in WallSide:
     if spec.walls[side].windowCount > 0:
@@ -422,6 +431,12 @@ proc addRoom*(stage: SceneStage, spec: RoomSpec, site = root(),
   let savedInjectLights = addPracticalLights
   stage.addLayer(proc(ex: var Exposure, ctx: SceneContext) =
     discard ctx
+    let now = street()
+    if now.plainStreet != built.plainStreet or now.streetLamps != built.streetLamps:
+      built = now
+      var again: Sculpture
+      discard buildArchitecturalRoom(again, site, spec, built)
+      cachedPieces = again.pieces
     for p in cachedPieces:
       ex.art.pieces.add p
     if savedInjectLights:

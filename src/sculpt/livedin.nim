@@ -6,14 +6,14 @@
 ## - `unseenRoom` surrounds the set with walls the camera never sees. They darken
 ##   the fill, colour it and leave real shadow in the corners. `skyPane` is a
 ##   window with no sun in it. Glossy surfaces reflect its bars.
-## - Outdoors, `neighbours` puts buildings and poles around a yard. `openCountry`
+## - Outdoors, `neighbours` puts `buildings` and poles around a yard. `openCountry`
 ##   is the land beyond, out to hills on the horizon, with trees, loose stones and weeds.
 ## - Worn materials change roughness where hands go, collect stains at rims and
 ##   break up regular patterns.
 ##
 ## Use at least four bounces with a room. Light has further to travel.
 import std/[math, strutils]
-import ./[api, forms, surface, cinema, realism]
+import ./[api, forms, surface, cinema, realism, buildings]
 
 type
   RoomSide* = enum
@@ -324,63 +324,76 @@ proc countryAround*(clear: float32; seed = 1'u32): Country =
   result = openCountry(clear, seed, inner = clear * 0.9'f32)
   countries.add (clear, seed, result)
 
+var poleMeshes {.threadvar.}: array[2, Mesh]
+
+proc mast(): Mesh =
+  ## A pole that tapers.
+  if poleMeshes[0] == nil:
+    poleMeshes[0] = sweep(proc(t: float32): Point[Local] = localPoint(0, 7.4'f32 * t, 0),
+      proc(t: float32): float32 = 0.125'f32 - 0.035'f32 * t, 4, 12)
+  poleMeshes[0]
+
+proc knob(): Mesh =
+  if poleMeshes[1] == nil: poleMeshes[1] = ball(0.055, 10, 6)
+  poleMeshes[1]
+
 proc neighbours*(art: var Sculpture; site: Mount; clear: float32; sunDir = vec3(0, 1, 0);
-                 floorY = 0'f32; seed = 1'u32) =
-  ## Low works buildings, poles and open country around a yard, beyond `clear`
-  ## metres from the mount. Buildings toward a low sun stay short enough to keep
-  ## their shadows off the set. Pieces are named `backdrop/...`.
+                 floorY = 0'f32; seed = 1'u32; lit = 0'f32) =
+  ## Works, flats, sheds and houses, poles and open country around a yard, beyond
+  ## `clear` metres from the mount. Buildings toward a low sun stay short enough to
+  ## keep their shadows off the set. `lit` is the share of rooms with a lamp on,
+  ## see `buildings.lampsLit`. Pieces are named `backdrop/...`.
   if not (clear > 1 and isFinite(clear) and isFinite(floorY) and isFinite(sunDir)):
     raise newException(ValueError, "Neighbours need a clear radius over a metre and finite placement")
   let ring = site.child("backdrop", moveBy(0, floorY, 0))
   func pick(i, k: int): float32 = chance(i, k, seed)
-  let walls = [enamel(vec3(0.105, 0.058, 0.043), 0, 0.92), enamel(vec3(0.20, 0.19, 0.17), 0, 0.88),
-               enamel(vec3(0.085, 0.10, 0.102), 0, 0.66), enamel(vec3(0.17, 0.142, 0.105), 0, 0.88)]
-  let trim = enamel(vec3(0.12, 0.115, 0.107), 0, 0.85)
-  let pane = enamel(vec3(0.014, 0.018, 0.022), 0, 0.09, coat = 1, coatRoughness = 0.04)
-  let shutter = enamel(vec3(0.075, 0.082, 0.084), 0.4, 0.55)
   let timber = enamel(vec3(0.075, 0.056, 0.042), 0, 0.9)
+  let cable = enamel(vec3(0.020, 0.020, 0.021), 0, 0.6)
   art.putCountry(ring, countryAround(clear, seed))
   let flat = vec3(sunDir[0], 0, sunDir[2])
   let level = length(flat)
   const count = 13
+  var fronts: array[count, tuple[turn, gap, tall: float32]]
   for i in 0..<count:
     let turn = Turn * (i.float32 + 0.55'f32 * pick(i, 0)) / count
     let away = vec3(sin(turn), 0, cos(turn))
+    let kind = [brickWorks, terrace, metalShed, renderedFlats, brickWorks][int(pick(i, 6) * 4.99'f32)]
     let deep = 7 + 5 * pick(i, 1)
     let gap = clear * (1.15'f32 + 0.75'f32 * pick(i, 2))
     let wide = min(8 + 9 * pick(i, 3), gap * 0.62'f32)
-    var tall = 4.2'f32 + 7.5'f32 * pick(i, 4) * pick(i, 5) + 0.10'f32 * (gap - clear)
+    let tall = 4.2'f32 + 7.5'f32 * pick(i, 4) * pick(i, 5) + 0.10'f32 * (gap - clear)
+    var plan = planBuilding(kind, wide, deep, tall, seed * 31 + i.uint32, lit)
     if level > 1e-3'f32 and sunDir[1] > 0 and dot(away, flat) / level > 0.55'f32:
-      tall = min(tall, max(1.6'f32, 0.8'f32 * (gap - 3) * sunDir[1] / level))
-    let block1 = ring.child("block" & $i, yaw(radians(turn)) * moveBy(0, 0, gap + deep * 0.5'f32))
-    let front = -deep * 0.5'f32
-    art.put(block1, "body", blockMesh(vec3(wide, tall, deep)), walls[int(pick(i, 6) * 3.99'f32)], moveBy(0, tall * 0.5'f32, 0))
-    art.put(block1, "plinth", blockMesh(vec3(wide + 0.12'f32, 0.9, deep + 0.12'f32)), trim, moveBy(0, 0.05, 0))
-    art.put(block1, "coping", blockMesh(vec3(wide + 0.24'f32, 0.18, deep + 0.24'f32)), trim, moveBy(0, tall + 0.09'f32, 0))
-    if tall < 3: continue
-    let bays = max(2, int(wide / 2.6'f32))
-    let gate = int(pick(i, 7) * bays.float32) mod bays
-    for storey in 0..<max(1, int((tall - 0.8'f32) / 3.1'f32)):
-      for bay in 0..<bays:
-        let x = (bay.float32 + 0.5'f32) * wide / bays.float32 - wide * 0.5'f32
-        let y = 1.95'f32 + 3.1'f32 * storey.float32
-        let tag = $storey & "_" & $bay
-        if storey == 0 and bay == gate:
-          art.put(block1, "shutter", blockMesh(vec3(2.0, 2.6, 0.06)), shutter, moveBy(x, 1.3, front - 0.05'f32))
-          for r in 0..11:
-            art.put(block1, "slat" & $r, blockMesh(vec3(2.0, 0.035, 0.04)), shutter, moveBy(x, 0.12'f32 + 0.21'f32 * r.float32, front - 0.09'f32))
-          continue
-        art.put(block1, "pane" & tag, blockMesh(vec3(1.15, 1.35, 0.03)), pane, moveBy(x, y, front - 0.01'f32))
-        art.put(block1, "sill" & tag, blockMesh(vec3(1.4, 0.09, 0.2)), trim, moveBy(x, y - 0.73'f32, front - 0.08'f32))
-        art.put(block1, "head" & tag, blockMesh(vec3(1.4, 0.16, 0.1)), trim, moveBy(x, y + 0.76'f32, front - 0.04'f32))
-        art.put(block1, "mullion" & tag, blockMesh(vec3(0.05, 1.35, 0.06)), trim, moveBy(x, y, front - 0.03'f32))
-        art.put(block1, "transom" & tag, blockMesh(vec3(1.15, 0.05, 0.06)), trim, moveBy(x, y + 0.2'f32, front - 0.03'f32))
+      let most = max(1.6'f32, 0.8'f32 * (gap - 3) * sunDir[1] / level)
+      if plan.tall + plan.roofRise > most:
+        plan.bareRoof = true
+        plan.roof = flatRoof
+        plan.tall = max(1.5'f32, min(plan.tall, most - plan.roofRise))
+    fronts[i] = (turn, gap, plan.tall)
+    art.putBuilding(ring, "block" & $i, building(plan),
+      yaw(radians(turn)) * moveBy(0, 0, gap + deep * 0.5'f32) * yaw(radians(Turn * 0.5'f32)))
   for i in 0..4:
     let turn = Turn * (i.float32 + 0.2'f32 + 0.4'f32 * pick(i, 20)) / 5
     let far = clear * 1.08'f32
-    let pole = ring.child("pole" & $i, moveBy(far * sin(turn), 0, far * cos(turn)) * yaw(radians(turn)))
-    art.put(pole, "mast", blockMesh(vec3(0.17, 7.4, 0.17)), timber, moveBy(0, 3.7, 0))
+    let foot = vec3(far * sin(turn), 0, far * cos(turn))
+    let pole = ring.child("pole" & $i, moveBy(foot[0], 0, foot[2]) * yaw(radians(turn)))
+    art.put(pole, "mast", mast(), timber)
     art.put(pole, "arm", blockMesh(vec3(1.7, 0.10, 0.10)), timber, moveBy(0, 6.9, 0))
+    for k in 0..2:
+      art.put(pole, "cup" & $k, knob(), enamel(vec3(0.30, 0.29, 0.26), 0, 0.2), moveBy(0.7'f32 * (k - 1).float32, 7.02, 0))
+    # A slack line to the nearest wall that stands taller than a shed.
+    var near = -1
+    for j, f in fronts:
+      let off = abs(f.turn - turn)
+      if f.tall > 3.4'f32 and min(off, Turn - off) < 0.5'f32 and (near < 0 or abs(fronts[near].turn - turn) > off): near = j
+    if near < 0: continue
+    let f = fronts[near]
+    let tie = vec3((f.gap - 0.05'f32) * sin(f.turn), f.tall - 0.7'f32, (f.gap - 0.05'f32) * cos(f.turn))
+    let top = foot + vec3(0, 7.05, 0)
+    if length(tie - top) < 1: continue
+    art.put(ring, "pole_line" & $i, sweep(proc(t: float32): Point[Local] =
+      let p = top * (1 - t) + tie * t
+      localPoint(p[0], p[1] - 0.18'f32 * length(tie - top) * t * (1 - t), p[2]), 0.011'f32, 24, 5), cable)
 
 func fract01(x: float32): float32 {.inline, raises: [].} = x - floor(x)
 
