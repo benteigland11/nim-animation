@@ -33,9 +33,12 @@ EXPORT = re.compile(r"^(?:(?:proc|func|template|macro|iterator|type|let|const|va
 
 PUBLIC_MATERIAL = re.compile(r"^(?:material|craftMaterial) pub ([A-Za-z]\w*):")
 
-DOMAINS = ("compose", "cast", "set", "geometry", "physics", "vfx", "camera", "sound", "verify")
+DOMAINS = ("story", "compose", "cast", "set", "geometry", "physics", "vfx", "camera", "sound", "verify")
 
 DOMAIN_STEMS = {
+    "story": {
+        "story", "screenplay", "feature", "filmmaking", "actionscore", "subtext", "effects",
+    },
     "compose": {
         "compose", "scene_stage", "director", "actionscore", "effects",
         "filmmaking", "screenplay", "feature", "motion", "api",
@@ -96,6 +99,16 @@ DOMAIN_STEMS = {
 }
 
 BRIEF_SECTIONS = {
+    "story": [
+        "## Story (Plan Beats, Pacing & Light Before Building)",
+        "  ./sculpt new beats.nim --template story   # then: ./sculpt story beats.nim",
+        "  story(title, want, obstacle, question, beats = [beat(name, seconds, see, but|so|meanwhile|andThen, ...)])",
+        "  beat: mood -1..1, tension 0..1, size wide|medium|close|insert, cut, turn, action, hold, lines, plants, pays, allows",
+        "  light(source, side = 60, height = 30, ratio = 2, warmth = 0, level = 0.5)   # side: degrees from the lens",
+        "  In the scene: plan.at(\"beat\", 0.4) | plan.amount(\"beat\", t) | climate.relight(plan.lightAt(t), eye, aim)",
+        "  After scouting: ./sculpt story beats.nim --against build/scene_scout   # does the light follow the plan?",
+        "  Craft guide: .agents/skills/write-scene/SKILL.md",
+    ],
     "compose": [
         "## Compose (Golden Path — Single Import)",
         "  import sculpt/compose",
@@ -625,7 +638,32 @@ proc runScout(scene: ComposedScene, defaultOutDir: string, lightSweep: bool) =
 """
 
 
+def story_template(scene_name):
+    return f'''## {scene_name}: what happens, for how long, in what light.
+import sculpt/story
+
+const plan* = story("{scene_name}",
+  want = "",       # What is the lead trying to get, here and now?
+  obstacle = "",   # Who or what is in the way?
+  question = "",   # What does the audience stay to find out?
+  beats = [
+    beat("normal", 2.5, "What we see before anything goes wrong.", tension = 0.1, size = wide,
+         place = "room", light = light("window", side = 75, ratio = 2, level = 0.55)),
+    beat("trouble", 1.8, "The visible thing that gets in the way.", but, mood = -0.3, tension = 0.5),
+    beat("push", 1.2, "What the lead does about it.", so, mood = -0.5, tension = 0.75, size = close),
+    beat("turn", 3.2, "The act that cannot be taken back.", so, mood = 0.3, tension = 0.9,
+         size = insert, turn = true, action = 1.8, hold = 1.0,
+         light = light("window", side = 110, ratio = 3.5, level = 0.35)),
+    beat("after", 2.8, "What is different now.", but, mood = 0.5, tension = 0.2, size = wide,
+         action = 1.0, hold = 1.4)])
+
+when isMainModule: plan.report
+'''
+
+
 def render_scene_template(template_name, scene_name):
+    if template_name == "story":
+        return story_template(scene_name)
     safe_ident = re.sub(r"[^A-Za-z0-9_]", "_", scene_name).strip("_") or "demoScene"
     if not safe_ident[0].isalpha():
         safe_ident = "scene_" + safe_ident
@@ -964,12 +1002,14 @@ def cmd_new(dest_str, template_name="interior", force=False):
     dest = Path(dest_str)
     if dest.exists() and not force:
         raise ValueError(f"Destination already exists: {dest} (pass --force to overwrite)")
+    if template_name == "story" and dest.stem in ("plan", "story"):
+        raise ValueError(f"{dest.name} would hide the plan inside it when a scene imports it. Use beats.nim")
     dest.parent.mkdir(parents=True, exist_ok=True)
     scene_name = dest.stem
     content = render_scene_template(template_name, scene_name)
     dest.write_text(content, encoding="utf-8")
     print(f"Created {template_name} scene scaffold: {dest}")
-    print(f"Next: ./sculpt inspect {dest}")
+    print(f"Next: ./sculpt {'story' if template_name == 'story' else 'inspect'} {dest}")
     return 0
 
 
@@ -1370,6 +1410,57 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
     return 0
 
 
+def cmd_story(plan_str, out=None, against=None, as_json=False):
+    plan_path = Path(plan_str)
+    if not plan_path.is_file():
+        plan_path = ROOT / plan_str
+    if not plan_path.is_file():
+        raise FileNotFoundError(f"Story plan not found: {plan_str}")
+    plan_path = plan_path.resolve()
+    with quota_safe_tempdir(prefix="sculpt-story-") as tmp:
+        binary = Path(tmp) / "plan"
+        proc = subprocess.run(["nim", "c", "--hints:off", "--warnings:off", "--path:src", "--path:.",
+                               f"--nimcache:{quota_safe_cache_dir('sculpt_story_cache')}", f"-o:{binary}",
+                               str(plan_path)], cwd=ROOT, capture_output=True, text=True)
+        if proc.returncode == 0:
+            proc = subprocess.run([str(binary), "--json"], cwd=ROOT, capture_output=True, text=True)
+    if proc.returncode != 0:
+        print((proc.stderr or proc.stdout).strip(), file=sys.stderr)
+        return 1
+    try:
+        plan = json.loads(proc.stdout)
+    except json.JSONDecodeError as err:
+        raise ValueError(f"{plan_path.name} must end with: when isMainModule: plan.report") from err
+    sys.path.insert(0, str(ROOT / "tools"))
+    import story_sheet
+    measured, missing = {}, []
+    if against:
+        if not Path(against).is_dir():
+            raise FileNotFoundError(f"Frame folder not found: {against}")
+        measured, extra, missing = story_sheet.compare(plan, against)
+        if not measured:
+            raise ValueError(f"No numbered PNG frames from this plan in {against}")
+        plan["notes"] += extra
+        plan["measured"] = measured
+        plan["unseen"] = missing
+    out_path = Path(out) if out else ROOT / "build/story" / f"{plan_path.stem}.png"
+    plan["sheet"] = str(story_sheet.draw(plan, out_path, measured))
+    if as_json:
+        print(json.dumps(plan, ensure_ascii=False, indent=2))
+    else:
+        print(f"{plan['title']}: {plan['seconds']:.1f} s, {sum(b['cut'] for b in plan['beats'])} shots")
+        for n in plan["notes"]:
+            where = f" ({n['beat']})" if n["beat"] else ""
+            print(f"  [{n['severity']}] {n['code']}{where}: {n['message']} {n['fix']}")
+        if not plan["notes"]:
+            print("  No notes.")
+        if missing:
+            print(f"  No frames for: {', '.join(missing)}")
+        print(f"  sheet: {plan['sheet']}")
+        print(f"  review frames: {','.join(map(str, plan['reviewFrames']))}")
+    return 1 if any(n["severity"] == "problem" for n in plan["notes"]) else 0
+
+
 def display(item, expanded):
     names = ", ".join(item["definitions"])
     first = next(iter(item["definitions"].values()))[0]
@@ -1414,9 +1505,15 @@ def main():
 
     p_new = commands.add_parser("new", help="Generate a compilable single-import sculpt/compose scene scaffold")
     p_new.add_argument("dest", help="Output .nim scene path")
-    p_new.add_argument("--template", choices=["interior", "character", "transformer", "destruction", "outdoor"],
+    p_new.add_argument("--template", choices=["interior", "character", "transformer", "destruction", "outdoor", "story"],
                        default="interior")
     p_new.add_argument("--force", action="store_true", help="Overwrite destination if it exists")
+
+    p_story = commands.add_parser("story", help="Check a story plan's beats, pacing and light, and draw it to scale")
+    p_story.add_argument("plan", help="Nim file that ends with: when isMainModule: plan.report")
+    p_story.add_argument("--against", default=None, help="Folder of rendered frames to compare with the planned light")
+    p_story.add_argument("--out", default=None, help="Timing sheet PNG (default: build/story/<plan>.png)")
+    p_story.add_argument("--json", action="store_true")
 
     p_inspect = commands.add_parser("inspect", help="Compile-check, run --inspect preflight audit, and optionally validate audio")
     p_inspect.add_argument("scene", help="Path to scene .nim file")
@@ -1459,6 +1556,8 @@ def main():
         return cmd_brief(args.domain)
     if args.command == "new":
         return cmd_new(args.dest, template_name=args.template, force=args.force)
+    if args.command == "story":
+        return cmd_story(args.plan, out=args.out, against=args.against, as_json=args.json)
     if args.command == "inspect":
         return cmd_inspect(args.scene, frames=args.frames, audio_path=args.audio, as_json=args.json)
     if args.command == "audio-check":

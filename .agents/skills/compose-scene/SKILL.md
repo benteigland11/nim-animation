@@ -5,6 +5,8 @@ description: Progressive-disclosure workflow for creating, staging, lighting, an
 
 # Composing 3D Scenes in `nim_animation` (`sculpt/compose`)
 
+If the shot tells a story, plan its beats, pacing and light first with the [write-scene](../write-scene/SKILL.md) skill and `./sculpt story`.
+
 Start every new multi-domain scene or prototype with **ONE import** (`import sculpt/compose`) and the **`composeScene`** macro. For locked production film-channel shots, promote to `import sculpt/production` with `-d:sculptProduction` (`./sculpt list --channel production`).
 
 ## Fast CLI Loop (Discover -> Scaffold -> Inspect -> Scout -> Sheet -> Audio)
@@ -67,13 +69,19 @@ Work from top to bottom—only drop down a level when a shot genuinely needs tig
 
 ## Photorealistic Lighting Checklist (Avoid Cartoon/Clay Lighting)
 
-Cartoon or clay-like renders almost always come from flat lighting, uniform skies, uncalibrated sRGB albedos, or missing bounces. Enforce these five rules on every scene:
+Cartoon or clay-like renders almost always come from flat lighting, uniform skies, uncalibrated sRGB albedos, or missing bounces. Enforce these six rules on every scene:
 
 1. **Motivated raking key + real shadow contrast (never flat frontal light):** Aim the sun/key at a low-to-mid grazing or side-back angle (**12°–35° elevation, 45°–125° off camera axis**) so forms carve 3D relief with real shadow troughs instead of flat headlamp illumination.
 2. **Give specular surfaces real contrast to reflect:** Glossy paint, glass, metal, and wet tarmac read as clay under a uniform sky. Use high-contrast sky/horizon gradients (`automotiveDaylightSky`, `daylight`, `nightSky`, or `lookIndustrialYard` / `lookGoldenHourSalon`) plus off-camera `stripSoftbox` / window reflection cards (**positioned outside the camera frustum**) so curved bevels catch crisp highlight ribbons.
 3. **Never type sRGB numbers into linear RGB albedos:** Linear diffuse values `> 0.65` glow like cartoon cel-shading and wash out shadow contact. Always use `sculpt/palette` (`srgb(...)`, `hexColor(...)`, `enamelHex(...)`, `paintMarkIVRed()`, `rawConcrete()`, `weatheredAsphalt()`).
 4. **Physical camera & filmic response (`fmAgX`, calibrated bounces & micro-finish):** Use `fmAgX` filmic tone mapping, `>= 2` light bounces (`illuminate(..., bounces >= 2)` or `climate.bounces >= 2`), subtle optical finish (`bloom ~ 0.04–0.08`, `halation ~ 0.01`, `grain ~ 0.012`), beveled edges (`assemblyPlate`, `bevel > 0`), and `meter` (`stopsTo`) to verify exposure instead of guessing.
-5. **Verify lighting & reflections with `./sculpt inspect` + `./sculpt sheet`** before committing to a full render — check for light-card frustum intrusions, blown-out albedos, flat shadow contrast, and opaque dust volumes (`opticalDepth` `tau` in `0.2..0.7`).
+5. **Put the set in a room and make it used (`import sculpt/livedin`):** An object lit evenly from an open sky looks like a video game however many samples you give it. `unseenRoom` adds walls the camera never sees, and `skyPane` adds an offscreen window. In the module's test the same post under the same sun goes from about 2:1 shadow contrast to about 35:1. Use at least 4 bounces, and leave the sun's side open. Then break up what is too perfect:
+   - Vary **roughness** before colour. Hands, cloths and dust change how a surface shines.
+   - Put wear where it would happen: rims, front edges, corners, under objects.
+   - Bend regular patterns with noise, and make each repeat slightly different in size, angle and tone.
+   - Give materials real structure at the scale of the shot, such as rings and pores in wood or crazing in glaze.
+   - Suspect the material before the sample count. If 12 and 256 denoised samples show the same texture, more samples will not help.
+6. **Verify lighting & reflections with `./sculpt inspect` + `./sculpt sheet`** before committing to a full render — check for light-card frustum intrusions, blown-out albedos, flat shadow contrast, and opaque dust volumes (`opticalDepth` `tau` in `0.2..0.7`).
 
 ---
 

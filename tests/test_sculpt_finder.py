@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 finder = runpy.run_path(str(ROOT / "sculpt"))
+# Found through world/CATALOG.md, which a public checkout does not include.
+FILM_ONLY = {"Vale's office", "addValesOffice"}
 
 
 def cli(*args, status=0):
@@ -54,6 +56,12 @@ class FinderTests(unittest.TestCase):
         topics = finder["catalog"]()
         for query, expected in [
             ("final render preset", "final-render"),
+            ("story pacing", "story-plan"),
+            ("scene feels rushed", "story-plan"),
+            ("motivated light", "story-plan"),
+            ("hold before cutting", "story-plan"),
+            ("looks like a video game", "lived-in"),
+            ("room bounce light", "lived-in"),
             ("ceramic stoneware", "interior"),
             ("street outside window", "shopfront"),
             ("shelf props", "shelf-plan"),
@@ -168,6 +176,7 @@ class FinderTests(unittest.TestCase):
             ("ground height", "terrain"),
             ("color grading", "grade"),
         ]:
+            if query in FILM_ONLY and not finder["FILM_GUIDE"].exists(): continue
             with self.subTest(query=query):
                 hits = finder["find"](topics, query, 1)
                 self.assertEqual([t.name for t in hits], [expected])
@@ -187,6 +196,7 @@ class FinderTests(unittest.TestCase):
         for symbol, module in [("enableCache", "sculpt/dynamics"), ("meshLights", "sculpt/studio"),
                                ("addValesOffice", "world/api"), ("take", "sculpt/director"),
                                ("Take", "sculpt/director"), ("ContactResult", "sculpt/contacts")]:
+            if symbol in FILM_ONLY and not finder["FILM_GUIDE"].exists(): continue
             hit = finder["lookup"](topics, symbol)[0].describe(symbol)
             self.assertEqual(hit["import"], "import " + module)
             self.assertEqual(list(hit["definitions"]), [symbol])
@@ -226,6 +236,29 @@ class FinderTests(unittest.TestCase):
         line = (ROOT / hit["example"]).read_text().splitlines()[hit["line"] - 1]
         self.assertIn("perturbNormal(", line)
 
+    def test_story_frames_are_checked_against_the_plan(self):
+        from PIL import Image
+        sys.path.insert(0, str(ROOT / "tools"))
+        import story_sheet
+        beat = lambda name, start, level, warmth: {
+            "name": name, "start": start, "seconds": 1.0, "light": {"level": level, "warmth": warmth}}
+        plan = {"fps": 24, "beats": [beat("day", 0, 0.7, 0.0), beat("lamp", 1, 0.3, 0.6), beat("unseen", 2, 0.3, 0.6)]}
+        with tempfile.TemporaryDirectory() as tmp:
+            def frames(day, lamp):
+                Image.new("RGB", (32, 18), day).save(Path(tmp) / "frame_0004.png")
+                Image.new("RGB", (32, 18), lamp).save(Path(tmp) / "frame_0030.png")
+                return story_sheet.compare(plan, tmp)
+            _, notes, missing = frames((190, 190, 190), (90, 60, 30))
+            self.assertEqual((notes, missing), ([], ["unseen"]))
+            _, notes, _ = frames((90, 90, 90), (150, 150, 190))
+            self.assertEqual([n["code"] for n in notes], ["LIGHT_MISSED"] * 2)
+
+    def test_story_scaffold_avoids_a_name_its_scene_cannot_import(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIn("beats.nim", cli("new", f"{tmp}/plan.nim", "--template", "story", status=1).stderr)
+            cli("new", f"{tmp}/beats.nim", "--template", "story")
+            self.assertIn("plan.report", (Path(tmp) / "beats.nim").read_text())
+
     def test_unknown_and_invalid_commands(self):
         self.assertEqual(json.loads(cli("find", "qzxnovalue", "--json", status=1).stdout), [])
         self.assertIn("No match", cli("show", "rack", status=1).stderr)
@@ -235,11 +268,13 @@ class FinderTests(unittest.TestCase):
     def test_stale_entry_does_not_disable_search(self):
         catalog = finder["catalog"]
         row = next(s for s in finder["GUIDE"].read_text().splitlines() if s.startswith("| [contacts]"))
-        with tempfile.TemporaryDirectory() as tmp:
-            guide = Path(tmp) / "test.md"
+        # The finder reports project-relative paths and reads both guides.
+        # Keep this single-catalog fixture isolated from the live world catalog.
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            guide = Path(tmp) / "SCULPT.md"
             broken = row.replace("[contacts]", "[broken]").replace("`auditContacts`", "`missingSymbol`")
             guide.write_text("\n".join([row, broken, row]))
-            with patch.dict(catalog.__globals__, GUIDE=guide):
+            with patch.dict(catalog.__globals__, GUIDE=guide, FILM_GUIDE=guide.with_name("CATALOG.md")):
                 with self.assertRaisesRegex(ValueError, "missingSymbol"):
                     catalog()
                 warnings = io.StringIO()

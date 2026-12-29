@@ -11,9 +11,11 @@ Every frame here was built and rendered by this engine. The geometry, motion, ma
 
 ## What it does
 
+- **Story before pixels.** Plan beats, pacing and light, get an editor's notes, then drive the cuts and the sun from the same plan.
 - **One clock.** Picture, physics, acting and sound share a 48 kHz integer timeline. A contact in the simulation can trigger a camera cut and an impact sound on the same sample.
 - **People.** Actors walk, reach, balance and speak. Faces, hair, tailored clothing and hands are procedural or fitted from open meshes.
 - **Machines and materials.** Build transforming rigs, hydraulics, class-A car bodies, cloth, sand, water, glass and fracture.
+- **Places that feel used.** Surround a set with unseen walls, and give wood, glaze and paint a history.
 - **Path tracing.** Render on the CPU with Embree or on the GPU, then denoise with Open Image Denoise.
 - **Checks before pixels.** Audits catch clipping, floating feet, bad framing and implausible motion before a render starts.
 - **Searchable techniques.** `./sculpt find` looks up hundreds of techniques by the problem you have. Nearly all link to a test.
@@ -51,9 +53,23 @@ let shot = composeScene("fresh_pour"):
 
 Continue with the [authoring guide](examples/sculpt/AUTHORING.md), the [technique catalog](docs/SCULPT.md) or the [starter](examples/sculpt/starter.nim).
 
+## Tell a story
+
+Every scene starts with someone who wants something. Plan it first:
+
+```sh
+./sculpt new beats.nim --template story
+./sculpt story beats.nim                             # notes on cause, timing, rhythm and light
+./sculpt story beats.nim --against build/frames      # does the picture match the plan?
+```
+
+[![A timing sheet for Chipped, with shots, light, tension and frames drawn to scale](docs/gallery/chipped-plan.jpg)](examples/chipped/README.md)
+
+This is the sheet for [Chipped](examples/chipped/README.md), a 22-second film about a mug that hides its broken rim.
+
 ## Work with an agent
 
-The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.md) sets the working habits. The [compose-scene skill](.agents/skills/compose-scene/SKILL.md) covers the loop from first sketch to final render. `find`, `list`, `show` and `inspect` accept `--json`.
+The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.md) sets the working habits. The [write-scene skill](.agents/skills/write-scene/SKILL.md) covers story, pacing and light. The [compose-scene skill](.agents/skills/compose-scene/SKILL.md) covers the loop from first sketch to final render. `find`, `list`, `show` and `inspect` accept `--json`.
 
 ## Find your way around
 
@@ -69,6 +85,7 @@ The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.
 
 ### Shots to read first
 
+- [Chipped](examples/chipped/README.md) tells a complete story with one mug, one shelf and no people.
 - [Breakwater](examples/breakwater/README.md) turns a six-wheel fire truck into a robot.
 - [Corner Exit](examples/ford_gt/RACE.md) takes a sports car through a transformation in one shot.
 - [Vale's office](examples/office/README.md) directs two actors around a shared cup.

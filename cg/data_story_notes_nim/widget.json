@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "data-story-notes-nim",
+    "name": "Story Notes",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "story",
+      "pacing",
+      "film",
+      "editing",
+      "lighting"
+    ]
+  },
+  "description": "Plan a scene as timed beats and get an editor's notes on cause and effect, setups and payoffs, reading and speaking time, holds, cutting rhythm, tension and story-driven light. Runs at compile time with caller-supplied limits.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}
