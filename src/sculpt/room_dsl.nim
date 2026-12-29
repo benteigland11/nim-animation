@@ -309,6 +309,22 @@ func cinemaLookClimate*(kind: CinemaLookKind, windowSide = wsLeft): EnvClimate =
     result.extinction = vec3(0.005, 0.005, 0.005)
     result.hazeStart = 2.2'f32
 
+  # Haze lifts every shadow and a hot orange sun erases surface colour. Keep the
+  # air almost clear and expose for the sunlit surfaces.
+  when not defined(sculptPristine):
+    result.extinction = result.extinction * 0.1'f32
+    case kind
+    of clGoldenHourAtelier:
+      result.sunColor = vec3(38.0, 28.0, 18.5)
+      result.sunKelvin = 4700.0'f32
+      result.skyHorizon = vec3(6.0, 5.6, 5.4)
+      result.exposure = 0.36'f32
+    of clMorningWindowSun:
+      result.sunColor = vec3(36.0, 29.5, 22.5)
+      result.sunKelvin = 5200.0'f32
+      result.exposure = 0.40'f32
+    of clCandlelitSalon, clOvercastGallery: discard
+
 proc applyCinemaLook*[M, S](env: WorldEnvironment[M, S], kind: CinemaLookKind,
                             windowSide = wsLeft) =
   ## One-line director lookdev helper: applies physically calibrated `cinemaLookClimate`
@@ -595,7 +611,9 @@ func roomAnchors*(spec: RoomSpec, site: Mount = root()): BuiltRoom =
   else:
     result.chandelierAnchor = site.worldPoint(localPoint(0'f32, chCeilingY, 0'f32)).rawVec3
 
-func roomSunShaftVolume*(spec: RoomSpec, density = 0.035'f32, anisotropy = 0.62'f32,
+const shaftDensity = when defined(sculptPristine): 0.035'f32 else: 0.006'f32
+
+func roomSunShaftVolume*(spec: RoomSpec, density = shaftDensity, anisotropy = 0.62'f32,
                          site: Mount = root()): HeterogeneousVolume =
   ## One-line calibrated interior sunlit dust-shaft `HeterogeneousVolume` bounded to `spec`.
   ## Pairs with open `wtFrenchArchWindows` and `cinemaLookClimate` to carve physical

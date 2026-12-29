@@ -156,6 +156,28 @@ dualSurface paletteAsphaltWet:
   coat = clamp(0.52 + 0.46 * puddle, 0.40, 0.98)
   coatRoughness = clamp(0.14 * (1.0 - 0.85 * puddle) + 0.015, 0.015, 0.18)
 
+dualSurface paletteOak:
+  # param0..2 pick the axis the grain runs along.
+  let along = x * param0 + y * param1 + z * param2
+  let a = x * (1.0 - param0) + y * param0
+  let b = z * (1.0 - param2) + y * param2
+  let plank = floor(a / 0.14)
+  let edge = a / 0.14 - plank
+  let seam = 1.0 - ease(0.004, 0.014, min(edge, 1.0 - edge))
+  let own = noise(17.3 * plank, 3.1, 7.7)
+  let bend = noise(1.6 * along + 9.0 * own, 6.0 * a, 6.0 * b) + 0.35 * noise(6.0 * along, 19.0 * a, 19.0 * b)
+  let rings = 0.5 + 0.5 * sin((70.0 + 60.0 * own) * (a + 0.6 * b) + 5.5 * bend + 20.0 * own)
+  let fibre = noise(9.0 * along, 420.0 * a, 420.0 * b)
+  let pore = ease(0.35, 0.80, noise(24.0 * along, 700.0 * a, 700.0 * b)) * (1.0 - ease(0.001, 0.004, pixelSpan))
+  let board = 0.8 * own + 0.4 * noise(0.7 * along, 3.0 * a, 3.0 * b)
+  let shade = (0.84 + 0.20 * rings + 0.12 * fibre + 0.20 * board - 0.38 * pore) * (1.0 - 0.72 * seam)
+  red = red * shade
+  green = green * shade * (0.96 + 0.05 * rings)
+  blue = blue * shade * (0.90 + 0.10 * rings)
+  roughness = clamp(roughness + 0.10 * (1.0 - rings) + 0.18 * pore + 0.09 * board, 0.12, 1.0)
+  coat = coat * (1.0 - 0.55 * pore)
+  coatRoughness = clamp(coatRoughness + 0.12 * ease(0.0, 0.6, noise(8.0 * x, 8.0 * y, 8.0 * z)), 0.02, 1.0)
+
 # ---------------------------------------------------------------------------
 # 3. Breakwater-Calibrated Automotive & Industrial Paints
 # ---------------------------------------------------------------------------
@@ -304,15 +326,21 @@ func wetAsphalt*(): Finish =
     coatRoughness = 0.045'f32,
   ).withSurface(paletteAsphaltWet)
 
-func warmOak*(): Finish =
-  ## Warm satin-oiled architectural oak timber in calibrated linear RGB.
-  enamel(
+func warmOak*(grain = 0): Finish =
+  ## Warm satin-oiled oak with growth rings and pores. `grain` is the local axis
+  ## the boards run along: 0 for X, 1 for Y (legs, posts), 2 for Z.
+  if grain notin 0..2: raise newException(ValueError, "Oak grain runs along axis 0, 1 or 2")
+  result = enamel(
     vec3(0.185'f32, 0.105'f32, 0.048'f32),
     metal = 0.0'f32,
     roughness = 0.44'f32,
     coat = 0.28'f32,
     coatRoughness = 0.18'f32,
   )
+  when not defined(sculptPristine):
+    var axis = [0'f32, 0'f32, 0'f32, 0'f32]
+    axis[grain] = 1
+    result = result.withSurface(paletteOak, axis)
 
 func plasterWall*(): Finish =
   ## Warm matte lime plaster interior wall calibrated to avoid white highlight clipping.

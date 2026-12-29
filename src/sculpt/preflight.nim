@@ -9,6 +9,8 @@
 ## 5. Lighting & albedo realism (`CARTOON_ALBEDO_HIGH`, `FLAT_FRONTAL_KEY`, `LINEAR_TONEMAP_WARN`).
 ## 6. Motion & catch physics (`auditMotionPhysics`: `PHANTOM_AIR_FORCE`, `INSTANT_STOP_VIOLATION`,
 ##    `WRONG_LEAN_DIRECTION`, `UNEARNED_AIR_SPIN`).
+## 7. Things that make a frame look like a game (`auditLook`: `PLAIN_SURFACES`, `FLOATING_SET`,
+##    `EMPTY_PLACE`, `FEW_BOUNCES`, and from scout pictures `MILKY_BLACKS`, `BLANK_WHITES`, `ONE_HUE`).
 ##
 ## API:
 ## - `auditExposure(ex, frame = 0, floorY = 0.0, minGapM = 0.002, maxVolumeTau = 1.5, ...)` -> `FrameAuditReport`
@@ -33,6 +35,7 @@
 import std/[algorithm, cpuinfo, json, math, monotimes, os, sets, strutils, tables, times]
 import ./[compose, clearance, camerawork, morph_plan, momentum_choreo]
 import ./denoise as oidn
+import ./realism
 export momentum_choreo.MotionSample, momentum_choreo.PhysicsViolation, momentum_choreo.PhysicsViolationKind
 
 type
@@ -84,6 +87,7 @@ type
     frames*: seq[string]
     linearFiles*: seq[string]
     auditJsonPath*: string
+    issues*: seq[PreflightIssue]  ## Errors and warnings, including those read from the pictures.
     elapsedMs*: float64
     msPerFrame*: float64
 
@@ -1034,6 +1038,50 @@ proc auditExposure*(
       hint: "Set film = fmAgX (or fmAgXPunchy) to prevent clipped cartoon highlights and preserve natural highlight roll-off",
     )
 
+proc auditLook*(ex: Exposure, frame = 0): seq[PreflightIssue] =
+  ## Faults the camera can see before a render: blank surfaces and light with no
+  ## place around it. Casts about two thousand camera rays.
+  let m = measureLook(ex)
+  func percent(x: float32): string = $int(round(x * 100)) & "%"
+  if m.surface > 0 and m.plain > 0.25'f32:
+    var names: seq[string]
+    for i in 0..min(2, m.plainPieces.high):
+      names.add m.plainPieces[i].name & " " & percent(m.plainPieces[i].share)
+    result.add PreflightIssue(severity: pfWarn, code: "PLAIN_SURFACES", frame: frame,
+      piece: m.plainPieces[0].name,
+      message: percent(m.plain) & " of the visible surface has one flat colour and shine (" & names.join(", ") & ")",
+      hint: "Remove `pristine`, or give moving meshes a textile or a `material`; see `./sculpt show realism`")
+  if m.pathLit and m.surface > 0.10'f32 and m.openness > 0.30'f32 and m.extent < 8'f32:
+    result.add PreflightIssue(severity: pfWarn, code: "FLOATING_SET", frame: frame, piece: "lighting",
+      message: "The set is only " & fmtF(m.extent, 1) & " m wide and " & percent(m.openness) &
+        " of the light directions reach empty sky, so shadows fill in evenly",
+      hint: "Put it in a place: `room`, or `unseenRoom` plus `skyPane` from sculpt/livedin; outdoors add ground and neighbours")
+  if m.pathLit and m.extent >= 8'f32 and m.openness > 0.45'f32 and m.backdrop < 0.01'f32 and m.surface > 0.15'f32:
+    result.add PreflightIssue(severity: pfWarn, code: "EMPTY_PLACE", frame: frame, piece: "backdrop",
+      message: "Nothing stands behind the subject but bare ground and sky",
+      hint: "Use `yard` with its surroundings, call `neighbours` from sculpt/livedin, or add terrain, trees or a skyline")
+  if m.pathLit and m.openness < 0.15'f32 and ex.light.diffuseBounces < 4:
+    result.add PreflightIssue(severity: pfWarn, code: "FEW_BOUNCES", frame: frame, piece: "lighting",
+      message: "An enclosed set has " & $ex.light.diffuseBounces & " light bounces, so corners go dead and lose colour",
+      hint: "Set climate.bounces = 4 or more")
+
+proc auditPicture*(image: Image, frame = 0): seq[PreflightIssue] =
+  ## Faults in a rendered frame. Fog, high-key and one-colour scenes can mean them.
+  let m = measurePicture(image)
+  func percent(x: float32): string = $int(round(x * 100)) & "%"
+  if m.blackFloor > 0.25'f32:
+    result.add PreflightIssue(severity: pfWarn, code: "MILKY_BLACKS", frame: frame, piece: "picture",
+      message: "The darkest part of the picture is still " & percent(m.blackFloor) & " grey",
+      hint: "Cut haze first (climate.extinction, sunShaft, volumes), then fill light, then exposure")
+  if m.nearWhite > 0.30'f32:
+    result.add PreflightIssue(severity: pfWarn, code: "BLANK_WHITES", frame: frame, piece: "picture",
+      message: percent(m.nearWhite) & " of the picture is close to blank white",
+      hint: "Lower climate.exposure until sunlit surfaces show their texture, or use a darker surface under a pale subject")
+  if m.oneHue > 0.985'f32 and m.chroma > 0.26'f32:
+    result.add PreflightIssue(severity: pfWarn, code: "ONE_HUE", frame: frame, piece: "picture",
+      message: "Everything has the same strong colour cast, so materials lose their own colour",
+      hint: "Move sunColor and sunKelvin toward white, cool the sky, or add an object of another colour")
+
 # ---------------------------------------------------------------------------
 # 3. Full Scene Auditor (`auditScene`)
 # ---------------------------------------------------------------------------
@@ -1071,6 +1119,16 @@ proc emitPreflightActorProxy(
     art.put(site, "torso", torsoMesh, proxyFinish)
     art.put(site, "head", headMesh, proxyFinish)
 
+proc tally(r: var SceneAuditReport) =
+  r.errorCount = 0
+  r.warnCount = 0
+  for iss in r.issues:
+    case iss.severity
+    of pfError: inc r.errorCount
+    of pfWarn: inc r.warnCount
+    of pfInfo: discard
+  r.ok = r.errorCount == 0
+
 proc auditScene*(
     sc: ComposedScene,
     sampleFrames: openArray[int] = [0],
@@ -1078,7 +1136,8 @@ proc auditScene*(
     floorY = 0.0'f32,
     maxHoverM = 0.015'f32,
     maxVolumeTau = 1.5'f32,
-    checkLightIntrusion = true
+    checkLightIntrusion = true,
+    checkLook = true
 ): SceneAuditReport =
   ## Run unified pre-render verification on `sc`:
   ## - Runs `sc.verify(...)` on all registered transforming rigs (grounding hover + morph clearance)
@@ -1144,6 +1203,7 @@ proc auditScene*(
     let ticksPerFrame = 48000'i64 div int64(fps)
     let useFastActorProxy = hasUnbakedCastActors(sc)
     var legsProxy, torsoProxy, headProxy: Mesh
+    var lookTicks: HashSet[string]
     if useFastActorProxy:
       legsProxy = beveledBoxMesh(makeBox([0'f32, 0.43'f32, 0'f32], [0.34'f32, 0.86'f32, 0.24'f32], "legs"), 0.01'f32)
       torsoProxy = beveledBoxMesh(makeBox([0'f32, 1.15'f32, 0'f32], [0.44'f32, 0.58'f32, 0.26'f32], "torso"), 0.01'f32)
@@ -1164,6 +1224,7 @@ proc auditScene*(
         finally:
           sc.castActors = savedActors
           sc.namedVessels = savedVessels
+          sc.stage.forgetSteady()
         for a in sc.castActors:
           let sp = sc.actorPoseAt(a.name, tk)
           ex.art.emitPreflightActorProxy(a.name, sp, legsProxy, torsoProxy, headProxy)
@@ -1184,17 +1245,19 @@ proc auditScene*(
         checkLightIntrusion = checkLightIntrusion,
         shotName = shotInfo.name,
       )
-      result.frames.add fr
-      for iss in fr.issues:
+      var checked = fr
+      if checkLook and lookTicks.len < 4 and shotInfo.name notin lookTicks:
+        # Once per shot. Building the ray tree costs more than the other checks.
+        lookTicks.incl shotInfo.name
+        for iss in auditLook(ex, f):
+          checked.issues.add iss
+          if sc.stage.pristine and iss.code == "PLAIN_SURFACES":
+            checked.issues[^1].severity = pfInfo  # Asked for.
+      result.frames.add checked
+      for iss in checked.issues:
         result.issues.add iss
 
-  for iss in result.issues:
-    case iss.severity
-    of pfError: inc result.errorCount
-    of pfWarn: inc result.warnCount
-    of pfInfo: discard
-
-  result.ok = (result.errorCount == 0)
+  result.tally()
   result.elapsedMs = float64((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
 
 # ---------------------------------------------------------------------------
@@ -1384,8 +1447,7 @@ proc scoutScene*(
   let t0 = getMonoTime()
   createDir(outDir)
   let auditPath = outDir / "audit.json"
-  let audit = auditScene(sc, sampleFrames = frames, fps = fps)
-  writeFile(auditPath, audit.toJson().pretty() & "\n")
+  var audit = auditScene(sc, sampleFrames = frames, fps = fps)
 
   let ed = sc.compileEdit()
   let workers = clamp(countProcessors(), 4, 24)
@@ -1420,10 +1482,15 @@ proc scoutScene*(
     if sc.stage.usePrintGrade:
       applyPrintStock(rf.image, sc.stage.printGrade)
     savePng(rf, pngPath)
+    audit.issues.add auditPicture(rf.image, f)
     result.frames.add pngPath
     if writeLinear:
       result.linearFiles.add linPath
 
+  audit.tally()
+  writeFile(auditPath, audit.toJson().pretty() & "\n")
+  for iss in audit.issues:
+    if iss.severity != pfInfo: result.issues.add iss
   result.elapsedMs = float64((getMonoTime() - t0).inNanoseconds) / 1_000_000.0
   result.msPerFrame = result.elapsedMs / float64(max(1, result.frames.len))
 

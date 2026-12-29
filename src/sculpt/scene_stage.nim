@@ -20,7 +20,7 @@
 import std/[algorithm, macros, math, os, strutils, tables]
 import ./[api, forms, studio, cinema, director, effects, environment,
           volumes, caustics, entropy, optical_print, foley, rigid,
-          room_dsl, spatial_grammar, prop_affordance]
+          room_dsl, spatial_grammar, prop_affordance, realism]
 import ../output/api as writer
 
 export forms, volumes, caustics, entropy, optical_print, foley, rigid,
@@ -32,6 +32,8 @@ export director except Vec3f
 export effects except Vec3f
 export environment except Vec3f
 export prop_affordance except Vec3f
+export realism.LookMeasure, realism.PlainPiece, realism.everyday, realism.everydayCloth, realism.isPlain, realism.measureLook,
+       realism.PictureMeasure, realism.measurePicture
 
 type
   PointTrack* = proc(t: Tick): Point[World] {.closure.}
@@ -52,6 +54,7 @@ type
     shotName*: string
     anchors*: seq[SceneAnchor]
     channels*: seq[SceneChannel]
+    probing*: bool  ## Only looking for moving meshes. Skip costly bodies and cloth.
 
   SceneLayer* = proc(ex: var Exposure, ctx: SceneContext) {.closure.}
 
@@ -111,6 +114,10 @@ type
     rigidAudio*: seq[RigidAudioTrack]
     vesselAudio*: seq[VesselAudioTrack]
     vfxBursts*: seq[VfxBurstCue]
+    pristine*: bool  ## Render plain finishes exactly as authored.
+    keepPlain*: seq[string]  ## Path prefixes that stay plain in a livened scene.
+    steady: Table[string, Steady]
+    probing: bool
 
 # ---------------------------------------------------------------------------
 # 1. Context & Track Helpers
@@ -200,6 +207,7 @@ proc initSceneStage*(): SceneStage =
     entropyRadius: 0'f32,
     printGrade: printStock(),
     usePrintGrade: false,
+    pristine: defined(sculptPristine),
   )
 
 proc withClimate*(stage: SceneStage, c: EnvClimate,
@@ -276,6 +284,18 @@ proc overrideFinish*(stage: SceneStage, prefix: string,
     raise newException(ValueError, "Finish override prefix cannot be empty")
   stage.finishOverrides.add FinishOverride(prefix: prefix, finish: finish)
   stage
+
+proc withPristine*(stage: SceneStage, prefixes: varargs[string]): SceneStage {.discardable.} =
+  ## Keep plain finishes exactly as authored, for the whole stage or for path
+  ## `prefixes`. Use it for stylised work, product shots and calibration.
+  if prefixes.len == 0: stage.pristine = true
+  for prefix in prefixes:
+    if prefix.len == 0: raise newException(ValueError, "A pristine prefix cannot be empty")
+    stage.keepPlain.add prefix
+  stage
+
+proc forgetSteady*(stage: SceneStage) = stage.steady.clear()
+  ## Look again for deforming pieces after changing what the layers emit.
 
 proc addShot*(stage: SceneStage, name: string, startTick: Tick,
               eye: PointTrack, aim: PointTrack,
@@ -528,7 +548,7 @@ func matchesPathPrefix(piecePath, prefix: string): bool {.inline.} =
   if not prefix.startsWith("/") and piecePath.startsWith("/" & prefix): return true
   false
 
-proc buildShotComposition(stage: SceneStage, shot: StageShot): Composition =
+proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
   let savedStage = stage
   let savedShot = shot
   result = proc(t: Tick): Exposure =
@@ -569,6 +589,7 @@ proc buildShotComposition(stage: SceneStage, shot: StageShot): Composition =
       shotName: savedShot.name,
       anchors: savedStage.anchors,
       channels: savedStage.channels,
+      probing: savedStage.probing,
     )
     for layer in savedStage.layers:
       layer(result, ctx)
@@ -582,17 +603,48 @@ proc buildShotComposition(stage: SceneStage, shot: StageShot): Composition =
     if savedStage.entropyRadius > 0'f32:
       bakeSceneEntropy(result.art, contactRadiusM = savedStage.entropyRadius)
 
+proc steadyPieces(stage: SceneStage, shot: StageShot, authored: Composition,
+                  past: Tick): Steady =
+  ## Sample fixed times, so every frame and every render process agrees.
+  let key = shot.name & "@" & $int64(shot.startTick) & "/" & $stage.layers.len
+  if key in stage.steady: return stage.steady[key]
+  let start = int64(shot.startTick)
+  var times = @[start, start + 2000, start + 24000, start + 72000]
+  if int64(past) > start: times.add [(start + int64(past)) div 2, int64(past) - 1]
+  var first: MeshProbe
+  stage.probing = true
+  defer: stage.probing = false
+  for t in times:
+    if int64(past) > start and t >= int64(past): continue
+    # A film may end before the later samples.
+    try: result.observe(first, authored(Tick(t)).art)
+    except CatchableError: discard
+  stage.steady[key] = result
+
+proc buildShotComposition(stage: SceneStage, shot: StageShot, past = Tick(0)): Composition =
+  ## `past` is the next cut, or zero for the last shot.
+  let savedStage = stage
+  let savedShot = shot
+  let authored = stage.authoredComposition(shot)
+  result = proc(t: Tick): Exposure =
+    result = authored(t)
+    if not savedStage.pristine:
+      let steady = savedStage.steadyPieces(savedShot, authored, past)
+      result.art.liven(steady, savedStage.keepPlain)
+
 proc compileEdit*(stage: SceneStage): Edit =
   ## Lower all declared stage shots into a real `effects.Edit` so `director.expose`
   ## and `Stabilizer` receive exact `cutTick` resets across camera cuts.
   if stage == nil or stage.shots.len == 0:
     raise newException(ValueError, "SceneStage requires at least one shot before compileEdit")
   let ordered = stage.sortedShots()
-  let opening = stage.buildShotComposition(ordered[0])
+  template pastShot(i: int): Tick =
+    if i + 1 < ordered.len: ordered[i + 1].startTick else: Tick(0)
+  let opening = stage.buildShotComposition(ordered[0], pastShot(0))
   var cuts = newSeqOfCap[Cut](max(0, ordered.len - 1))
   for i in 1 ..< ordered.len:
     let s = ordered[i]
-    cuts.add cut(Beat(name: s.name, tick: s.startTick), stage.buildShotComposition(s))
+    cuts.add cut(Beat(name: s.name, tick: s.startTick), stage.buildShotComposition(s, pastShot(i)))
   edit(opening, cuts)
 
 proc activeShotAt*(stage: SceneStage, t: Tick): StageShot =

@@ -48,7 +48,7 @@ case ${1:-all} in
     python3 -B -m unittest discover -s tests/sculpt -p test_sculpt_cli_ux.py
     t1=$(date +%s%3N)
     echo "PASS cli_ux ($(format_ms $((t1 - t0))))"
-    suites=(spectral optics_p3 living_p4 calibrate_p5 optical_print armorclearance assemblyaudit rescuedeck foley room_dsl spatial_grammar environment actionscore scene_stage prop_affordance fracture_vfx stage_affordance world_scene_bridge grounded_rig morph_plan ironclad compose class_a_surface auto_body ford_gt ux_core_ergonomics palette_ergonomics compose_unified surface_network mech_kit preflight momentum_choreo) ;;
+    suites=(spectral optics_p3 living_p4 calibrate_p5 optical_print armorclearance assemblyaudit rescuedeck foley room_dsl spatial_grammar environment actionscore scene_stage prop_affordance fracture_vfx stage_affordance world_scene_bridge grounded_rig morph_plan ironclad compose class_a_surface auto_body ford_gt ux_core_ergonomics palette_ergonomics compose_unified surface_network mech_kit preflight realism livedin story_plan momentum_choreo) ;;
   --gpu|--gl-only|--ray-query|--wavefront|--compact-rays|--gpu-deform)
     flags=()
     if [[ $1 == --gl-only ]]; then flags+=(-d:sculptGlOnly)

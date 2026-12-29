@@ -95,8 +95,9 @@ block testSceneStageMacroAndCompileEdit:
          aim = worldPoint(0, 0.3, 0),
          mm = 32, stop = 4.0
     layer:
-      seenShots.add ctx.shotName
-      seenChannels.add ctx.channelValue("lift", -1'f32)
+      if not ctx.probing:
+        seenShots.add ctx.shotName
+        seenChannels.add ctx.channelValue("lift", -1'f32)
       doAssert abs(ctx.channelValue("missing", 7.5'f32) - 7.5'f32) < 1e-6'f32
       ex.art.put(ctx.anchor("hero"), "core", blockMesh(vec3(0.3, 0.3, 0.3)), baseMat)
       ex.art.put(ctx.anchor("prop"), "crate", blockMesh(vec3(0.25, 0.25, 0.25)), baseMat)

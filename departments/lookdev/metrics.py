@@ -36,8 +36,8 @@ def load_lin(path: Path) -> tuple[int, int, list[tuple[float, float, float]]]:
 def load_display_rgb(path: Path) -> tuple[int, int, list[tuple[float, float, float]]]:
     img = Image.open(path).convert("RGB")
     w, h = img.size
-    data = list(img.getdata())
-    return w, h, [(r / 255.0, g / 255.0, b / 255.0) for (r, g, b) in data]
+    raw = img.tobytes()
+    return w, h, [(raw[i] / 255.0, raw[i + 1] / 255.0, raw[i + 2] / 255.0) for i in range(0, len(raw), 3)]
 
 
 def srgb_to_linear(c: float) -> float:

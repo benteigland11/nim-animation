@@ -137,7 +137,7 @@ BRIEF_SECTIONS = {
     "set": [
         "## Set & Lighting (Interiors, Yards, Worlds — Avoid Cartoon/Clay Lighting)",
         "  Interior: architecturalRoom myRoom: size = (W, D, H), floor = fkInlaidMarble, wall left: frenchArchWindows(...)",
-        "            set: room myRoomSpec(), sunShaft = true, practicalLights = true",
+        "            set: room myRoomSpec(), sunShaft = true, practicalLights = false   # true at night",
         "  Yard:     set: yard size = 24.0, finish = weatheredAsphalt(), centerZ = 0.0",
         "  Outdoor:  environment myWorld: climate: / ground(x, z): / atmosphere: / lights: / marks: / sound: / static: / live(t):",
         "            set: world myWorld()   # auto-grounds actors & props via scene.groundY(x, z)",
@@ -145,6 +145,8 @@ BRIEF_SECTIONS = {
         "  Lighting: Motivated raking key (12-35 deg elev, 45-125 deg off camera — never flat frontal light).",
         "            High-contrast sky (automotiveDaylightSky/daylight/nightSky) + off-camera stripSoftbox cards.",
         "            Keep linear diffuse <= 0.65 via sculpt/palette (srgb/hexColor) and bevel edges (assemblyPlate).",
+        "  Realism:  On by default (wear, cloth, yard surroundings, clear air). Fix every PLAIN_SURFACES, FLOATING_SET, EMPTY_PLACE,",
+        "            MILKY_BLACKS, BLANK_WHITES or ONE_HUE warning. Stylised on purpose: scene.stage.withPristine().",
     ],
     "geometry": [
         "## Geometry (1. One Mathematical Contract + 2. Craft Foundry First)",
@@ -689,14 +691,14 @@ proc buildScene*(): ComposedScene =
   let tableSite = root().child("hero_table", moveBy(0.0, 0.0, -0.4))
   var lk = lookGoldenHourSalon(wsLeft)
   lk.climate.film = fmAgX
-  lk.climate.bounces = 3
+  lk.climate.bounces = 4
   lk.climate.bloom = 0.05'f32
   lk.climate.halation = 0.012'f32
   lk.climate.grain = 0.012'f32
   composeScene("{scene_name}"):
     look lk
     set:
-      room {safe_ident}RoomSpec(), sunShaft = true, practicalLights = true
+      room {safe_ident}RoomSpec(), sunShaft = true, practicalLights = false
     hero:
       vessel "mug", at = (0.12, 0.78, -0.32), finish = ceramicWhite()
     fx:
@@ -708,7 +710,7 @@ proc buildScene*(): ComposedScene =
     layer:
       ex.art.addTurnedBistroTable(
         tableSite, width = 1.12'f32, depth = 0.74'f32, height = 0.76'f32,
-        topFinish = ceramicWhite(), woodFinish = warmOak(), brassFinish = agedBrass()
+        topFinish = warmOak(), woodFinish = warmOak(grain = 1), brassFinish = agedBrass()
       )
 
 {_inspect_cli_snippet(scene_name, 4.0)}
@@ -743,7 +745,7 @@ proc buildScene*(): ComposedScene =
   let tableSite = root().child("counter", moveBy(0.8, 0.0, 0.0))
   var lk = lookGoldenHourSalon(wsLeft)
   lk.climate.film = fmAgX
-  lk.climate.bounces = 3
+  lk.climate.bounces = 4
   lk.climate.bloom = 0.05'f32
   lk.climate.halation = 0.012'f32
   lk.climate.grain = 0.012'f32
@@ -755,17 +757,17 @@ proc buildScene*(): ComposedScene =
       vessel "mug", at = (0.8, 0.78, 0.0), finish = ceramicWhite()
     actors:
       actor "maya", at = (0.0, 0.0, 1.2), facing = (0.8, 0.0, 0.0), outfit = ofBarista, build = abAverage
-      walk  "maya", to = (0.8, 0.0, 0.4), fromSec = 0.0, toSec = 1.6
+      walk  "maya", to = (0.8, 0.0, 0.62), fromSec = 0.0, toSec = 1.6
       grab  "maya", prop = "mug", atSec = 1.6
       lookAt "maya", "mug"
       say   "maya", "Fresh pour.", atSec = 0.3, duration = 1.2
     cameras:
-      cut "wide",  at = secs(0.0), eye = (2.3, 1.45, 2.4), aim = (0.4, 1.0, 0.4), mm = 35, fstop = 4.0
+      cut "wide",  at = secs(0.0), eye = (2.7, 1.5, 3.1), aim = (0.45, 0.98, 0.3), mm = 28, fstop = 4.0
       cut "close", at = secs(2.4), eye = (1.5, 1.25, 1.0), aim = (0.8, 0.98, 0.05), mm = 50, fstop = 2.8
     layer:
       ex.art.addTurnedBistroTable(
         tableSite, width = 0.92'f32, depth = 0.64'f32, height = 0.76'f32,
-        topFinish = ceramicWhite(), woodFinish = warmOak(), brassFinish = agedBrass()
+        topFinish = warmOak(), woodFinish = warmOak(grain = 1), brassFinish = agedBrass()
       )
 
 {_inspect_cli_snippet(scene_name, 4.5)}
@@ -829,7 +831,7 @@ proc buildMorph(): MorphPlan =
 proc buildScene*(rigTake: RigidTake): ComposedScene =
   var lk = lookIndustrialYard(sunAzimuthDeg = 118'f32, sunElevDeg = 20'f32)
   lk.climate.film = fmAgX
-  lk.climate.bounces = 3
+  lk.climate.bounces = 4
   lk.climate.bloom = 0.05'f32
   lk.climate.halation = 0.012'f32
   lk.climate.grain = 0.012'f32
@@ -878,7 +880,7 @@ proc buildBreachRig*(): tuple[recipe: Recipe, shards: seq[ShardBody]] =
 proc buildScene*(shards: seq[ShardBody], breachTake: RigidTake): ComposedScene =
   var lk = lookIndustrialYard(sunAzimuthDeg = 118'f32, sunElevDeg = 20'f32)
   lk.climate.film = fmAgX
-  lk.climate.bounces = 3
+  lk.climate.bounces = 4
   lk.climate.bloom = 0.05'f32
   lk.climate.halation = 0.012'f32
   lk.climate.grain = 0.012'f32
@@ -914,6 +916,12 @@ when isMainModule:
 import std/[json, os, strutils]
 import sculpt/[compose, preflight]
 
+func {safe_ident}Height(x, z: float32): float32 =
+  ## Gentle ground near the path that climbs into hills around it.
+  let far = max(0.0'f32, sqrt(x * x + z * z) - 9.0'f32)
+  0.30'f32 + 0.10'f32 * sin(0.55'f32 * x + 0.8'f32) * cos(0.45'f32 * z) +
+    far * (0.12'f32 + 0.07'f32 * sin(0.09'f32 * x + 1.3'f32) * cos(0.11'f32 * z))
+
 environment {safe_ident}World:
   climate:
     sunDir = sunFromAngles(112.0'f32, 22.0'f32)
@@ -923,12 +931,12 @@ environment {safe_ident}World:
     wind = vec3(1.6, 0.0, 0.4)
     exposure = 1.02
     film = fmAgX
-    bounces = 3
+    bounces = 4
     bloom = 0.05
     halation = 0.012
     grain = 0.012
   ground(x, z):
-    0.80'f32 + 0.14'f32 * x - 0.08'f32 * z
+    {safe_ident}Height(x, z)
   atmosphere:
     bounds = (worldPoint(-6, 0, -6), worldPoint(6, 5, 6))
     extinction = calibratedDustDensity(targetTau = 0.35'f32, cloudThicknessM = 12.0'f32)
@@ -943,7 +951,7 @@ environment {safe_ident}World:
       radius = 0.22
   marks:
     startMark:
-      at = worldPoint(0.0, 0.80, 0.0)
+      at = worldPoint(0.0, 0.35, 0.0)
       facing = worldDirection(0, 0, -1)
   setups:
     wide:
@@ -958,18 +966,27 @@ environment {safe_ident}World:
     windGain = 0.35
     dripRateHz = 0.0
   static:
-    let terrainMesh = patch(12, 12, proc(u, v: float32): Point[Local] =
-      let x = -5.0'f32 + 10.0'f32 * u
-      let z = -5.0'f32 + 10.0'f32 * v
-      let y = 0.80'f32 + 0.14'f32 * x - 0.08'f32 * z
-      localPoint(x, y, z)
+    let terrainMesh = patch(160, 160, proc(u, v: float32): Point[Local] =
+      let x = 160.0'f32 * (u - 0.5'f32)
+      let z = 160.0'f32 * (v - 0.5'f32)
+      localPoint(x, {safe_ident}Height(x, z), z)
     )
-    art.put(rootMount, "ridge_terrain", terrainMesh, rawConcrete())
+    art.put(rootMount, "terrain", terrainMesh, enamel(vec3(0.15, 0.125, 0.085), metal = 0, roughness = 0.95))
+    # Loose rock, thick enough near the path to give the ground scale.
+    let stones = [fieldStone(1), fieldStone(2), fieldStone(3)]
+    for i in 0..<140:
+      let turn = 2.39996'f32 * i.float32
+      let far = 1.3'f32 + 0.16'f32 * i.float32
+      let x = far * cos(turn)
+      let z = far * sin(turn)
+      let big = 0.10'f32 + 0.42'f32 * abs(sin(i.float32 * 12.9898'f32)) * min(1.0'f32, far / 9.0'f32)
+      art.put(rootMount, "terrain_stone_" & $i, stones[i mod 3], rawConcrete(),
+              moveBy(x, {safe_ident}Height(x, z) + 0.06'f32 * big, z) * yaw(radians(turn)) * stretch(big, big, big))
   live(t):
-    let sway = 0.04'f32 * sin(float32(int64(t)) / 48000'f32 * 2.0'f32)
-    let marker = blockMesh(vec3(0.14'f32, 0.46'f32, 0.14'f32))
-    art.put(rootMount, "trail_marker", marker, paintMarkIVRed(),
-            moveBy(1.4'f32 + sway, 0.80'f32 + 0.14'f32 * 1.4'f32 - 0.08'f32 * (-0.6'f32) + 0.23'f32, -0.6'f32))
+    let sway = 0.01'f32 * sin(float32(int64(t)) / 48000'f32 * 2.0'f32)
+    let marker = blockMesh(vec3(0.09'f32, 1.05'f32, 0.09'f32))
+    art.put(rootMount, "trail_marker", marker, warmOak(grain = 1),
+            moveBy(2.1'f32 + sway, {safe_ident}Height(2.1'f32, -1.3'f32) + 0.45'f32, -1.3'f32))
 
 proc buildScene*(): ComposedScene =
   let env = {safe_ident}World()
@@ -980,8 +997,8 @@ proc buildScene*(): ComposedScene =
       actor "scout", at = (0.0, 0.0, 0.0), facing = (1.4, 0.0, -0.6), outfit = ofWorkwear, build = abTall
       walk  "scout", to = (1.4, 0.0, -0.6), fromSec = 0.0, toSec = 2.2
     cameras:
-      cut "establish", at = secs(0.0), eye = (0.6, 2.6, 3.2), aim = (0.5, 1.8, -0.3), mm = 35, fstop = 4.0
-      cut "follow",    at = secs(1.5), eye = (2.8, 2.8, 1.6), aim = (1.2, 2.0, -0.5), mm = 50, fstop = 4.0
+      cut "establish", at = secs(0.0), eye = (-1.9, 1.5, 3.9), aim = (0.7, 1.15, -0.5), mm = 30, fstop = 5.6
+      cut "follow",    at = secs(1.5), eye = (3.7, 1.6, 2.2), aim = (1.1, 1.25, -0.5), mm = 35, fstop = 4.0
 
 {_inspect_cli_snippet(scene_name, 3.5)}
 when isMainModule:
@@ -1398,6 +1415,13 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
         if isinstance(scout_payload, dict) and isinstance(scout_payload.get("elapsedMs"), (int, float)):
             ms_note = f" in {scout_payload['elapsedMs']:.0f} ms"
         print(f"[PASS] scout ({mode}) {scene_path.name}: {len(png_paths)} frame(s){ms_note}")
+        if audit_path.is_file():
+            found = json.loads(audit_path.read_text(encoding="utf-8")).get("issues", [])
+            for iss in found:
+                if iss.get("severity") in ("warn", "error"):
+                    print(f"  [{iss['severity'].upper()}] f={iss.get('frame')} {iss.get('code')}: {iss.get('message')}")
+                    if iss.get("hint"):
+                        print(f"      -> {iss['hint']}")
         print(f"  sheet: {sheet_path}")
         if meter_data and meter_data.get("summary"):
             ms = meter_data["summary"]

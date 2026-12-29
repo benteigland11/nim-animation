@@ -62,6 +62,8 @@ class FinderTests(unittest.TestCase):
             ("hold before cutting", "story-plan"),
             ("looks like a video game", "lived-in"),
             ("room bounce light", "lived-in"),
+            ("turn off wear for a stylised scene", "realism"),
+            ("empty background behind subject", "realism"),
             ("ceramic stoneware", "interior"),
             ("street outside window", "shopfront"),
             ("shelf props", "shelf-plan"),

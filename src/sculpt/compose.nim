@@ -30,13 +30,14 @@
 ##     cameras:
 ##       cut "wide", at = secs(0.0), eye = (2.4, 1.4, 2.8), aim = (0.4, 1.0, 0.4), mm = 35, fstop = 4.0
 import std/[algorithm, json, macros, math, os, osproc, strutils, tables]
-import ./[palette, scene_stage, grounded_rig, vehicle_shell, morph_plan, fracture_vfx, stagecast]
+import ./[palette, scene_stage, grounded_rig, vehicle_shell, morph_plan, fracture_vfx, stagecast, livedin, realism, surface]
 from ./speech import Phone, speechTrack, SpeechTrack
 from ./denoise import cinematic
 
 export palette, grounded_rig, vehicle_shell, morph_plan, cinematic
 export scene_stage except Vec3f
 export stagecast except Vec3f
+export livedin.neighbours, livedin.fieldStone, livedin.unseenRoom, livedin.skyPane
 export math except sec
 export fracture_vfx except FacePosX, FaceNegX, FacePosY, FaceNegY, FacePosZ, FaceNegZ, Vec3f
 
@@ -135,12 +136,20 @@ type
 proc goldenHourSalonSky(eye: Point[World], ray: Direction[World], t: Tick): Vec3 {.nimcall, gcsafe, raises: [].} =
   discard eye; discard t
   let y = pow(clamp(ray.rawVec3[1], 0'f32, 1'f32), 0.52'f32)
-  lerp(vec3(1.15, 0.78, 0.48), vec3(0.22, 0.34, 0.62), y)
+  when defined(sculptPristine): lerp(vec3(1.15, 0.78, 0.48), vec3(0.22, 0.34, 0.62), y)
+  else: lerp(vec3(2.1, 2.0, 1.95), vec3(0.75, 1.15, 1.95), y)  # Cool fill against a warm sun.
 
 proc industrialYardSky(eye: Point[World], ray: Direction[World], t: Tick): Vec3 {.nimcall, gcsafe, raises: [].} =
   discard eye; discard t
-  let y = pow(clamp(ray.rawVec3[1], 0'f32, 1'f32), 0.55'f32)
-  lerp(vec3(0.76, 0.62, 0.48), vec3(0.18, 0.28, 0.46), y)
+  let d = ray.rawVec3
+  let y = pow(clamp(d[1], 0'f32, 1'f32), 0.55'f32)
+  result = lerp(vec3(0.76, 0.62, 0.48), vec3(0.18, 0.28, 0.46), y)
+  when not defined(sculptPristine):
+    if d[1] > 0'f32:
+      let p = d * (1.3'f32 / (d[1] + 0.18'f32))
+      let layer = fbm3(vec3(p[0], p[1] * 2, p[2] * 1.7'f32), 5, 52'u32)
+      let bank = smoothstep(-0.10'f32, 0.22'f32, layer) * smoothstep(0.02'f32, 0.20'f32, d[1])
+      result = lerp(result, vec3(0.80, 0.76, 0.72) * clamp(1.05'f32 - 1.3'f32 * layer, 0.35'f32, 1.2'f32), 0.85'f32 * bank)
 
 proc nightPortSky(eye: Point[World], ray: Direction[World], t: Tick): Vec3 {.nimcall, gcsafe, raises: [].} =
   discard eye; discard t
@@ -515,8 +524,10 @@ proc defaultYardFloorFinish*(): Finish =
 proc addYardFloor*(sc: ComposedScene, size = 32.0'f32,
                    finish = defaultYardFloorFinish(),
                    y = 0.0'f32, centerZ = 0.0'f32,
-                   site = root()): ComposedScene {.discardable.} =
+                   site = root(), surroundings = true): ComposedScene {.discardable.} =
   ## Add a grounded concrete/asphalt yard slab whose top surface lies flush at `y`.
+  ## Buildings and open ground stand around it unless `surroundings` is false or
+  ## the stage is pristine.
   if not (isFinite(size) and size > 0'f32 and isFinite(y) and isFinite(centerZ)):
     raise newException(ValueError, "addYardFloor requires positive finite size and finite coordinates")
   let floorMesh = beveledBoxMesh(
@@ -524,9 +535,13 @@ proc addYardFloor*(sc: ComposedScene, size = 32.0'f32,
     0.002'f32)
   let savedSite = site
   let savedFinish = finish
+  let savedSc = sc
   sc.stage.addLayer(proc(ex: var Exposure, ctx: SceneContext) =
     discard ctx
     ex.art.put(savedSite, "yard_floor", floorMesh, savedFinish)
+    if surroundings and not savedSc.stage.pristine:
+      ex.art.neighbours(savedSite.child("yard_around", moveBy(0, 0, centerZ)), max(9'f32, size * 0.5'f32),
+                        savedSc.stage.climate.sunDir, y)
   )
   sc
 
@@ -948,13 +963,28 @@ proc ensureCastLayerRegistered(sc: ComposedScene) =
       return
     savedSc.ensureCastCompiled()
     for actor in savedSc.compiledCast:
+      if ctx.probing:
+        # Bodies and cloth always change shape. Props in hand do not.
+        for vName, _ in actor.propMap.pairs:
+          for v in savedSc.namedVessels:
+            if v.name == vName:
+              ex.art.emitProp(root(), v.spec, moveBy(0, 0, 0), v.bodyFinish,
+                              handleFinish = v.handleFinish, mountName = v.name)
+              break
+        continue
       if not actor.takeBaked:
         let binding = bindStageCastPreview(actor.preset, faceLevels = 1)
         actor.take = actor.plan.rehearseStage(csaActor, binding, Tick(0), actor.plan.stageDuration)
         actor.takeBaked = true
       let maxTick = max(0'i64, int64(actor.plan.stageDuration) - 1)
       let planTick = mapSceneToPlan(actor.timeKnots, ctx.tick, maxTick)
+      let firstPiece = ex.art.pieces.len
       ex.art.playStage(actor.name, actor.take, planTick)
+      if not savedSc.stage.pristine:
+        for p in ex.art.pieces.toOpenArray(firstPiece, ex.art.pieces.high).mitems:
+          let name = string(p.id)
+          if name.endsWith("/trouser0") or name.endsWith("/trouser1") or name.endsWith("/seat"):
+            p.finish = p.finish.everydayCloth(name)
       for vName, cpSlot in actor.propMap.pairs:
         for v in savedSc.namedVessels:
           if v.name == vName:
@@ -2192,6 +2222,7 @@ proc expandSetBlock(body, scSym: NimNode): NimNode {.compileTime.} =
           of "y": call.add newTree(nnkExprEqExpr, ident"y", newCall(bindSym"float32", arg[1]))
           of "centerZ": call.add newTree(nnkExprEqExpr, ident"centerZ", newCall(bindSym"float32", arg[1]))
           of "site": call.add newTree(nnkExprEqExpr, ident"site", arg[1])
+          of "surroundings": call.add newTree(nnkExprEqExpr, ident"surroundings", arg[1])
           else: error("Unknown `" & verb & "` option `" & k & "`", arg)
         else:
           call.add arg
