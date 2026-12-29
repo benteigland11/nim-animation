@@ -183,6 +183,19 @@ proc observe*(steady: var Steady; first: var MeshProbe; art: Sculpture) =
     elif not sameShape(first[name], p.mesh):
       steady[name] = bending
 
+proc steadyOver*(authored: Composition; start, past: Tick): Steady =
+  ## Find the meshes that hold still in a shot, at fixed times, so every frame and
+  ## every render process agrees. `past` is the next cut, or zero.
+  let first = int64(start)
+  var times = @[first, first + 2000, first + 24000, first + 72000]
+  if int64(past) > first: times.add [(first + int64(past)) div 2, int64(past) - 1]
+  var probe: MeshProbe
+  for t in times:
+    if int64(past) > first and t >= int64(past): continue
+    # A film may end before the later samples.
+    try: result.observe(probe, authored(Tick(t)).art)
+    except CatchableError: discard
+
 func keptPlain(name: string; keep: openArray[string]): bool =
   for prefix in keep:
     if name.startsWith(prefix) or name.startsWith("/" & prefix): return true

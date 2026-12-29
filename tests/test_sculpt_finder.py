@@ -68,6 +68,8 @@ class FinderTests(unittest.TestCase):
             ("sky is an empty gradient", "open-air"),
             ("bare ground looks like plastic", "open-country"),
             ("cracked asphalt", "worn-paving"),
+            ("modernise an old film", "natural"),
+            ("make a hand lit scene realistic", "natural"),
             ("ceramic stoneware", "interior"),
             ("street outside window", "shopfront"),
             ("shelf props", "shelf-plan"),

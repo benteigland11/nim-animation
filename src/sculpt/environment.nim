@@ -10,6 +10,7 @@
 ##   and synchronized 48 kHz spatial ambient foley (`foley.nim`).
 import std/[macros, math, sets, strutils]
 import ./[api, forms, surface, studio, cinema, director, camerawork, blocking, foley, groom, entropy]
+import ./[livedin, realism]
 export api, forms, surface, studio, cinema, director, camerawork, blocking, foley, groom, entropy
 
 type
@@ -135,6 +136,8 @@ type
     skyFn*: Environment
     staticPieces*: seq[Piece]
     liveFn*: EnvLiveFn
+    pristine*: bool  ## Render the world exactly as authored.
+    dressed: tuple[count: int, pieces: seq[Piece]]
 
 # ---------------------------------------------------------------------------
 # Helpers & Defaults
@@ -440,6 +443,44 @@ func defaultEnvLiveControl*(): EnvLiveControl =
     exposureScale: 1'f32,
   )
 
+proc openAir*(c: EnvClimate; sky: Environment = nil): OpenAir =
+  ## Clouds and distance haze for a climate. Without a sky function the climate's
+  ## own `skyHorizon` and `skyZenith` make the sky.
+  airOver(if sky == defaultEnvSky: nil else: sky, c.sunDir, c.sunColor, c.skyHorizon, c.skyZenith,
+    c.wind, c.clouds, c.extinction, c.visibility)
+
+func daylightClimate*(ahead = vec3(0, 0, -1)): EnvClimate =
+  ## Clear daylight for a scene that names no look. The sun stands to the left
+  ## and a little behind what a lens facing `ahead` sees, so shapes have a shadow side.
+  let front = unit(vec3(ahead[0], 0, ahead[2]))
+  let left = vec3(front[2], 0, -front[0])
+  result = defaultEnvClimate()
+  result.sunDir = unit(left * 0.88'f32 + front * 0.30'f32 + vec3(0, 0.62, 0))
+  result.sunColor = vec3(11.0, 9.6, 8.0)
+  result.sunKelvin = 5200
+  result.sunDiameterDeg = 0.9
+  result.skyHorizon = vec3(0.72, 0.68, 0.62)
+  result.skyZenith = vec3(0.15, 0.27, 0.50)
+  result.film = fmAgX
+  result.bounces = 4
+  result.exposure = 0.92
+  result.bloom = 0.035
+  result.halation = 0.012
+  result.grain = 0.006
+  result.vignette = 0.16
+
+proc dressedPieces[M, S](env: WorldEnvironment[M, S]): seq[Piece] =
+  ## The world's still pieces with wear, and land around its terrain. Kept.
+  if env.dressed.count != env.staticPieces.len:
+    var art = Sculpture(pieces: env.staticPieces)
+    art.pieces.add landAround(env.staticPieces, env.heightFn, env.climate.waterLevel)
+    var still: Steady
+    var probe: MeshProbe
+    still.observe(probe, art)
+    art.liven(still)
+    env.dressed = (env.staticPieces.len, art.pieces)
+  env.dressed.pieces
+
 proc renderLive*[M, S](env: WorldEnvironment[M, S], setup: S, t: Tick,
                        ctrl: EnvLiveControl, localSecOverride = -1'f32): Exposure =
   ## Compose an Exposure while modulating physical causes LIVE on the 48 kHz clock:
@@ -490,6 +531,10 @@ proc renderLive*[M, S](env: WorldEnvironment[M, S], setup: S, t: Tick,
   result.light.horizon = c.skyHorizon
   result.light.zenith = c.skyZenith
   result.light.bounceSky = c.bounces > 0
+  if not env.pristine:
+    c.extinction = result.light.extinction
+    result.light.openAir = c.openAir(sky)
+    result.art.camera.farM = max(result.art.camera.farM, farSight)
   result.light.shadeReflections = true
   case cfg.lensKind
   of EnvLensKind.thin: discard
@@ -531,7 +576,7 @@ proc renderLive*[M, S](env: WorldEnvironment[M, S], setup: S, t: Tick,
       result.light.air.pointLight(l.position, l.power * (flk * scale), metres(l.radius))
 
   if env.staticPieces.len > 0:
-    result.art.pieces = env.staticPieces
+    result.art.pieces = if env.pristine: env.staticPieces else: env.dressedPieces
     if abs(ctrl.waterDeltaY) > 1e-5'f32 or abs(pracPower - 1'f32) > 1e-3'f32:
       for p in result.art.pieces.mitems:
         let idStr = string(p.id)
@@ -2142,6 +2187,7 @@ macro environment*(head: untyped, body: untyped): untyped =
         skyFn: `skyInit`,
         staticPieces: `staticPiecesId`,
         liveFn: liveProc,
+        pristine: defined(sculptPristine),
       )
 
   result.copyLineInfo(body)

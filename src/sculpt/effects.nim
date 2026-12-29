@@ -206,6 +206,12 @@ func edit*(opening: Composition, changes: varargs[Cut]): Edit =
       raise newException(ValueError,"Camera cuts must advance story time")
     result.shots.add c
 
+proc mapShots*(sequence: Edit, change: proc(shot: Composition, start, past: Tick): Composition): Edit =
+  ## Wrap every shot. `past` is the next cut, or zero for the last shot.
+  for i, c in sequence.shots:
+    let past = if i < sequence.shots.high: sequence.shots[i+1].beat.tick else: Tick(0)
+    result.shots.add cut(c.beat, change(c.shot, c.beat.tick, past))
+
 func activeCut(sequence: Edit, t: Tick): Cut =
   if sequence.shots.len == 0: raise newException(ValueError,"Empty edit")
   var index = 0

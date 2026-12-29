@@ -195,6 +195,11 @@ proc lookIndustrialYard*(sunAzimuthDeg = 42'f32, sunElevDeg = 18'f32): SceneLook
     printGrade: printStock(streak = 0.14'f32, span = 0.04'f32, contrast = 1.03'f32),
   )
 
+proc lookDaylight*(ahead = vec3(0, 0, -1)): SceneLook =
+  ## Clear daytime with a side light for a lens facing `ahead`. A scene without a
+  ## look gets this, turned to its first shot.
+  SceneLook(name: "daylight", climate: checkedClimate(daylightClimate(ahead)))
+
 proc lookNightPort*(): SceneLook =
   ## High-contrast moonlit blue-cyan industrial waterfront look for glowing practicals and wet steel.
   var cl = defaultEnvClimate()
@@ -779,11 +784,13 @@ proc setWorld*[M, S](
     mountLights = true,
     mountAir = true,
     mountAudio = true,
-    site = root()
+    site = root(),
+    country = true
 ): ComposedScene {.discardable.} =
   ## Mount an authored `WorldEnvironment[M, S]` (static terrain/props, live 48 kHz layer,
   ## `heightFn` for automatic actor/prop grounding, atmospheric mist, flickering practical/sun
   ## lights, anchors/keepOuts, and ambient sound) directly onto `sc`'s unified `effects.Edit` timeline.
+  ## Plain dry terrain gets land out to the horizon (`landAround`) unless `country` is false.
   if sc == nil:
     raise newException(ValueError, "setWorld requires a non-nil ComposedScene")
   if env == nil:
@@ -814,8 +821,11 @@ proc setWorld*[M, S](
 
   let isRootSite = (site == root())
   let siteWorld = if isRootSite: identity[World, World]() else: composeMountWorldAffine(site)
-  var cachedPieces = newSeqOfCap[Piece](env.staticPieces.len)
-  for p in env.staticPieces:
+  var worldPieces = env.staticPieces
+  if country and not sc.stage.pristine and not env.pristine:
+    worldPieces.add landAround(env.staticPieces, env.heightFn, env.climate.waterLevel)
+  var cachedPieces = newSeqOfCap[Piece](worldPieces.len)
+  for p in worldPieces:
     var q = p
     if not isRootSite:
       q.toWorld = compose(siteWorld, p.toWorld)
@@ -2245,7 +2255,7 @@ proc expandSetBlock(body, scSym: NimNode): NimNode {.compileTime.} =
       result.add newTree(nnkDiscardStmt, call)
     of "world":
       if st.len < 2:
-        error("`world` expects `<worldEnvExpr> [, applyClimate = ..., overrideLook = ..., mountLights = ..., mountAir = ..., mountAudio = ..., site = ...]`", st)
+        error("`world` expects `<worldEnvExpr> [, applyClimate = ..., overrideLook = ..., mountLights = ..., mountAir = ..., mountAudio = ..., site = ..., country = ...]`", st)
       var call = newCall(bindSym"setWorld", scSym, st[1])
       for i in 2 ..< st.len:
         let arg = st[i]
@@ -2258,6 +2268,7 @@ proc expandSetBlock(body, scSym: NimNode): NimNode {.compileTime.} =
           of "mountAir", "air": call.add newTree(nnkExprEqExpr, ident"mountAir", arg[1])
           of "mountAudio", "audio": call.add newTree(nnkExprEqExpr, ident"mountAudio", arg[1])
           of "site": call.add newTree(nnkExprEqExpr, ident"site", arg[1])
+          of "country": call.add newTree(nnkExprEqExpr, ident"country", arg[1])
           else: error("Unknown `world` option `" & k & "`", arg)
         else:
           error("`world` options must be named `key = value`", arg)

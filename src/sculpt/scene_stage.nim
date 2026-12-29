@@ -117,7 +117,8 @@ type
     pristine*: bool  ## Render plain finishes exactly as authored.
     keepPlain*: seq[string]  ## Path prefixes that stay plain in a livened scene.
     steady: Table[string, Steady]
-    blankSky: tuple[known, blank: bool]
+    hasRoom: bool
+    windowSide: WallSide
     probing: bool
 
 # ---------------------------------------------------------------------------
@@ -217,12 +218,10 @@ proc withClimate*(stage: SceneStage, c: EnvClimate,
   stage.hasClimate = true
   if sky != nil:
     stage.sky = sky
-    stage.blankSky.known = false
   stage
 
 proc withSky*(stage: SceneStage, sky: Environment): SceneStage {.discardable.} =
   stage.sky = sky
-  stage.blankSky.known = false
   stage
 
 proc withOpticalLens*(stage: SceneStage, lensSpec: OpticalPrescription,
@@ -397,6 +396,11 @@ proc addRoom*(stage: SceneStage, spec: RoomSpec, site = root(),
   var cachedArt: Sculpture
   result = buildArchitecturalRoom(cachedArt, site, spec, overrides)
   let cachedPieces = cachedArt.pieces
+  stage.hasRoom = true
+  for side in WallSide:
+    if spec.walls[side].windowCount > 0:
+      stage.windowSide = side
+      break
 
   stage.upsertAnchor("wall_left",  result.walls[wsLeft])
   stage.upsertAnchor("wall_right", result.walls[wsRight])
@@ -551,21 +555,27 @@ func matchesPathPrefix(piecePath, prefix: string): bool {.inline.} =
   if not prefix.startsWith("/") and piecePath.startsWith("/" & prefix): return true
   false
 
-proc openAir(stage: SceneStage): OpenAir =
-  ## Clouds and distance haze from the climate. A sky function that already has
-  ## clouds keeps them. Without one, the climate's own sky colours are used.
-  let c = stage.climate
-  result.fade = stage.sky == nil or stage.sky == defaultEnvSky
-  result.horizon = c.skyHorizon
-  result.zenith = c.skyZenith
-  result.sunDir = unit(c.sunDir)
-  result.sunColor = c.sunColor
-  result.wind = c.wind
-  if not stage.blankSky.known:
-    stage.blankSky = (true, stage.sky.isBlankSky)
-  if result.fade or stage.blankSky.blank: result.cover = c.clouds
-  result.haze = if c.extinction == default(Vec3): hazeFor(c.visibility) else: c.extinction
-  result.hazeHeight = if result.haze == default(Vec3): 0'f32 else: 260'f32
+proc unlitDaylight(stage: SceneStage): EnvClimate =
+  ## For a stage nobody gave a look. Daylight through a room's windows, or a sun
+  ## to the side and behind of the first shot's lens.
+  if stage.hasRoom: return cinemaLookClimate(clMorningWindowSun, stage.windowSide)
+  var ahead = vec3(0, 0, -1)
+  if stage.shots.len > 0:
+    let first = stage.sortedShots()[0]
+    let look = (first.aim(first.startTick) - first.eye(first.startTick)).rawVec3
+    if hypot(look[0], look[2]) > 1e-3'f32: ahead = unit(vec3(look[0], 0, look[2]))
+  daylightClimate(ahead)
+
+func handLit(light: Studio; indoors: bool): bool =
+  ## Whether a layer lit the shot itself.
+  let bare = atelier()
+  light.useMeshLights or light.environment != nil or light.backplate != nil or light.catchlight.radius > 0 or
+    light.key != bare.key or light.rim != bare.rim or light.fill != bare.fill or
+    light.keyDir != bare.keyDir or light.exposure != bare.exposure or (light.air.lit and not indoors)
+
+proc giveAir(ex: var Exposure; c: EnvClimate; sky: Environment) =
+  ex.light.openAir = c.openAir(sky)
+  ex.art.camera.farM = max(ex.art.camera.farM, farSight)
 
 proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
   let savedStage = stage
@@ -587,9 +597,7 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
     if savedStage.hasClimate:
       applyClimate(result.light, savedStage.climate, savedStage.sky,
                    savedStage.opticalLens, savedStage.sensorHeightMm)
-      if not savedStage.pristine:
-        result.light.openAir = savedStage.openAir
-        result.art.camera.farM = max(result.art.camera.farM, 9000'f32)
+      if not savedStage.pristine: result.giveAir(savedStage.climate, savedStage.sky)
     else:
       if savedStage.sky != nil:
         result.light.environment = savedStage.sky
@@ -605,6 +613,10 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
       for c in savedStage.causticCasters:
         result.light.causticCasters.add c
 
+    let unlit = not savedStage.hasClimate and savedStage.sky == nil and not savedStage.pristine
+    # Layers that read the climate, like a yard's buildings, need the sun first.
+    if unlit: savedStage.climate = savedStage.unlitDaylight
+
     let ctx = SceneContext(
       tick: t,
       seconds: float32(int64(t)) / 48000'f32,
@@ -615,6 +627,10 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
     )
     for layer in savedStage.layers:
       layer(result, ctx)
+
+    if unlit and not result.light.handLit(savedStage.hasRoom):
+      applyClimate(result.light, savedStage.climate, nil, savedStage.opticalLens, savedStage.sensorHeightMm)
+      result.giveAir(savedStage.climate, nil)
 
     if savedStage.finishOverrides.len > 0:
       for ov in savedStage.finishOverrides:
@@ -627,20 +643,11 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
 
 proc steadyPieces(stage: SceneStage, shot: StageShot, authored: Composition,
                   past: Tick): Steady =
-  ## Sample fixed times, so every frame and every render process agrees.
   let key = shot.name & "@" & $int64(shot.startTick) & "/" & $stage.layers.len
   if key in stage.steady: return stage.steady[key]
-  let start = int64(shot.startTick)
-  var times = @[start, start + 2000, start + 24000, start + 72000]
-  if int64(past) > start: times.add [(start + int64(past)) div 2, int64(past) - 1]
-  var first: MeshProbe
   stage.probing = true
   defer: stage.probing = false
-  for t in times:
-    if int64(past) > start and t >= int64(past): continue
-    # A film may end before the later samples.
-    try: result.observe(first, authored(Tick(t)).art)
-    except CatchableError: discard
+  result = steadyOver(authored, shot.startTick, past)
   stage.steady[key] = result
 
 proc buildShotComposition(stage: SceneStage, shot: StageShot, past = Tick(0)): Composition =

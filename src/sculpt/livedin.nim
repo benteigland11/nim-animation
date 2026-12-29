@@ -12,8 +12,8 @@
 ##   break up regular patterns.
 ##
 ## Use at least four bounces with a room. Light has further to travel.
-import std/math
-import ./[api, forms, surface, cinema]
+import std/[math, strutils]
+import ./[api, forms, surface, cinema, realism]
 
 type
   RoomSide* = enum
@@ -22,6 +22,7 @@ type
     ## Meshes centred on the set, with the ground near y = 0. Build them once.
     land*, trees*, stones*, weeds*, straw*: Mesh
   GroundHeight* = proc(x, z: float32): float32 {.closure.}
+  GroundMask* = proc(x, z: float32): bool {.closure.}
   RoomPaint* = array[RoomSide, Vec3]  ## Linear diffuse colour for each side.
 
 const kitchenPaint*: RoomPaint = [
@@ -123,29 +124,42 @@ func landHeight*(x, z, clear: float32; seed = 1'u32): float32 =
     result += hills * 46 * max(0'f32, 0.35'f32 + fbm3(p * 0.0021'f32, 4, 7'u32))
     result += range * 330 * max(0'f32, 0.22'f32 + fbm3(p * 0.00062'f32, 5, 11'u32))
 
-proc openCountry*(clear: float32; seed = 1'u32; inner = 0.6'f32; ground: GroundHeight = nil): Country =
+proc openCountry*(clear: float32; seed = 1'u32; inner = 0.6'f32; ground: GroundHeight = nil;
+                  innerZ = 0'f32; growth = true; blocked: GroundMask = nil): Country =
   ## Land from `inner` metres out to six kilometres around a set that fills
   ## `clear` metres. The sky's haze sets the distance, see `openair`.
   ##
-  ## Around terrain of your own, pass its height function as `ground` and its
-  ## radius as `inner`. The land joins its edge, and grass and stones stand on it.
+  ## Worlds do the following by themselves, see `landAround`. Around terrain of your
+  ## own, pass its height function as `ground` and half its width as `inner`, with
+  ## `innerZ` for half its depth when that differs. The land joins its edge, and
+  ## grass and stones stand on it where `blocked` is false. Without `growth` there
+  ## are no plants.
   if not (clear > 1 and isFinite(clear) and inner > 0 and inner < 1000):
     raise newException(ValueError, "Open country needs a clear radius over a metre and an inner radius under a kilometre")
   let own = ground
+  let deep = if innerZ > 0: innerZ else: inner
+  var level = 0'f32
+  if own != nil:
+    for i in 0..<32:
+      let a = Turn * i.float32 / 32
+      let reach = min(inner / max(1e-4'f32, abs(sin(a))), deep / max(1e-4'f32, abs(cos(a))))
+      level += own(reach * sin(a), reach * cos(a)) / 32
   proc height(x, z: float32): float32 =
     if own == nil: return landHeight(x, z, clear, seed)
-    let far = sqrt(x * x + z * z)
-    if far <= inner: return own(x, z)
+    let ex = clamp(x, -inner, inner)
+    let ez = clamp(z, -deep, deep)
+    let out1 = sqrt((x - ex) * (x - ex) + (z - ez) * (z - ez))
+    if out1 <= 0: return own(x, z)
     # Carry the edge's height outward and let it settle.
-    let edge = inner / far
-    let keep = 1 - smoothstep(inner, inner * 6, far)
-    own(x * edge, z * edge) * (0.35'f32 + 0.65'f32 * keep) + landHeight(x, z, clear, seed) * smoothstep(inner, inner * 2, far)
-  let base = 6000'f32 / inner
+    level + (own(ex, ez) - level) * (1 - smoothstep(0, inner * 5, out1)) + landHeight(x, z, clear, seed) * smoothstep(0, inner, out1)
+  # A little under your terrain, so the two never flicker where they overlap.
+  let hole = if own == nil: inner else: min(inner, deep) * 0.97'f32
+  let base = 6000'f32 / hole
   let land = patch(420, 72, proc(u, v: float32): Point[Local] =
-    let far = inner * pow(base, v)
+    let far = hole * pow(base, v)
     let x = far * sin(Turn * u)
     let z = far * cos(Turn * u)
-    localPoint(x, height(x, z), z), true)
+    localPoint(x, height(x, z) - (if own != nil and abs(x) <= inner and abs(z) <= deep: 0.12'f32 else: 0'f32), z), true)
   result = Country(land: land, trees: Mesh(), stones: Mesh(), weeds: Mesh(), straw: Mesh())
   # Trees gather in woods and hedges.
   let crown = patch(8, 6, proc(u, v: float32): Point[Local] =
@@ -157,7 +171,7 @@ proc openCountry*(clear: float32; seed = 1'u32; inner = 0.6'f32; ground: GroundH
   let leaf = Mesh(vertices: @[localPoint(-0.5, 0, 0), localPoint(0.5, 0.1, 0), localPoint(0.05, 0.75, 0.2)],
     normals: @[Normal[Local](vec3(0, 0.6, 0.8)), Normal[Local](vec3(0, 0.6, 0.8)), Normal[Local](vec3(0, 0.6, 0.8))],
     uv: @[[0'f32, 0'f32], [1'f32, 0'f32], [0.5'f32, 1'f32]], triangles: @[[0'i32, 1, 2]])
-  for i in 0..<1200:
+  for i in 0..<(if growth: 1200 else: 0):
     let far = max(inner, clear * 2.4'f32) + 42 + 900 * pow(chance(i, 31, seed), 1.5'f32)
     let turn = Turn * chance(i, 32, seed)
     let x = far * sin(turn)
@@ -192,16 +206,19 @@ proc openCountry*(clear: float32; seed = 1'u32; inner = 0.6'f32; ground: GroundH
     let size = 0.012'f32 + 0.05'f32 * rare + (if far > clear * 1.42'f32: 0.16'f32 * rare else: 0'f32)
     let x = far * sin(turn)
     let z = far * cos(turn)
+    if blocked != nil and blocked(x, z): continue
     # The yard's slab hides the land under it, so stones stand on whichever is higher.
     let floor = if own == nil and max(abs(x), abs(z)) < clear: 0'f32 else: height(x, z)
     result.stones.scatter(forms[i mod 3], vec3(x, floor + 0.12'f32 * size, z), vec3(size, size, size), 9 * chance(i, 44, seed))
-  for i in 0..<(if own == nil: 420 else: 9000):
+  let meadow = min(min(inner, deep) * 0.95'f32, 55)
+  for i in 0..<(if not growth: 0 elif own == nil: 420 else: 9000):
     let far = if own == nil: max(inner, clear * (0.93'f32 + 1.3'f32 * pow(chance(i, 51, seed), 1.6'f32)))
-              else: 0.9'f32 + inner * 0.62'f32 * pow(chance(i, 51, seed), 0.8'f32)
+              else: 0.9'f32 + meadow * pow(chance(i, 51, seed), 0.8'f32)
     let turn = Turn * chance(i, 52, seed)
     let x = far * sin(turn)
     let z = far * cos(turn)
     if own == nil and max(abs(x), abs(z)) < clear * 0.96'f32: continue
+    if blocked != nil and blocked(x, z): continue
     # Grass grows in stands on open land.
     if own != nil and fbm3(vec3(x, 8, z) * 0.16'f32, 3, seed + 9) + 0.35'f32 * chance(i, 58, seed) < 0.10'f32: continue
     let y = height(x, z)
@@ -223,7 +240,8 @@ proc openCountry*(clear: float32; seed = 1'u32; inner = 0.6'f32; ground: GroundH
         tuft.uv.add [0'f32, 0'f32]
       for t in [[0'i32, 1, 3], [0'i32, 3, 2], [2'i32, 3, 4]]:
         tuft.triangles.add [t[0] + first, t[1] + first, t[2] + first]
-  for m in [result.trees, result.stones, result.weeds, result.straw]: m.validate()
+  for m in [result.trees, result.stones, result.weeds, result.straw]:
+    if m.triangles.len > 0: m.validate()
 
 proc putCountry*(art: var Sculpture; site: Mount; country: Country;
                  earth = vec3(0.125, 0.112, 0.085)) =
@@ -238,6 +256,63 @@ proc putCountry*(art: var Sculpture; site: Mount; country: Country;
     art.put(out1, "weeds", country.weeds, enamel(vec3(0.085, 0.095, 0.034), 0, 0.85))
   if country.straw.triangles.len > 0:
     art.put(out1, "straw", country.straw, enamel(vec3(0.21, 0.165, 0.078), 0, 0.85))
+
+func bounds(p: Piece): tuple[low, high: Vec3] =
+  result = (vec3(Inf, Inf, Inf), vec3(-Inf, -Inf, -Inf))
+  if p.mesh == nil: return
+  for q in p.mesh.vertices:
+    let v = apply(p.toWorld, q).rawVec3
+    for k in 0..2:
+      result.low[k] = min(result.low[k], v[k])
+      result.high[k] = max(result.high[k], v[k])
+
+proc landAround*(pieces: openArray[Piece]; ground: GroundHeight; waterLevel = NaN.float32): seq[Piece] =
+  ## Country for a world that brings its own terrain, so it does not end at the
+  ## terrain's edge. Empty unless it clearly fits: one plain terrain mesh at least
+  ## 25 metres wide that follows `ground`, dry, open to the sky, and no country yet.
+  ## Terrain with its own material is taken as deliberate and left alone. Pale
+  ## ground, like sand and snow, gets land and stones but no plants.
+  if ground == nil or waterLevel == waterLevel: return
+  var boxes: seq[tuple[low, high: Vec3]]
+  var land = -1
+  var widest = 0'f32
+  for i, p in pieces:
+    if "country/" in string(p.id): return
+    boxes.add p.bounds
+    let (low, high) = boxes[^1]
+    let across = min(high[0] - low[0], high[2] - low[2])
+    if across >= 25 and across > widest and high[1] - low[1] < 0.5'f32 * across and p.mesh.triangles.len > 0:
+      land = i
+      widest = across
+  if land < 0 or widest > 2500 or not pieces[land].finish.canLiven: return
+  let (low, high) = boxes[land]
+  let mesh = pieces[land].mesh
+  let step = max(1, mesh.vertices.len div 200)
+  var looked, off = 0
+  for i in countup(0, mesh.vertices.high, step):
+    let v = apply(pieces[land].toWorld, mesh.vertices[i]).rawVec3
+    inc looked
+    if abs(v[1] - ground(v[0], v[2])) > 0.10'f32: inc off
+  if off * 10 > looked: return
+  let half = (high - low) * 0.5'f32
+  let mid = (high + low) * 0.5'f32
+  for i, b in boxes:
+    if i != land and b.low[1] > high[1] + 1 and
+        min((b.high[0] - b.low[0]) / half[0], (b.high[2] - b.low[2]) / half[2]) > 1: return  # A roof.
+  var things: seq[tuple[low, high: Vec3]]
+  for i, b in boxes:
+    if i != land and max(b.high[0] - b.low[0], b.high[2] - b.low[2]) > 0.25'f32: things.add b
+  let own = ground
+  let earth = pieces[land].finish.base
+  let country = openCountry(6, inner = half[0], innerZ = half[2],
+    ground = proc(x, z: float32): float32 = own(x + mid[0], z + mid[2]),
+    growth = (earth[0] + earth[1] + earth[2]) / 3 < 0.22'f32,
+    blocked = proc(x, z: float32): bool =
+      for b in things:
+        if x + mid[0] > b.low[0] and x + mid[0] < b.high[0] and z + mid[2] > b.low[2] and z + mid[2] < b.high[2]: return true)
+  var art = Sculpture()
+  art.putCountry(root().child("around", moveBy(mid[0], 0, mid[2])), country, earth)
+  art.pieces
 
 var countries {.threadvar.}: seq[tuple[clear: float32, seed: uint32, country: Country]]
 

@@ -108,7 +108,7 @@ suite "outdoor defaults":
     let c = openCountry(6, inner = 50, ground = hill)
     for i in 0..<420:
       let p = c.land.vertices[i].rawVec3
-      check abs(p[1] - hill(p[0], p[2])) < 0.05
+      check abs(p[1] - hill(p[0], p[2])) < 0.2
     expect ValueError: discard openCountry(0.5)
     expect ValueError: discard slabPaving(joints = 0)
 

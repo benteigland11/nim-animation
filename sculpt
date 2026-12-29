@@ -117,7 +117,7 @@ BRIEF_SECTIONS = {
         "  Palette:        paintMarkIVRed(), paintCrimson(), brushedAluminum(), machinedSteel(),",
         "                  weatheredAsphalt(), wetAsphalt(), warmOak(), ceramicWhite(), rubberTire(),",
         "                  smokedGlass(), clearGlass(), calibratedDustDensity(targetTau = 0.45, cloudThicknessM = 1.8)",
-        "  Looks:          lookGoldenHourSalon(wsLeft), lookIndustrialYard(), lookNightPort(),",
+        "  Looks:          (none = daylight), lookDaylight(), lookGoldenHourSalon(wsLeft), lookIndustrialYard(), lookNightPort(),",
         "                  lookDesertDusk(), lookOvercastStudio()",
         "  Scene Macro:    composeScene(\"name\"): look ... / set: / hero: / actors: / fx: / cameras:",
         "  Escape Hatches: overrideFinish prefix, finish | layer: (ex, ctx) | raw: (scene, stage)",
@@ -139,13 +139,15 @@ BRIEF_SECTIONS = {
         "  Interior: architecturalRoom myRoom: size = (W, D, H), floor = fkInlaidMarble, wall left: frenchArchWindows(...)",
         "            set: room myRoomSpec(), sunShaft = true, practicalLights = false   # true at night",
         "  Yard:     set: yard size = 24.0, finish = weatheredAsphalt(), centerZ = 0.0   # or slabPaving()",
-        "  Weather:  climate.clouds = 0.36 (0 clear .. 1 overcast), climate.visibility = 3200 metres. Your own terrain: putCountry(openCountry(..., ground = heightFn)).",
+        "  Weather:  climate.clouds = 0.36 (0 clear .. 1 overcast), climate.visibility = 3200 metres.",
         "  Outdoor:  environment myWorld: climate: / ground(x, z): / atmosphere: / lights: / marks: / sound: / static: / live(t):",
         "            set: world myWorld()   # auto-grounds actors & props via scene.groundY(x, z)",
         "  Height:   set: ground heightFn   # attach custom terrain callback directly",
         "  Lighting: Motivated raking key (12-35 deg elev, 45-125 deg off camera — never flat frontal light).",
         "            High-contrast sky (automotiveDaylightSky/daylight/nightSky) + off-camera stripSoftbox cards.",
         "            Keep linear diffuse <= 0.65 via sculpt/palette (srgb/hexColor) and bevel edges (assemblyPlate).",
+        "  Default:  No look needed: a scene without one gets daylight (or window light in a room). Plain terrain gets land to the horizon;",
+        "            `world env, country = false` stops that. Lit by hand without composeScene? One call: let film = natural(edit(opening, cuts)).",
         "  Realism:  On by default (wear, cloth, yard surroundings, clouds, distance haze, worn ground). Fix every PLAIN_SURFACES,",
         "            FLOATING_SET, EMPTY_PLACE, BLANK_SKY, CRISP_DISTANCE, BARE_GROUND, MILKY_BLACKS, BLANK_WHITES or ONE_HUE warning. Stylised on purpose: scene.stage.withPristine().",
     ],
@@ -358,8 +360,21 @@ class Topic:
                     channel=channel, shot_import="import " + entry,
                     build_flag="-d:sculpt" + channel.title(),
                     source=self.source, definitions={s: exports[s] for s in selected},
-                    example=example, line=site, example_symbol=demo,
+                    example=example, line=site, example_symbol=demo, lit_by_hand=lit_by_hand(example),
                     test=self.test, verify=f"./sculpt test {self.name}" if self.test else None)
+
+
+HAND_LIT = re.compile(r"\.illuminate\(|\blight\.(?:environment|horizon|key|sun)\s*=|\bapplyPhysicalAtmosphere\b|\batelier\(")
+MODERN = re.compile(r"\bcomposeScene\b|\binitSceneStage\b|\bnatural\(")
+
+
+@cache
+def lit_by_hand(path):
+    """True for a scene that sets its own light and so gets no default realism."""
+    if not path.startswith("examples/") or not (ROOT / path).is_file():
+        return False
+    code = "\n".join(code_lines(path))
+    return bool(HAND_LIT.search(code)) and not MODERN.search(code)
 
 
 @cache
@@ -367,7 +382,7 @@ def shot_examples():
     # Prefer the small demos. Include production shots as new folders appear.
     priority = {"sculpt": 0, "outskirts": 1}
     paths = sorted((ROOT / "examples").glob("*/*.nim"),
-                   key=lambda p: (priority.get(p.parent.name, 2), p))
+                   key=lambda p: (lit_by_hand(str(p.relative_to(ROOT))), priority.get(p.parent.name, 2), p))
     result = []
     for p in paths:
         if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(ROOT):
@@ -983,9 +998,7 @@ environment {safe_ident}World:
       let big = 0.10'f32 + 0.42'f32 * abs(sin(i.float32 * 12.9898'f32)) * min(1.0'f32, far / 9.0'f32)
       art.put(rootMount, "terrain_stone_" & $i, stones[i mod 3], enamel(vec3(0.13, 0.12, 0.105), metal = 0, roughness = 0.94),
               moveBy(x, {safe_ident}Height(x, z) + 0.06'f32 * big, z) * yaw(radians(turn)) * stretch(big, big, big))
-    # Grass and stones near the path, then land and trees out to the horizon.
-    art.putCountry(rootMount, openCountry(clear = 6.0'f32, inner = 78.0'f32, ground = {safe_ident}Height),
-                   earth = vec3(0.115, 0.094, 0.062))
+    # Grass, trees and land out to the horizon come by themselves on plain terrain.
   live(t):
     let sway = 0.01'f32 * sin(float32(int64(t)) / 48000'f32 * 2.0'f32)
     let marker = blockMesh(vec3(0.09'f32, 1.05'f32, 0.09'f32))
@@ -1496,6 +1509,8 @@ def display(item, expanded):
     print(f"  {item['shot_import']}   ·   {names}")
     label = "" if item["example_symbol"] in item["definitions"] else f" (uses {item['example_symbol']})"
     print(f"  {item['source']}:{first}   →   {item['example']}:{item['line']}{label}")
+    if item["lit_by_hand"]:
+        print("  Copy the technique, not the lighting: this example is lit by hand. Start with `./sculpt new`, or wrap the film in `natural(...)`.")
     if expanded:
         print(f"  Build with {item['build_flag']}")
         start = item["line"] - 1

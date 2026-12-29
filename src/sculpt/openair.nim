@@ -26,6 +26,7 @@ type
 
 const
   cloudBase = 1100'f32    ## Metres above the lens, for drift and parallax.
+  farSight* = 9000'f32    ## Camera far limit in metres for a scene with open air.
   clearRange = 3.912'f32  ## Optical depth at which a dark object fades to 2 percent contrast.
 
 func active*(a: OpenAir): bool = a.cover > 0 or a.fade
@@ -104,3 +105,19 @@ proc isBlankSky*(dome: SkyDome; tick = Tick(0)): bool =
       # A sun's glow bends the ring once. Clouds bend it everywhere.
       if abs(ring[i] - smooth) > 0.035'f32 * max(1e-5'f32, ring[i]): return false
   true
+
+proc airOver*(dome: SkyDome; sunDir, sunColor: Vec3; horizon = vec3(0, 0, 0); zenith = vec3(0, 0, 0);
+              wind = vec3(0, 0, 0); clouds = 0.36'f32; extinction = vec3(0, 0, 0);
+              visibility = 3200'f32): OpenAir =
+  ## The air every way of building a scene shares. A nil `dome` uses `horizon` and
+  ## `zenith`. A sky with its own clouds keeps them. Your own `extinction` wins
+  ## over `visibility`.
+  result.fade = dome == nil
+  result.horizon = horizon
+  result.zenith = zenith
+  result.sunDir = unit(sunDir)
+  result.sunColor = sunColor
+  result.wind = wind
+  if dome.isBlankSky: result.cover = clouds
+  result.haze = if extinction == default(Vec3): hazeFor(visibility) else: extinction
+  result.hazeHeight = if result.haze == default(Vec3): 0'f32 else: 260'f32
