@@ -94,7 +94,7 @@ suite "default realism":
     let k = sun[1] / length(vec3(sun[0], 0, sun[2]))
     for p in art.pieces:
       check "backdrop" in string(p.id)
-      if "ground" in string(p.id): continue
+      if "country" in string(p.id): continue  # Land, stones and trees, too low or far to shade the set.
       for v in p.mesh.vertices:
         let w = apply(p.toWorld, v).rawVec3
         check length(vec3(w[0], 0, w[2])) > 10

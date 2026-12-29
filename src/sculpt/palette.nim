@@ -131,18 +131,82 @@ func enamelHex*(hex: string,
 # 2. Procedural Dual-Surface Shaders (CPU + GPU Parity) for Ground & Pavement
 # ---------------------------------------------------------------------------
 
-dualSurface paletteAsphaltDry:
-  let broad = noise(0.32 * x, 0.32 * y, 0.32 * z) + 0.45 * noise(1.1 * x, 1.1 * y, 1.1 * z)
-  let grit = noise(28 * x, 28 * y, 28 * z) + 0.5 * noise(84 * x, 84 * y, 84 * z)
-  let sparkle = ease(0.72, 0.96, noise(190 * x, 190 * y, 190 * z))
-  let wear = ease(-0.2, 0.75, broad)
-  let shade = 0.72 + 0.28 * wear + 0.14 * grit
-  red = clamp(red * shade + 0.045 * sparkle, 0.02, 0.45)
-  green = clamp(green * shade + 0.045 * sparkle, 0.02, 0.45)
-  blue = clamp(blue * shade + 0.048 * sparkle, 0.02, 0.48)
-  roughness = clamp(0.72 - 0.18 * wear + 0.12 * grit - 0.20 * sparkle, 0.36, 0.92)
-  coat = 0.14 * sparkle
-  coatRoughness = 0.28
+when defined(sculptPristine):
+  dualSurface paletteAsphaltDry:
+    let broad = noise(0.32 * x, 0.32 * y, 0.32 * z) + 0.45 * noise(1.1 * x, 1.1 * y, 1.1 * z)
+    let grit = noise(28 * x, 28 * y, 28 * z) + 0.5 * noise(84 * x, 84 * y, 84 * z)
+    let sparkle = ease(0.72, 0.96, noise(190 * x, 190 * y, 190 * z))
+    let wear = ease(-0.2, 0.75, broad)
+    let shade = 0.72 + 0.28 * wear + 0.14 * grit
+    red = clamp(red * shade + 0.045 * sparkle, 0.02, 0.45)
+    green = clamp(green * shade + 0.045 * sparkle, 0.02, 0.45)
+    blue = clamp(blue * shade + 0.048 * sparkle, 0.02, 0.48)
+    roughness = clamp(0.72 - 0.18 * wear + 0.12 * grit - 0.20 * sparkle, 0.36, 0.92)
+    coat = 0.14 * sparkle
+    coatRoughness = 0.28
+else:
+  # Years of traffic: repairs with tarred edges, wandering cracks, oil and tyres.
+  dualSurface paletteAsphaltDry:
+    let wide = noise(0.13 * x, 0.13 * y, 0.13 * z) + 0.5 * noise(0.47 * x, 0.47 * y, 0.47 * z)
+    let bend = noise(0.8 * x, 0.8 * y, 0.8 * z) + 0.35 * noise(3.7 * x, 3.7 * y, 3.7 * z)
+    let near = 1.0 - ease(0.004, 0.02, pixelSpan)
+    let grit = near * (noise(61.0 * x, 61.0 * y, 61.0 * z) + 0.7 * noise(151.0 * x, 151.0 * y, 151.0 * z))
+    let chip = near * ease(0.52, 0.80, noise(88.0 * x + 7.0, 88.0 * y, 88.0 * z))
+    let cellX = floor((x + 0.4 * bend * 0.12) / 5.3)
+    let cellZ = floor((z + 0.4 * bend * 0.12) / 3.9)
+    let inX = (x + 0.048 * bend) / 5.3 - cellX
+    let inZ = (z + 0.048 * bend) / 3.9 - cellZ
+    let rim = min(min(inX - 0.12, 0.83 - inX) * 5.3, min(inZ - 0.16, 0.80 - inZ) * 3.9)
+    let chosen = ease(0.22, 0.24, noise(7.31 * cellX + 0.5, 1.7, 5.17 * cellZ + 0.5))
+    let repair = chosen * ease(-0.006, 0.006, rim)
+    let tar = chosen * (1.0 - ease(0.018, 0.034 + pixelSpan, abs(rim)))
+    let jag = 0.42 * noise(0.7 * x, 3.0, 0.7 * z) + 0.10 * noise(4.1 * x, 9.0, 4.1 * z) + 0.025 * noise(19.0 * x, 2.0, 19.0 * z)
+    let acrossA = x / 6.1 + 0.16 * z / 6.1 + 0.5 * jag
+    let acrossB = z / 4.7 - 0.11 * x / 4.7 + 0.6 * jag + 0.37
+    let offA = abs(acrossA - floor(acrossA) - 0.5) * 6.1
+    let offB = abs(acrossB - floor(acrossB) - 0.5) * 4.7
+    let crackA = (1.0 - ease(0.007, 0.018 + 0.7 * pixelSpan, offA)) * ease(-0.35, -0.15, noise(0.24 * x + 3.0, 6.0, 0.24 * z))
+    let crackB = (1.0 - ease(0.005, 0.014 + 0.7 * pixelSpan, offB)) * ease(-0.25, -0.05, noise(0.29 * x + 9.0, 1.0, 0.29 * z))
+    let crack = max(crackA, crackB)
+    let lane = z + 0.8 * noise(0.09 * x, 5.0, 0.4)
+    let track = (1.0 - ease(0.07, 0.17, abs(abs(lane - 1.6) - 0.78))) * ease(-0.35, 0.5, noise(0.33 * x, 8.0, 0.6 * z))
+    let oil = ease(0.50, 0.78, noise(0.9 * x + 4.0, 4.0, 0.9 * z) + 0.16 * noise(7.0 * x, 1.0, 7.0 * z))
+    let dust = ease(0.0, 0.8, 0.0 - wide + 0.35 * bend)
+    let open = clamp(crack * (1.0 - repair), 0.0, 1.0)
+    let shade = (0.92 + 0.13 * wide + 0.07 * bend + 0.20 * grit) * (1.0 - 0.30 * repair) * (1.0 - 0.22 * track) * (1.0 - 0.45 * oil) * (1.0 - 0.72 * open) * (1.0 - 0.66 * tar)
+    red = clamp(red * shade + 0.030 * chip + 0.034 * dust, 0.004, 0.45)
+    green = clamp(green * shade + 0.029 * chip + 0.029 * dust, 0.004, 0.45)
+    blue = clamp(blue * shade + 0.028 * chip + 0.021 * dust, 0.004, 0.48)
+    roughness = clamp(0.86 + 0.06 * grit - 0.10 * track - 0.16 * oil - 0.16 * tar + 0.06 * dust, 0.30, 1.0)
+    coat = 0.0
+
+# Cast slabs. param0 is the joint spacing in metres.
+dualSurface paletteSlabs:
+  let wide = noise(0.13 * x, 0.13 * y, 0.13 * z) + 0.5 * noise(0.47 * x, 0.47 * y, 0.47 * z)
+  let bend = noise(0.8 * x, 0.8 * y, 0.8 * z) + 0.35 * noise(3.7 * x, 3.7 * y, 3.7 * z)
+  let near = 1.0 - ease(0.004, 0.02, pixelSpan)
+  let grit = near * (noise(61.0 * x, 61.0 * y, 61.0 * z) + 0.7 * noise(151.0 * x, 151.0 * y, 151.0 * z))
+  let chip = near * ease(0.52, 0.80, noise(88.0 * x + 7.0, 88.0 * y, 88.0 * z))
+  let cellX = floor(x / param0)
+  let cellZ = floor(z / param0)
+  let inX = x / param0 - cellX
+  let inZ = z / param0 - cellZ
+  let rim = min(min(inX, 1.0 - inX), min(inZ, 1.0 - inZ)) * param0 + 0.003 * bend
+  let joint = 1.0 - ease(0.006, 0.014 + 0.6 * pixelSpan, rim)
+  let edge = 1.0 - ease(0.02, 0.35, rim + 0.05 * bend)
+  let own = noise(7.31 * cellX + 0.5, 1.7, 5.17 * cellZ + 0.5)
+  let jag = 0.42 * noise(0.7 * x, 3.0, 0.7 * z) + 0.10 * noise(4.1 * x, 9.0, 4.1 * z) + 0.025 * noise(19.0 * x, 2.0, 19.0 * z)
+  let across = x / 5.3 + 0.7 * z / 5.3 + 0.5 * jag
+  let crack = (1.0 - ease(0.002, 0.008 + 0.5 * pixelSpan, abs(across - floor(across) - 0.5) * 5.3)) * ease(0.05, 0.12, own)
+  let lane = z + 0.8 * noise(0.09 * x, 5.0, 0.4)
+  let track = (1.0 - ease(0.07, 0.17, abs(abs(lane - 1.6) - 0.78))) * ease(-0.35, 0.5, noise(0.33 * x, 8.0, 0.6 * z))
+  let oil = ease(0.42, 0.74, noise(0.9 * x + 4.0, 4.0, 0.9 * z) + 0.16 * noise(7.0 * x, 1.0, 7.0 * z))
+  let water = ease(0.05, 0.7, 0.7 * bend - 0.4 * wide)
+  let shade = (0.94 + 0.12 * own + 0.10 * wide + 0.06 * bend + 0.11 * grit) * (1.0 - 0.16 * water) * (1.0 - 0.17 * edge) * (1.0 - 0.26 * track) * (1.0 - 0.48 * oil) * (1.0 - 0.7 * crack) * (1.0 - 0.75 * joint)
+  red = clamp(red * shade + 0.03 * chip, 0.004, 0.8)
+  green = clamp(green * shade * (1.0 - 0.02 * edge) + 0.03 * chip, 0.004, 0.8)
+  blue = clamp(blue * shade * (1.0 - 0.07 * edge) + 0.028 * chip, 0.004, 0.8)
+  roughness = clamp(roughness + 0.05 * grit - 0.10 * track - 0.14 * oil, 0.45, 1.0)
 
 dualSurface paletteAsphaltWet:
   let macroVar = noise(0.45 * x, 0.45 * y, 0.45 * z) + 0.45 * noise(1.6 * x, 1.6 * y, 1.6 * z)
@@ -307,6 +371,13 @@ func rawConcrete*(): Finish =
     metal = 0.0'f32,
     roughness = 0.86'f32,
   ).sandCast
+
+func slabPaving*(joints = 3.6'f32; tone = vec3(0.24, 0.235, 0.222)): Finish =
+  ## Old cast concrete in square slabs, with joints every `joints` metres,
+  ## cracks, stains and tyre marks. For floors whose local units are metres.
+  if not (joints > 0.2'f32 and isFinite(joints)):
+    raise newException(ValueError, "Slab joints need a spacing over 0.2 metres")
+  enamel(tone, metal = 0.0'f32, roughness = 0.88'f32).withSurface(paletteSlabs, [joints, 0'f32, 0'f32, 0'f32])
 
 func weatheredAsphalt*(): Finish =
   ## Sunlit weathered paddock/road asphalt tarmac with mineral aggregate sparkle.

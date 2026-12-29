@@ -360,7 +360,7 @@ proc escapedSpectral(w: ptr Work, origin, dir: Vec3, throughput: HeroSpectrum[4]
                      waves: HeroWavelengths[4], throughGlass = false): HeroSpectrum[4] =
   var envSpec: HeroSpectrum[4]
   if w.sky.bounceSky:
-    let rgb = w.sky.environment(Point[World](origin), Direction[World](dir), w.scene.tick)
+    let rgb = w.sky.skyAt(Point[World](origin), Direction[World](dir), w.scene.tick)
     if not isFinite(rgb) or min(rgb[0], min(rgb[1], rgb[2])) < 0:
       raise newException(ValueError, "Invalid environment radiance")
     for k in 0..3: envSpec[k] = rgbToRadiance(rgb, waves[k])

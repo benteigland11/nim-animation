@@ -10,7 +10,7 @@
 ## 6. Motion & catch physics (`auditMotionPhysics`: `PHANTOM_AIR_FORCE`, `INSTANT_STOP_VIOLATION`,
 ##    `WRONG_LEAN_DIRECTION`, `UNEARNED_AIR_SPIN`).
 ## 7. Things that make a frame look like a game (`auditLook`: `PLAIN_SURFACES`, `FLOATING_SET`,
-##    `EMPTY_PLACE`, `FEW_BOUNCES`, and from scout pictures `MILKY_BLACKS`, `BLANK_WHITES`, `ONE_HUE`).
+##    `EMPTY_PLACE`, `BLANK_SKY`, `CRISP_DISTANCE`, `BARE_GROUND`, `FEW_BOUNCES`, and from scout pictures `MILKY_BLACKS`, `BLANK_WHITES`, `ONE_HUE`).
 ##
 ## API:
 ## - `auditExposure(ex, frame = 0, floorY = 0.0, minGapM = 0.002, maxVolumeTau = 1.5, ...)` -> `FrameAuditReport`
@@ -121,7 +121,7 @@ func isGroundOrFloorName(name: string): bool =
     if seg in ["floor", "ground", "yard_floor", "walnut_floor", "terrain",
                "tarmac", "apron", "slab", "road", "pavement", "runway",
                "soil", "sand_bed", "sandbed", "foundation", "subfloor",
-               "grout", "street_facade", "street_backdrop"]:
+               "grout", "street_facade", "street_backdrop", "country"]:
       return true
     if seg.startsWith("floor_") or seg.endsWith("_floor") or
        seg.startsWith("ground_") or seg.endsWith("_ground") or
@@ -160,7 +160,7 @@ func isSkyOrTerrainName(name: string): bool =
   for seg in segs:
     if seg in ["sky", "sky_haze", "backdrop", "terrain", "horizon", "valley",
                "mountain", "ocean", "sea", "ground", "yard_floor", "tarmac",
-               "street_backdrop", "street_facade", "cyclorama"]:
+               "street_backdrop", "street_facade", "cyclorama", "country"]:
       return true
     if seg.startsWith("terrain_") or seg.startsWith("sky_") or
        seg.startsWith("mountain_") or seg.startsWith("valley_"):
@@ -1060,6 +1060,18 @@ proc auditLook*(ex: Exposure, frame = 0): seq[PreflightIssue] =
     result.add PreflightIssue(severity: pfWarn, code: "EMPTY_PLACE", frame: frame, piece: "backdrop",
       message: "Nothing stands behind the subject but bare ground and sky",
       hint: "Use `yard` with its surroundings, call `neighbours` from sculpt/livedin, or add terrain, trees or a skyline")
+  if m.pathLit and m.sky > 0.12'f32 and m.sunlit and m.blankSky:
+    result.add PreflightIssue(severity: pfWarn, code: "BLANK_SKY", frame: frame, piece: "sky",
+      message: percent(m.sky) & " of the picture is sky with nothing in it but a fade",
+      hint: "Set climate.clouds (0.36 is the default), or use a cloud sky from sculpt/palette")
+  if m.pathLit and m.farthest > 150'f32 and m.farShare > 0.03'f32 and m.farClear > 0.94'f32:
+    result.add PreflightIssue(severity: pfWarn, code: "CRISP_DISTANCE", frame: frame, piece: "air",
+      message: "Things " & $int(m.farthest) & " m away are as crisp as things nearby, so the place looks like a model",
+      hint: "Set climate.visibility in metres (3200 is the default, 10000 is a very clear day)")
+  if m.pathLit and m.bareGround > 0.30'f32:
+    result.add PreflightIssue(severity: pfWarn, code: "BARE_GROUND", frame: frame, piece: m.groundPiece,
+      message: percent(m.bareGround) & " of the picture is one stretch of ground with nothing lying or growing on it",
+      hint: "Add `openCountry` from sculpt/livedin for stones and grass, `slabPaving` or `weatheredAsphalt` for a floor, or tracks and litter")
   if m.pathLit and m.openness < 0.15'f32 and ex.light.diffuseBounces < 4:
     result.add PreflightIssue(severity: pfWarn, code: "FEW_BOUNCES", frame: frame, piece: "lighting",
       message: "An enclosed set has " & $ex.light.diffuseBounces & " light bounces, so corners go dead and lose colour",

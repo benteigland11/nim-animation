@@ -117,6 +117,7 @@ type
     pristine*: bool  ## Render plain finishes exactly as authored.
     keepPlain*: seq[string]  ## Path prefixes that stay plain in a livened scene.
     steady: Table[string, Steady]
+    blankSky: tuple[known, blank: bool]
     probing: bool
 
 # ---------------------------------------------------------------------------
@@ -216,10 +217,12 @@ proc withClimate*(stage: SceneStage, c: EnvClimate,
   stage.hasClimate = true
   if sky != nil:
     stage.sky = sky
+    stage.blankSky.known = false
   stage
 
 proc withSky*(stage: SceneStage, sky: Environment): SceneStage {.discardable.} =
   stage.sky = sky
+  stage.blankSky.known = false
   stage
 
 proc withOpticalLens*(stage: SceneStage, lensSpec: OpticalPrescription,
@@ -548,6 +551,22 @@ func matchesPathPrefix(piecePath, prefix: string): bool {.inline.} =
   if not prefix.startsWith("/") and piecePath.startsWith("/" & prefix): return true
   false
 
+proc openAir(stage: SceneStage): OpenAir =
+  ## Clouds and distance haze from the climate. A sky function that already has
+  ## clouds keeps them. Without one, the climate's own sky colours are used.
+  let c = stage.climate
+  result.fade = stage.sky == nil or stage.sky == defaultEnvSky
+  result.horizon = c.skyHorizon
+  result.zenith = c.skyZenith
+  result.sunDir = unit(c.sunDir)
+  result.sunColor = c.sunColor
+  result.wind = c.wind
+  if not stage.blankSky.known:
+    stage.blankSky = (true, stage.sky.isBlankSky)
+  if result.fade or stage.blankSky.blank: result.cover = c.clouds
+  result.haze = if c.extinction == default(Vec3): hazeFor(c.visibility) else: c.extinction
+  result.hazeHeight = if result.haze == default(Vec3): 0'f32 else: 260'f32
+
 proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
   let savedStage = stage
   let savedShot = shot
@@ -568,6 +587,9 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
     if savedStage.hasClimate:
       applyClimate(result.light, savedStage.climate, savedStage.sky,
                    savedStage.opticalLens, savedStage.sensorHeightMm)
+      if not savedStage.pristine:
+        result.light.openAir = savedStage.openAir
+        result.art.camera.farM = max(result.art.camera.farM, 9000'f32)
     else:
       if savedStage.sky != nil:
         result.light.environment = savedStage.sky

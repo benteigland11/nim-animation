@@ -75,13 +75,16 @@ Cartoon or clay-like renders almost always come from flat lighting, uniform skie
 2. **Give specular surfaces real contrast to reflect:** Glossy paint, glass, metal, and wet tarmac read as clay under a uniform sky. Use high-contrast sky/horizon gradients (`automotiveDaylightSky`, `daylight`, `nightSky`, or `lookIndustrialYard` / `lookGoldenHourSalon`) plus off-camera `stripSoftbox` / window reflection cards (**positioned outside the camera frustum**) so curved bevels catch crisp highlight ribbons.
 3. **Never type sRGB numbers into linear RGB albedos:** Linear diffuse values `> 0.65` glow like cartoon cel-shading and wash out shadow contact. Always use `sculpt/palette` (`srgb(...)`, `hexColor(...)`, `enamelHex(...)`, `paintMarkIVRed()`, `rawConcrete()`, `weatheredAsphalt()`).
 4. **Physical camera & filmic response (`fmAgX`, calibrated bounces & micro-finish):** Use `fmAgX` filmic tone mapping, 4 light bounces indoors and at least 2 outdoors (`climate.bounces`), subtle optical finish (`bloom ~ 0.04–0.08`, `halation ~ 0.01`, `grain ~ 0.012`), beveled edges (`assemblyPlate`, `bevel > 0`), and `meter` (`stopsTo`) to verify exposure instead of guessing.
-5. **Leave the default realism on.** Nobody should have to ask for it. A composed scene already gives plain finishes wear and grain, dresses actors in woven cloth, puts buildings around a `yard` and keeps room air clear. `inspect` and `scout` then warn about what is left:
+5. **Leave the default realism on.** Nobody should have to ask for it. A composed scene already gives plain finishes wear and grain, dresses actors in woven cloth, puts buildings and open country around a `yard`, adds clouds lit by your sun and haze over distance, and keeps room air clear. `inspect` and `scout` then warn about what is left:
 
    | Warning | Do this |
    | :--- | :--- |
    | `PLAIN_SURFACES` | Moving meshes cannot get wear automatically. Give them `everydayCloth`, a textile or a `material`. |
    | `FLOATING_SET` | Use `room`, or `unseenRoom` and `skyPane` around a small set. Leave the sun's side open. |
    | `EMPTY_PLACE` | Keep the yard's surroundings, or add `neighbours`, terrain or trees. |
+   | `BLANK_SKY` | Set `climate.clouds`, or use a cloud sky from `sculpt/palette`. |
+   | `CRISP_DISTANCE` | Set `climate.visibility` in metres. 3200 is the default. |
+   | `BARE_GROUND` | Add `openCountry` for stones and grass, or `slabPaving` or `weatheredAsphalt`. |
    | `FEW_BOUNCES` | Use at least 4 bounces indoors. |
    | `MILKY_BLACKS` | Remove haze before touching the lights. |
    | `BLANK_WHITES` | Lower exposure, or put a darker surface under a pale subject. |

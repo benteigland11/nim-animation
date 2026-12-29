@@ -65,7 +65,7 @@ func gpuLimitations*(art:Sculpture,light:Studio):string =
   if not light.useMeshLights:reasons.add "studio lighting"
   if light.environment!=nil:reasons.add "sampled environment"
   if light.backplate!=nil:reasons.add "camera plate"
-  if light.air.bounded or light.air.lit or light.volumes.len>0 or light.extinction!=default(Vec3):
+  if light.air.bounded or light.air.lit or light.volumes.len>0 or light.extinction!=default(Vec3) or light.openAir.hazy:
     reasons.add "atmosphere"
   if light.filterRay!=nil or light.opticalLens.surfaces.len>0:
     reasons.add "lens sampling"

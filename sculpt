@@ -138,15 +138,16 @@ BRIEF_SECTIONS = {
         "## Set & Lighting (Interiors, Yards, Worlds — Avoid Cartoon/Clay Lighting)",
         "  Interior: architecturalRoom myRoom: size = (W, D, H), floor = fkInlaidMarble, wall left: frenchArchWindows(...)",
         "            set: room myRoomSpec(), sunShaft = true, practicalLights = false   # true at night",
-        "  Yard:     set: yard size = 24.0, finish = weatheredAsphalt(), centerZ = 0.0",
+        "  Yard:     set: yard size = 24.0, finish = weatheredAsphalt(), centerZ = 0.0   # or slabPaving()",
+        "  Weather:  climate.clouds = 0.36 (0 clear .. 1 overcast), climate.visibility = 3200 metres. Your own terrain: putCountry(openCountry(..., ground = heightFn)).",
         "  Outdoor:  environment myWorld: climate: / ground(x, z): / atmosphere: / lights: / marks: / sound: / static: / live(t):",
         "            set: world myWorld()   # auto-grounds actors & props via scene.groundY(x, z)",
         "  Height:   set: ground heightFn   # attach custom terrain callback directly",
         "  Lighting: Motivated raking key (12-35 deg elev, 45-125 deg off camera — never flat frontal light).",
         "            High-contrast sky (automotiveDaylightSky/daylight/nightSky) + off-camera stripSoftbox cards.",
         "            Keep linear diffuse <= 0.65 via sculpt/palette (srgb/hexColor) and bevel edges (assemblyPlate).",
-        "  Realism:  On by default (wear, cloth, yard surroundings, clear air). Fix every PLAIN_SURFACES, FLOATING_SET, EMPTY_PLACE,",
-        "            MILKY_BLACKS, BLANK_WHITES or ONE_HUE warning. Stylised on purpose: scene.stage.withPristine().",
+        "  Realism:  On by default (wear, cloth, yard surroundings, clouds, distance haze, worn ground). Fix every PLAIN_SURFACES,",
+        "            FLOATING_SET, EMPTY_PLACE, BLANK_SKY, CRISP_DISTANCE, BARE_GROUND, MILKY_BLACKS, BLANK_WHITES or ONE_HUE warning. Stylised on purpose: scene.stage.withPristine().",
     ],
     "geometry": [
         "## Geometry (1. One Mathematical Contract + 2. Craft Foundry First)",
@@ -929,7 +930,7 @@ environment {safe_ident}World:
     skyHorizon = vec3(0.76, 0.62, 0.48)
     skyZenith = vec3(0.16, 0.28, 0.50)
     wind = vec3(1.6, 0.0, 0.4)
-    exposure = 1.02
+    exposure = 0.94
     film = fmAgX
     bounces = 4
     bloom = 0.05
@@ -939,7 +940,7 @@ environment {safe_ident}World:
     {safe_ident}Height(x, z)
   atmosphere:
     bounds = (worldPoint(-6, 0, -6), worldPoint(6, 5, 6))
-    extinction = calibratedDustDensity(targetTau = 0.35'f32, cloudThicknessM = 12.0'f32)
+    extinction = calibratedDustDensity(targetTau = 0.06'f32, cloudThicknessM = 12.0'f32)
     ambient = vec3(0.01, 0.012, 0.016)
     resolution = [16, 12, 16]
     step = 0.25
@@ -971,7 +972,7 @@ environment {safe_ident}World:
       let z = 160.0'f32 * (v - 0.5'f32)
       localPoint(x, {safe_ident}Height(x, z), z)
     )
-    art.put(rootMount, "terrain", terrainMesh, enamel(vec3(0.15, 0.125, 0.085), metal = 0, roughness = 0.95))
+    art.put(rootMount, "terrain", terrainMesh, enamel(vec3(0.115, 0.094, 0.062), metal = 0, roughness = 0.95))
     # Loose rock, thick enough near the path to give the ground scale.
     let stones = [fieldStone(1), fieldStone(2), fieldStone(3)]
     for i in 0..<140:
@@ -980,8 +981,11 @@ environment {safe_ident}World:
       let x = far * cos(turn)
       let z = far * sin(turn)
       let big = 0.10'f32 + 0.42'f32 * abs(sin(i.float32 * 12.9898'f32)) * min(1.0'f32, far / 9.0'f32)
-      art.put(rootMount, "terrain_stone_" & $i, stones[i mod 3], rawConcrete(),
+      art.put(rootMount, "terrain_stone_" & $i, stones[i mod 3], enamel(vec3(0.13, 0.12, 0.105), metal = 0, roughness = 0.94),
               moveBy(x, {safe_ident}Height(x, z) + 0.06'f32 * big, z) * yaw(radians(turn)) * stretch(big, big, big))
+    # Grass and stones near the path, then land and trees out to the horizon.
+    art.putCountry(rootMount, openCountry(clear = 6.0'f32, inner = 78.0'f32, ground = {safe_ident}Height),
+                   earth = vec3(0.115, 0.094, 0.062))
   live(t):
     let sway = 0.01'f32 * sin(float32(int64(t)) / 48000'f32 * 2.0'f32)
     let marker = blockMesh(vec3(0.09'f32, 1.05'f32, 0.09'f32))

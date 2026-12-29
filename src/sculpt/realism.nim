@@ -23,6 +23,13 @@ type
     keyToFill*: float32     ## Sun over sky irradiance at visible points. Infinite without fill.
     reach*: float32         ## Median distance from the lens to what it sees, metres.
     extent*: float32        ## Widest horizontal size of everything in the set, metres.
+    sky*: float32           ## Part of the frame that shows sky.
+    blankSky*: bool         ## The sky is a plain fade.
+    farthest*: float32      ## Distance to the farthest thing seen, metres.
+    farShare*: float32      ## Part of the frame beyond 150 metres.
+    farClear*: float32      ## Mean share of light from beyond 150 metres that haze lets through.
+    bareGround*: float32    ## Part of the frame taken by one flat ground piece, when nothing small lies on it.
+    groundPiece*: string
     pathLit*, sunlit*: bool
   PictureMeasure* = object
     ## Read from a finished frame in display values, 0..1.
@@ -30,7 +37,11 @@ type
     nearWhite*: float32   ## Part of the picture close to blank white.
     chroma*: float32      ## Mean difference between the strongest and weakest channel.
     oneHue*: float32      ## 1 when every coloured pixel shares one hue.
-  Steady* = Table[string, bool]  ## Pieces seen so far, true while their mesh holds still.
+  PieceNature* = enum
+    bending  ## The mesh changes shape in the shot.
+    solid
+    ground   ## Solid, wide and low, like land or a floor slab.
+  Steady* = Table[string, PieceNature]
   MeshProbe* = Table[string, Mesh]
 
 # param0 separates objects. param1..3 turn local units into metres.
@@ -50,6 +61,28 @@ dualSurface everydaySurface:
   blue = blue * shade * (1.0 - soil)
   roughness = clamp(roughness + 0.13 * touch * (1.0 - roughness) + 0.05 * mottle * roughness + 0.03 * grain, 0.02, 1.0)
   coatRoughness = clamp(coatRoughness + 0.10 * touch + 0.015 * grain, 0.01, 1.0)
+
+# Bare earth: damp and dry areas, thin growth, crumbs and small stones. Pale
+# ground, like snow and salt, keeps its colour and gets only drifts.
+dualSurface earthSurface:
+  let px = x * param1 + param0
+  let py = y * param2
+  let pz = z * param3 - param0 * 0.61
+  let wide = noise(0.021 * px, 0.05 * py, 0.021 * pz) + 0.55 * noise(0.083 * px, 0.1 * py, 0.083 * pz)
+  let patchy = noise(0.31 * px, 0.31 * py, 0.31 * pz) + 0.6 * noise(1.13 * px, 1.13 * py, 1.13 * pz)
+  let clods = (1.0 - ease(0.04, 0.16, pixelSpan)) * (noise(4.3 * px, 4.3 * py, 4.3 * pz) + 0.7 * noise(11.0 * px, 11.0 * py, 11.0 * pz))
+  let near = 1.0 - ease(0.004, 0.02, pixelSpan)
+  let crumbs = near * (noise(41.0 * px, 41.0 * py, 41.0 * pz) + 0.6 * noise(97.0 * px, 97.0 * py, 97.0 * pz))
+  let chips = near * ease(0.50, 0.66, noise(43.0 * px + 3.0, 43.0 * py, 43.0 * pz)) * ease(-0.2, 0.7, patchy)
+  let pale = ease(0.30, 0.50, (red + green + blue) / 3.0)
+  let growth = (1.0 - pale) * ease(0.0, 1.15, wide + 0.55 * patchy + 0.55 * noise(2.9 * px, 2.9 * py, 2.9 * pz) + 0.22 * clods)
+  let damp = (1.0 - pale) * ease(0.15, 0.85, 0.55 * patchy - 0.8 * wide + 0.15 * clods)
+  let amount = 1.0 - 0.7 * pale
+  let shade = 1.0 + amount * (0.14 * patchy + 0.15 * clods + 0.17 * crumbs) - 0.36 * damp + 0.05 * pale * wide
+  red = max(0.002, red * shade * (1.0 - 0.40 * growth) + amount * 0.050 * chips)
+  green = max(0.002, green * shade * (1.0 - 0.20 * growth) + amount * 0.047 * chips)
+  blue = max(0.002, blue * shade * (1.0 - 0.45 * growth) + amount * 0.042 * chips)
+  roughness = clamp(roughness - 0.22 * damp + 0.05 * crumbs, 0.35, 1.0)
 
 # Cloth follows its UVs, so the weave moves with the body. param1 and param2 are
 # the panel's width and length in metres.
@@ -103,6 +136,12 @@ func everydayCloth*(f: Finish; name = ""; width = 0.52'f32; length = 0.95'f32): 
   let seed = float32(cast[uint](hash(name)) mod 1024'u) * 0.173'f32
   base.withSurface(twillSurface, [seed, width, length, 0'f32])
 
+func onGround*(f: Finish; name = ""; size = vec3(1, 1, 1)): Finish =
+  ## Earth for a plain finish on land. See `everyday`.
+  if not f.canLiven: return f
+  let seed = float32(cast[uint](hash(name)) mod 512'u) * 0.173'f32
+  f.withSurface(earthSurface, [seed, size[0], size[1], size[2]])
+
 func metresPerUnit(m: Affine[Local, World]): Vec3 =
   for k in 0..2: result[k] = length(vec3(m.cols[k][0], m.cols[k][1], m.cols[k][2]))
 
@@ -116,6 +155,22 @@ func sameShape(a, b: Mesh): bool =
     if a.vertices[k].rawVec3 != b.vertices[k].rawVec3: return false
   true
 
+func worldSize(p: Piece): Vec3 =
+  var low = vec3(Inf, Inf, Inf)
+  var high = vec3(-Inf, -Inf, -Inf)
+  let step = max(1, p.mesh.vertices.len div 256)
+  for i in countup(0, p.mesh.vertices.high, step):
+    let v = apply(p.toWorld, p.mesh.vertices[i]).rawVec3
+    for k in 0..2:
+      low[k] = min(low[k], v[k])
+      high[k] = max(high[k], v[k])
+  if low[0] <= high[0]: result = high - low
+
+func isGround(p: Piece): bool =
+  ## At least 25 metres both ways, and much wider than tall.
+  let s = p.worldSize
+  min(s[0], s[2]) >= 25 and s[1] < 0.35'f32 * min(s[0], s[2])
+
 proc observe*(steady: var Steady; first: var MeshProbe; art: Sculpture) =
   ## Compare meshes at several times in a shot. A pattern fixed in space would
   ## slide over cloth and bodies, whose meshes are rebuilt as they move.
@@ -124,9 +179,9 @@ proc observe*(steady: var Steady; first: var MeshProbe; art: Sculpture) =
     let name = string(p.id)
     if name notin first:
       first[name] = p.mesh
-      steady[name] = true
+      steady[name] = if p.isGround: ground else: solid
     elif not sameShape(first[name], p.mesh):
-      steady[name] = false
+      steady[name] = bending
 
 func keptPlain(name: string; keep: openArray[string]): bool =
   for prefix in keep:
@@ -136,10 +191,34 @@ proc liven*(art: var Sculpture; steady: Steady; keep: openArray[string] = []) =
   ## Give every plain finish that can take it an everyday surface.
   for p in art.pieces.mitems:
     let name = string(p.id)
-    if p.finish.canLiven and steady.getOrDefault(name) and not name.keptPlain(keep):
-      p.finish = p.finish.everyday(name, p.toWorld.metresPerUnit)
+    if not p.finish.canLiven or name.keptPlain(keep): continue
+    case steady.getOrDefault(name)
+    of bending: discard
+    of solid: p.finish = p.finish.everyday(name, p.toWorld.metresPerUnit)
+    of ground: p.finish = p.finish.onGround(name, p.toWorld.metresPerUnit)
 
 func luminance(c: Vec3): float32 = 0.2126'f32 * c[0] + 0.7152'f32 * c[1] + 0.0722'f32 * c[2]
+
+func isBroad(p: Piece): bool =
+  let s = p.worldSize
+  min(s[0], s[2]) >= 12
+func isLitter(p: Piece): bool =
+  ## Small things, or many small things in one mesh, lying about.
+  let s = p.worldSize
+  let name = string(p.id)
+  max(s[0], s[2]) < 0.6'f32 or name.contains("/stones") or name.contains("/weeds") or name.contains("/straw") or
+    name.contains("litter") or name.contains("grass") or name.contains("pebble")
+
+proc clearness(light: Studio; eye: Point[World]; d: Vec3; distance: float32): float32 =
+  ## Share of green light that haze lets through along unit `d`.
+  if light.openAir.hazy:
+    # A white surface against black air shows what is left.
+    var a = light.openAir
+    a.fade = true
+    a.horizon = vec3(0, 0, 0)
+    a.zenith = vec3(0, 0, 0)
+    a.hazed(vec3(1, 1, 1), nil, eye, d, distance, light.hazeStart, Tick(0))[1]
+  else: exp(-light.extinction[1] * max(0'f32, distance - light.hazeStart))
 
 proc measureLook*(ex: Exposure; aspect = 16'f32 / 9'f32; columns = 48; rays = 24): LookMeasure =
   ## Cast a coarse grid through the lens, then `rays` around each visible point.
@@ -162,13 +241,26 @@ proc measureLook*(ex: Exposure; aspect = 16'f32 / 9'f32; columns = 48; rays = 24
   var seen = initCountTable[int]()
   var depths, upright: seq[float32]
   var open, fill: float64
-  var probes, hits = 0
+  var probes, hits, beyond, misses, level, litter = 0
+  var clear: float64
+  var floors = initCountTable[int]()
   for row in 0..<rows:
     for col in 0..<columns:
       let sx = (2 * (col.float32 + 0.5'f32) / columns.float32 - 1) * scale * aspect
       let sy = (1 - 2 * (row.float32 + 0.5'f32) / rows.float32) * scale
       let h = trace(addr world, eye, unit(ahead + right * sx + up * sy), 0.001, 1e6)
+      if h.piece < 0: inc misses
       if h.piece < 0 or ex.art.pieces[h.piece].finish.isSource: continue
+      result.farthest = max(result.farthest, h.dist)
+      if h.dist > 150:
+        inc beyond
+        let d = unit(ahead + right * sx + up * sy)
+        clear += ex.light.clearness(Point[World](eye), d, h.dist)
+      if h.pos[1] < eye[1] and h.dist < 60:
+        if h.geomNormal[1] > 0.96'f32 and ex.art.pieces[h.piece].isBroad:
+          inc level
+          floors.inc h.piece
+        elif ex.art.pieces[h.piece].isLitter: inc litter
       inc hits
       seen.inc h.piece
       depths.add h.dist
@@ -187,7 +279,7 @@ proc measureLook*(ex: Exposure; aspect = 16'f32 / 9'f32; columns = 48; rays = 24
         if world.addr.blocked(start, d, 1e6): continue
         open += 1
         if ex.light.environment != nil:
-          fill += luminance(ex.light.environment(Point[World](start), Direction[World](d), ex.art.tick))
+          fill += luminance(ex.light.skyAt(Point[World](start), Direction[World](d), ex.art.tick))
   var low = vec3(Inf, Inf, Inf)
   var high = vec3(-Inf, -Inf, -Inf)
   for p in ex.art.pieces:
@@ -199,7 +291,19 @@ proc measureLook*(ex: Exposure; aspect = 16'f32 / 9'f32; columns = 48; rays = 24
         low[k] = min(low[k], v[k])
         high[k] = max(high[k], v[k])
   result.extent = max(high[0] - low[0], high[2] - low[2])
-  result.surface = hits.float32 / float32(rows * columns)
+  let cells = float32(rows * columns)
+  result.surface = hits.float32 / cells
+  result.sky = misses.float32 / cells
+  result.blankSky = ex.light.openAir.cover <= 0 and (ex.light.openAir.fade or ex.light.environment.isBlankSky(ex.art.tick))
+  result.farShare = beyond.float32 / cells
+  if beyond > 0: result.farClear = float32(clear / beyond.float64)
+  if floors.len > 0 and litter == 0:
+    let (piece, count) = floors.largest
+    let finish = ex.art.pieces[piece].finish
+    result.groundPiece = string(ex.art.pieces[piece].id)
+    # Paving and terrain materials bring their own cracks, stones and growth.
+    if finish.isPlain or finish.program.host == earthSurface.host or finish.program.host == everydaySurface.host:
+      result.bareGround = count.float32 / cells
   if hits == 0: return
   depths.sort()
   result.reach = depths[depths.len div 2]

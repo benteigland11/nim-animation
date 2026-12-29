@@ -31,6 +31,8 @@ type
     bloom*, halation*, grain*, vignette*: float32
     extinction*: Vec3
     hazeStart*: float32
+    clouds*: float32            ## 0 clear .. 1 overcast, over any sky that has no clouds of its own.
+    visibility*: float32        ## Metres until far things fade out. Used when `extinction` is zero; 0 means clear air.
     contactRange*: float32
     spectral*: bool             ## Hero-wavelength 4-lane spectral path transport (Gate P1).
     sunKelvin*: float32         ## Planckian solar temperature when spectral=true (default 5778 K).
@@ -166,6 +168,8 @@ func defaultEnvClimate*(): EnvClimate =
     vignette: 0.24'f32,
     extinction: vec3(0.0, 0.0, 0.0),
     hazeStart: 0.0'f32,
+    clouds: 0.36'f32,
+    visibility: 3200.0'f32,
     contactRange: 0.0'f32,
     spectral: false,
     sunKelvin: 5778.0'f32,
@@ -231,6 +235,10 @@ func checkedClimate*(c: EnvClimate): EnvClimate =
     raise newException(ValueError, "Environment sunColor must be finite and nonnegative")
   if not (c.humidity in 0'f32..1'f32):
     raise newException(ValueError, "Environment humidity must be in 0..1")
+  if not (c.clouds in 0'f32..1'f32):
+    raise newException(ValueError, "Environment clouds must be in 0..1")
+  if not (c.visibility >= 0'f32 and isFinite(c.visibility)):
+    raise newException(ValueError, "Environment visibility must be nonnegative metres")
   if not (c.dust >= 0'f32 and c.dust <= 5'f32):
     raise newException(ValueError, "Environment dust must be in 0..5")
   if not (c.exposure > 0'f32 and isFinite(c.exposure)):
@@ -1911,6 +1919,10 @@ macro environment*(head: untyped, body: untyped): untyped =
     of "grain": climateStmts.add assignCast(climateId, "grain", "float32", v)
     of "vignette": climateStmts.add assignCast(climateId, "vignette", "float32", v)
     of "extinction": climateStmts.add assignField(climateId, "extinction", v)
+    of "clouds":
+      checkStaticRange("clouds", v, 0.0, 1.0)
+      climateStmts.add assignCast(climateId, "clouds", "float32", v)
+    of "visibility": climateStmts.add assignCast(climateId, "visibility", "float32", v)
     of "hazeStart": climateStmts.add assignCast(climateId, "hazeStart", "float32", v)
     of "contactRange": climateStmts.add assignCast(climateId, "contactRange", "float32", v)
     of "spectral": climateStmts.add assignCast(climateId, "spectral", "bool", v)

@@ -2536,7 +2536,7 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
         for x in 0..<256:
           let lon=(float32(x)-127.5)*Turn/256
           let d=worldDirection(cos(lat)*cos(lon),sin(lat),cos(lat)*sin(lon))
-          let c=sky.environment(scene.camera.eye,d,scene.tick)
+          let c=sky.skyAt(scene.camera.eye,d,scene.tick)
           if not isFinite(c):raise newException(ValueError,"Nonfinite GPU sky sample")
           env[y*256+x]=[c[0],c[1],c[2],1'f32]
     let focal = if sky.focus > 0'f32: sky.focus else: length(scene.camera.eye - scene.camera.target)

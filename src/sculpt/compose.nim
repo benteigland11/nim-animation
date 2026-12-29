@@ -37,7 +37,7 @@ from ./denoise import cinematic
 export palette, grounded_rig, vehicle_shell, morph_plan, cinematic
 export scene_stage except Vec3f
 export stagecast except Vec3f
-export livedin.neighbours, livedin.fieldStone, livedin.unseenRoom, livedin.skyPane
+export livedin.neighbours, livedin.fieldStone, livedin.openCountry, livedin.putCountry, livedin.Country, livedin.unseenRoom, livedin.skyPane
 export math except sec
 export fracture_vfx except FacePosX, FaceNegX, FacePosY, FaceNegY, FacePosZ, FaceNegZ, Vec3f
 
@@ -141,15 +141,9 @@ proc goldenHourSalonSky(eye: Point[World], ray: Direction[World], t: Tick): Vec3
 
 proc industrialYardSky(eye: Point[World], ray: Direction[World], t: Tick): Vec3 {.nimcall, gcsafe, raises: [].} =
   discard eye; discard t
-  let d = ray.rawVec3
-  let y = pow(clamp(d[1], 0'f32, 1'f32), 0.55'f32)
-  result = lerp(vec3(0.76, 0.62, 0.48), vec3(0.18, 0.28, 0.46), y)
-  when not defined(sculptPristine):
-    if d[1] > 0'f32:
-      let p = d * (1.3'f32 / (d[1] + 0.18'f32))
-      let layer = fbm3(vec3(p[0], p[1] * 2, p[2] * 1.7'f32), 5, 52'u32)
-      let bank = smoothstep(-0.10'f32, 0.22'f32, layer) * smoothstep(0.02'f32, 0.20'f32, d[1])
-      result = lerp(result, vec3(0.80, 0.76, 0.72) * clamp(1.05'f32 - 1.3'f32 * layer, 0.35'f32, 1.2'f32), 0.85'f32 * bank)
+  let up = clamp(ray.rawVec3[1], 0'f32, 1'f32)
+  when defined(sculptPristine): lerp(vec3(0.76, 0.62, 0.48), vec3(0.18, 0.28, 0.46), pow(up, 0.55'f32))
+  else: lerp(vec3(0.15, 0.27, 0.50), vec3(0.76, 0.64, 0.52), exp(-6.5'f32 * up))  # Warm only near the horizon.
 
 proc nightPortSky(eye: Point[World], ray: Direction[World], t: Tick): Vec3 {.nimcall, gcsafe, raises: [].} =
   discard eye; discard t
@@ -217,7 +211,8 @@ proc lookNightPort*(): SceneLook =
   cl.halation = 0.042'f32
   cl.grain = 0.006'f32
   cl.vignette = 0.30'f32
-  cl.extinction = vec3(0.010, 0.012, 0.016)
+  when defined(sculptPristine): cl.extinction = vec3(0.010, 0.012, 0.016)
+  else: cl.extinction = vec3(0.0016, 0.0020, 0.0027)
   cl.hazeStart = 2.0'f32
   cl.contactRange = 0.50'f32
   SceneLook(
@@ -232,7 +227,8 @@ proc lookDesertDusk*(): SceneLook =
   ## Low terracotta desert sunset with long shadows, warm atmospheric dust, and deep twilight zenith.
   var cl = defaultEnvClimate()
   cl.sunDir = sunFromAngles(112'f32, 11'f32)
-  cl.sunColor = vec3(22.0, 10.5, 4.2)
+  when defined(sculptPristine): cl.sunColor = vec3(22.0, 10.5, 4.2)
+  else: cl.sunColor = vec3(18.5, 11.2, 6.2)
   cl.sunDiameterDeg = 2.1'f32
   cl.sunKelvin = 3300'f32
   cl.skyHorizon = vec3(0.95, 0.48, 0.24)
@@ -244,7 +240,8 @@ proc lookDesertDusk*(): SceneLook =
   cl.halation = 0.038'f32
   cl.grain = 0.005'f32
   cl.vignette = 0.26'f32
-  cl.extinction = vec3(0.014, 0.010, 0.007)
+  when defined(sculptPristine): cl.extinction = vec3(0.014, 0.010, 0.007)
+  else: cl.extinction = vec3(0.0026, 0.0023, 0.0020)
   cl.hazeStart = 2.5'f32
   cl.contactRange = 0.45'f32
   SceneLook(
@@ -265,6 +262,8 @@ proc lookOvercastStudio*(): SceneLook =
   cl.grain = 0.004'f32
   cl.vignette = 0.16'f32
   cl.extinction = vec3(0, 0, 0)
+  cl.clouds = 0.85'f32
+  cl.visibility = 2600'f32
   SceneLook(
     name: "overcast_studio",
     climate: checkedClimate(cl),
@@ -534,13 +533,17 @@ proc addYardFloor*(sc: ComposedScene, size = 32.0'f32,
     makeBox([0'f32, y - 0.05'f32, centerZ], [size, 0.10'f32, size], "yard_floor"),
     0.002'f32)
   let savedSite = site
-  let savedFinish = finish
+  # A cast finish is for objects. On a floor it reads as one flat tone.
+  let paved = finish.isPlain or finish.program.host == defaultYardFloorFinish().program.host
+  let savedFinish =
+    if paved and finish.metal < 0.3'f32 and not sc.stage.pristine: slabPaving(tone = finish.base * 0.46'f32) else: finish  # Outdoor grime.
   let savedSc = sc
+  let clear = max(9'f32, size * 0.5'f32)
   sc.stage.addLayer(proc(ex: var Exposure, ctx: SceneContext) =
     discard ctx
     ex.art.put(savedSite, "yard_floor", floorMesh, savedFinish)
     if surroundings and not savedSc.stage.pristine:
-      ex.art.neighbours(savedSite.child("yard_around", moveBy(0, 0, centerZ)), max(9'f32, size * 0.5'f32),
+      ex.art.neighbours(savedSite.child("yard_around", moveBy(0, 0, centerZ)), clear,
                         savedSc.stage.climate.sunDir, y)
   )
   sc

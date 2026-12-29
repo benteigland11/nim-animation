@@ -1,14 +1,14 @@
 ## Deterministic linear-light studio with direct lighting and optional path transport.
 import std/math
-import ./api, ./trace, ./atmosphere, ./volumes, ./caustics
+import ./api, ./trace, ./atmosphere, ./volumes, ./caustics, ./openair
 from ./hit_program import hitBody
 import ../mesh/pbr as pbr
 import ../../cg/modeling_sobol_sampler_nim/src/sobol_sampler_lib as sobolQmc
 import ../../cg/modeling_optical_lens_nim/src/optical_lens_lib as opticalLensLib
-export api, atmosphere, volumes, caustics, sobolQmc, opticalLensLib
+export api, atmosphere, volumes, caustics, openair, sobolQmc, opticalLensLib
 
 type
-  Environment* = proc(eye: Point[World], ray: Direction[World], tick: Tick): Vec3 {.nimcall, gcsafe, raises: [].}
+  Environment* = SkyDome
   Sun* = object
     axis*, tangent*, bitangent*, energy*: Vec3
     oneMinusCos*, solidAngle*: float32
@@ -51,6 +51,7 @@ type
     useMeshLights*: bool
     diffuseBounces*: int
     environment*: Environment
+    openAir*: OpenAir  ## Clouds and distance haze over `environment`. Zero leaves it unchanged.
     sun*: Sun
     bounceSky*: bool  ## Escaping paths sample the environment. Requires at least one bounce.
     shadeReflections*: bool  ## Evaluate procedural pigments on secondary hits.
@@ -93,6 +94,11 @@ func cameraPlate*(width,height:int,pixels:sink seq[Vec3]):CameraPlate =
     if not isFinite(c) or min(c[0],min(c[1],c[2]))<0:
       raise newException(ValueError,"Expected nonnegative finite backplate radiance")
   CameraPlate(width:width,height:height,pixels:pixels)
+
+proc skyAt*(s: Studio, eye: Point[World], ray: Direction[World], tick: Tick): Vec3 {.inline, gcsafe, raises: [].} =
+  ## What a ray that leaves the set sees, apart from the sun's disc.
+  if s.openAir.active: s.openAir.skyThrough(s.environment, eye, ray, tick)
+  else: s.environment(eye, ray, tick)
 
 func atelier*(): Studio =
   Studio(horizon: vec3(0.022, 0.071, 0.1), zenith: vec3(0.001, 0.004, 0.012),
@@ -415,7 +421,7 @@ proc paintRows(w: ptr Work) =
         if z <= 1e-5'f32: continue
         var first = camera.farM/z
         let backdrop = if sky.environment == nil: bg
-                       else: sky.environment(Point[World](eye), Direction[World](d), w.scene.tick)
+                       else: sky.skyAt(Point[World](eye), Direction[World](d), w.scene.tick)
         let limit = if sky.maxLayers == 0: 12 else: sky.maxLayers
         var near = camera.nearM/z
         var weight = 1'f32
@@ -459,7 +465,9 @@ proc paintRows(w: ptr Work) =
           if sample == 0 and opacity > 0 and w.image.labels[i] == 0:
             w.image.labels[i] = uint32(h.piece+1)
             w.image.depthM[i] = h.dist*z
-          if sky.extinction != default(Vec3):
+          if sky.openAir.hazy:
+            rgb = sky.openAir.hazed(rgb, sky.environment, Point[World](eye), d, h.dist, sky.hazeStart, w.scene.tick)
+          elif sky.extinction != default(Vec3):
             let path = max(0'f32, h.dist-sky.hazeStart)
             for k in 0..2:
               rgb[k] = backdrop[k]+(rgb[k]-backdrop[k])*exp(-sky.extinction[k]*path)
@@ -606,7 +614,7 @@ proc lightAt(scene:Sculpture,sky:Studio,world:ptr WorldMesh,
         sample(toward,float32(light.density)*omega/3)
     if sky.bounceSky:
       # Broad ambient return, approximated by the radiance along the axis.
-      let ambient=sky.environment(meter.position,Direction[World](aim),scene.tick)
+      let ambient=sky.skyAt(meter.position,Direction[World](aim),scene.tick)
       result.level+=max(0'f32,PI.float32*float32(emitterLuminance(ambient)))
   else:
     sample(sky.keyDir,float32(emitterLuminance(sky.key)))

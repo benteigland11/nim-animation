@@ -614,7 +614,7 @@ proc escaped(w: ptr Work, origin, dir, throughput: Vec3, throughGlass = false): 
   # The sun already has its own direct estimator at non-delta surfaces.
   var radiance: Vec3
   if w.sky.bounceSky:
-    radiance = w.sky.environment(Point[World](origin),Direction[World](dir),w.scene.tick)
+    radiance = w.sky.skyAt(Point[World](origin),Direction[World](dir),w.scene.tick)
     if not isFinite(radiance) or min(radiance[0],min(radiance[1],radiance[2])) < 0:
       raise newException(ValueError,"Invalid environment radiance")
   if throughGlass: radiance = radiance+w.sky.sun.disc(dir)

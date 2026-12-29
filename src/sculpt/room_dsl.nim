@@ -241,6 +241,8 @@ func cinemaLookClimate*(kind: CinemaLookKind, windowSide = wsLeft): EnvClimate =
     of wsRear:  0.82'f32
     else: -0.22'f32
 
+  result.clouds = 0      # The room's light is balanced for the sky function it is given.
+  result.visibility = 0
   result.film = fmAgXPunchy
   result.bounces = 4
   result.spectral = true
