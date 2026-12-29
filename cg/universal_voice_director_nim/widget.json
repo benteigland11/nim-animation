@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-voice-director-nim",
+    "name": "Voice Director DSL (Nim)",
+    "version": "1.2.0",
+    "domain": "universal",
+    "tags": [
+      "nim",
+      "metaprogramming",
+      "dsl",
+      "tts",
+      "voice-directing"
+    ]
+  },
+  "description": "Compile-time validated Nim metaprogramming DSL (`castVoice`, `dialogueScene`) for casting, directing, and synchronizing open-source neural TTS dialogue scenes with word-level animation alignment.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T23:08:22.091795+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

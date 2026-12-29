@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-midi-orchestration-linter-python",
+    "name": "MIDI Orchestration Linter",
+    "version": "1.2.0",
+    "domain": "universal",
+    "tags": [
+      "music",
+      "midi",
+      "orchestration",
+      "linter",
+      "qa"
+    ]
+  },
+  "description": "Stdlib symbolic Standard MIDI File (SMF) orchestration linter that audits instrument playable ranges, sustained minor-second clashes, melodic variety, lagged downbeats, mechanical 2-pitch seesaw ostinatos, and CC1/SFZ dynamics safety before rendering.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 2,
+    "validated_at": "2026-12-12T15:07:22.101501+00:00",
+    "runtime": "python 3.14.10"
+  }
+}

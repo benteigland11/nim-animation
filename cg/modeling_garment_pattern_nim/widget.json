@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-garment-pattern-nim",
+    "name": "Parametric Garment Pattern Algebra & Flared Skirt Geometry",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "garment-patterns",
+      "fashion",
+      "cloth-uv",
+      "skirt-geometry",
+      "3d-modeling"
+    ]
+  },
+  "description": "Portable parametric garment pattern algebra in Nim: evaluates continuous UV torso cutouts (crew, V-neck, scoop, boat, halter, racerback, sleeveless/muscle-tank armholes, crop/waist/hip hems), sleeve & lower-garment cut ranges, and generates live waist-anchored pleated skirt and evening-gown meshes with dynamic leg-stride clearance.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "Pure Nim, zero external dependencies. Evaluates garment cuts in standard cylindrical torso UV coordinates and generates outward-facing indexed triangle meshes with smooth normals and rest UV coordinates.",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T04:16:26.883341+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "frontend-waveform-player-python",
+    "name": "Waveform Player",
+    "version": "1.0.1",
+    "domain": "frontend",
+    "tags": [
+      "audio",
+      "waveform",
+      "player",
+      "html",
+      "canvas",
+      "scrubber",
+      "ui"
+    ]
+  },
+  "description": "Self-contained HTML/CSS/JS mirrored acoustic waveform player with 60fps sliding playhead, click/drag scrubbing, vertical volume-scaled waveform bars, clickable timeline markers, and a collapsible notes list. Themeable via CSS custom properties.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 2,
+    "validated_at": "2026-12-12T16:52:09.540995+00:00",
+    "runtime": "python 3.14.10"
+  }
+}

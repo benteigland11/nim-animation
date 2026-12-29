@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-contractile-path-nim",
+    "name": "Contractile Path",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "muscle",
+      "tendon",
+      "polyline",
+      "volume"
+    ]
+  },
+  "description": "Resolve the equilibrium of a contracting fibre and series tendon along a routed polyline with constant fibre volume.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T04:22:59.560904+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

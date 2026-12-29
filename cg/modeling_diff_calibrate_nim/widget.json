@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-diff-calibrate-nim",
+    "name": "Differentiable BSDF Material Calibrator",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "differentiable",
+      "autodiff",
+      "bsdf",
+      "calibration",
+      "inverse-rendering"
+    ]
+  },
+  "description": "Forward-mode autodiff GGX+Lambert+Clearcoat BSDF and Adam inverse-rendering optimizer that recovers interpretable physical material parameters from multi-angle photographic observations and emits declarative Nim material blocks.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:42:18.896942+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

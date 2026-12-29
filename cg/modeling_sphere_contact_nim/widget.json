@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-sphere-contact-nim",
+    "name": "Sphere Contact",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "contact",
+      "sphere",
+      "projection",
+      "geometry"
+    ]
+  },
+  "description": "Signed radial clearance and bounded displacement of deformable points against a rigid ball.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T02:57:11.442029+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

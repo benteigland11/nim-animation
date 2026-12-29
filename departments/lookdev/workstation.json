@@ -1,0 +1,68 @@
+{
+  "department": "lookdev",
+  "binaries": {
+    "nim": "nim",
+    "gcc": "gcc",
+    "ffmpeg": "ffmpeg",
+    "ffprobe": "ffprobe",
+    "glslangValidator": "glslangValidator",
+    "python3": "python3"
+  },
+  "libraries": {
+    "embree": "libembree4.so.4",
+    "oidn": "libOpenImageDenoise.so.2",
+    "cairo": "libcairo.so.2"
+  },
+  "gpus": [
+    {
+      "name": "AMD Radeon RX 7900 XTX",
+      "drm_render": "/dev/dri/renderD128",
+      "role": "primary_compute"
+    },
+    {
+      "name": "AMD Radeon RX 7900 XT",
+      "drm_render": "/dev/dri/renderD129",
+      "role": "secondary_compute"
+    },
+    {
+      "name": "AMD Ryzen 9 7900X iGPU",
+      "drm_render": "/dev/dri/renderD130",
+      "role": "integrated_fallback"
+    }
+  ],
+  "presets": {
+    "draft": {
+      "width": 576,
+      "spp": 16,
+      "portrait_spp": 24,
+      "portrait_cells": 72,
+      "portrait_hair": 4000,
+      "motion_frames": 8,
+      "motion_spp": 12,
+      "bounces": 2,
+      "workers": 12
+    },
+    "proof": {
+      "width": 960,
+      "spp": 64,
+      "portrait_spp": 64,
+      "portrait_cells": 104,
+      "portrait_hair": 11000,
+      "motion_frames": 24,
+      "motion_spp": 28,
+      "bounces": 3,
+      "workers": 12
+    },
+    "hero": {
+      "width": 1280,
+      "spp": 256,
+      "portrait_spp": 128,
+      "portrait_cells": 128,
+      "portrait_hair": 18000,
+      "motion_frames": 24,
+      "motion_spp": 64,
+      "bounces": 4,
+      "workers": 12
+    }
+  }
+}

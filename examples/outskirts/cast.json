@@ -1,0 +1,14 @@
+{
+  "vale": {
+    "hair": "short04",
+    "age_mix": 0.81,
+    "shape_mix": 1.0,
+    "head_m": 0.228
+  },
+  "corin": {
+    "hair": "short01",
+    "age_mix": 0.53,
+    "shape_mix": 0.03,
+    "head_m": 0.237
+  }
+}

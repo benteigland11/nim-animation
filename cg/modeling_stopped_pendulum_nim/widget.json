@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-stopped-pendulum-nim",
+    "name": "Stopped Pendulum",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "mechanics",
+      "contact",
+      "impact",
+      "pendulum"
+    ]
+  },
+  "description": "Simulate a planar pendulum under a tangential load and return sampled pose and unilateral impact impulses at two angular stops.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:35:53.123795+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

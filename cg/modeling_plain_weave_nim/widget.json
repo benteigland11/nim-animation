@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-plain-weave-nim",
+    "name": "Plain Weave",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "fabric",
+      "textile",
+      "warp",
+      "weft",
+      "antialiasing"
+    ]
+  },
+  "description": "Analytical box filtering of alternating plain weave yarns, double layers and open pores at arbitrary scale.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T04:18:03.426670+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

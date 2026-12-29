@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-spatial-grammar-nim",
+    "name": "Spatial Grammar & Rig Envelope Layout (Nim)",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "spatial-grammar",
+      "procedural-modeling",
+      "socket-layout",
+      "split-grammar",
+      "rig-envelopes"
+    ]
+  },
+  "description": "Pure 3D spatial composition algebra, face-socket attachment, proportional split grammars, perimeter fastener layouts, beveled prism geometry, and articulated physics-rig envelope/actuator derivation.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T04:21:17.820809+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

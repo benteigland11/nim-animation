@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-momentum-choreo-nim",
+    "name": "Momentum & Catch Choreography (Nim)",
+    "version": "1.0.1",
+    "domain": "modeling",
+    "tags": [
+      "physics",
+      "ballistics",
+      "momentum",
+      "choreography",
+      "rigid-body"
+    ]
+  },
+  "description": "Pure-Nim rigid-body action choreography solvers (ballistic flight with angular momentum conservation, Coulomb skid arrest with gravito-inertial lean and spring-damper compression, 3-point reach-ahead palm catch, anchored grab-pivot swing) and finite-difference trajectory physics auditing.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T16:49:33.398851+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

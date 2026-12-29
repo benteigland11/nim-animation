@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-crimped-tuft-nim",
+    "name": "Crimped Tuft",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "tuft",
+      "wool",
+      "crimp",
+      "filament",
+      "bend"
+    ]
+  },
+  "description": "Sample crimped fibres on a disk with fixed arc lengths under two-axis bending.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T06:14:09.651103+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-inertial-response-nim",
+    "name": "Inertial Response",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "spring",
+      "inertia",
+      "damping",
+      "motion"
+    ]
+  },
+  "description": "Advance a damped mass relative to an accelerating base using three equally spaced motion samples and a backward Euler step.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T14:05:14.553712+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

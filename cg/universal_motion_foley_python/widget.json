@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-motion-foley-python",
+    "name": "Motion Foley",
+    "version": "1.1.1",
+    "domain": "universal",
+    "tags": [
+      "foley",
+      "audio",
+      "motion",
+      "stereo"
+    ]
+  },
+  "description": "Mix impacts and motion envelopes with stereo positioning and variable travel time from sampled emitter distances.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": [
+      "numpy>=1.24"
+    ]
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 2,
+    "validated_at": "2026-12-27T02:11:31.035895+00:00",
+    "runtime": "python 3.14.11"
+  }
+}

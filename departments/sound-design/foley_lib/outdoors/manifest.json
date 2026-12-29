@@ -1,0 +1,78 @@
+{
+  "pack": "outdoors",
+  "sample_rate": 48000,
+  "atoms": [
+    {
+      "name": "rain_window_bed",
+      "file": "rain_window_bed.wav",
+      "pack": "outdoors",
+      "subtag": "rain",
+      "duration_s": 3.0,
+      "centroid_hz": 500.5,
+      "tonality_db": 24.1,
+      "lufs": -17.4,
+      "source_title": "File:Rain against the window.ogg",
+      "license": "Public domain"
+    },
+    {
+      "name": "woods_rain_bed",
+      "file": "woods_rain_bed.wav",
+      "pack": "outdoors",
+      "subtag": "rain",
+      "duration_s": 3.2,
+      "centroid_hz": 3096.1,
+      "tonality_db": 11.1,
+      "lufs": -20.5,
+      "source_title": "File:Bourne woods rain 2020-05-10 0757.mp3",
+      "license": "CC BY-SA 4.0"
+    },
+    {
+      "name": "campfire_crackle_bed",
+      "file": "campfire_crackle_bed.wav",
+      "pack": "outdoors",
+      "subtag": "fire",
+      "duration_s": 3.0,
+      "centroid_hz": 5169.3,
+      "tonality_db": 19.5,
+      "lufs": -37.6,
+      "source_title": "File:Campfire sound ambience.ogg",
+      "license": "CC BY 3.0"
+    },
+    {
+      "name": "thunder_rumble_bed",
+      "file": "thunder_rumble_bed.wav",
+      "pack": "outdoors",
+      "subtag": "thunder",
+      "duration_s": 3.2,
+      "centroid_hz": 256.7,
+      "tonality_db": 35.2,
+      "lufs": -22.3,
+      "source_title": "File:Audio - Birds during thunderstorm.wav",
+      "license": "CC BY-SA 3.0"
+    },
+    {
+      "name": "wood_step_dry",
+      "file": "wood_step_dry.wav",
+      "pack": "outdoors",
+      "subtag": "footstep",
+      "duration_s": 0.45,
+      "centroid_hz": 1440.1,
+      "tonality_db": 28.3,
+      "lufs": -19.4,
+      "source_title": "wood_block-lo.wav",
+      "license": "CC Sampling Plus 1.0 (Sonatina Symphonic Orchestra)"
+    },
+    {
+      "name": "gravel_step_crisp",
+      "file": "gravel_step_crisp.wav",
+      "pack": "outdoors",
+      "subtag": "footstep",
+      "duration_s": 0.5,
+      "centroid_hz": 2406.8,
+      "tonality_db": 23.4,
+      "lufs": -26.0,
+      "source_title": "castanets-rr1.wav",
+      "license": "CC Sampling Plus 1.0 (Sonatina Symphonic Orchestra)"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "id": "data-fountain-anchors-nim",
+    "name": "Fountain Anchors",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "fountain",
+      "screenplay",
+      "index"
+    ]
+  },
+  "description": "Locate Fountain scene headings and tagged notes and resolve unique act-scoped text anchors with source spans.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:16:01.858381+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

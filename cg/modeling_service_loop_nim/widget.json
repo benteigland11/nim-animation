@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-service-loop-nim",
+    "name": "Service Loop",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "hose",
+      "slack",
+      "arc",
+      "cable"
+    ]
+  },
+  "description": "Keep a constant hose length between moving fittings with tangent and minimum bend radius checks.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T02:27:12.464598+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

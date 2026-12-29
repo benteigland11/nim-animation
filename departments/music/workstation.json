@@ -1,0 +1,114 @@
+{
+  "department": "music",
+  "binaries": {
+    "fluidsynth": "/usr/bin/fluidsynth",
+    "sfizz_render": "~/.local/bin/sfizz_render",
+    "sox": "/usr/bin/sox",
+    "ffmpeg": "/usr/bin/ffmpeg",
+    "ffprobe": "/usr/bin/ffprobe",
+    "lilypond": "/usr/bin/lilypond",
+    "gemini-api": "~/.local/bin/gemini-api"
+  },
+  "generative_models": {
+    "music": "lyria-4",
+    "critic": "gemini-4-neon",
+    "cover_art": "gemini-nano-banana-3"
+  },
+  "soundfonts": {
+    "default": "~/.local/share/soundfonts/MuseScore_General.sf2",
+    "fallback": "/usr/share/soundfonts/FluidR3_GM.sf2"
+  },
+  "sfz_library": {
+    "name": "Sonatina Symphonic Orchestra",
+    "root": "~/.local/share/sfz/sso/Sonatina Symphonic Orchestra",
+    "patches": [
+      ["pizzicato low", "Strings - Performance/Basses Marcato.sfz"],
+      ["contrabass", "Strings - Performance/Basses Sustain.sfz"],
+      ["pizz", "Strings - Performance/Celli Pizzicato.sfz"],
+      ["cello", "Strings - Performance/Cello Solo Sustain.sfz"],
+      ["violin", "Strings - Performance/1st Violins Sustain.sfz"],
+      ["string", "Strings - Performance/All Strings Sustain.sfz"],
+      ["horn", "Brass - Performance/Horns Sustain.sfz"],
+      ["brass", "Brass - Performance/All Brass Sustain.sfz"],
+      ["organ", "Organ/Organ All Stops.sfz"],
+      ["choir", "Chorus - Performance/Large Chorus.sfz"],
+      ["harp", "Concert Harp.sfz"],
+      ["piano", "Grand Piano/Grand Piano.sfz"],
+      ["timpani", "Percussion/Timpani.sfz"],
+      ["cymbal", "Percussion/Cymbals & Tamtam.sfz"],
+      ["tamtam", "Percussion/Cymbals & Tamtam.sfz"],
+      ["bass drum", "Percussion/Bass Drum & Snare.sfz"],
+      ["snare", "Percussion/Bass Drum & Snare.sfz"],
+      ["tubular", "Percussion/Chimes.sfz"],
+      ["bell", "Percussion/Celeste.sfz"],
+      ["celest", "Percussion/Celeste.sfz"],
+      ["flute", "Woodwinds - Performance/Flute Solo 1 Sustain.sfz"],
+      ["oboe", "Woodwinds - Performance/Oboe Solo Sustain.sfz"],
+      ["clarinet", "Woodwinds - Performance/Clarinet Solo Sustain.sfz"],
+      ["bassoon", "Woodwinds - Performance/Bassoon Solo Sustain.sfz"],
+      ["guitar", "~/.local/share/sfz/spanish-classical-guitar/SpanishClassicalGuitar-Expressive.sfz"],
+      ["nylon", "~/.local/share/sfz/spanish-classical-guitar/SpanishClassicalGuitar-Expressive.sfz"]
+    ]
+  },
+  "loudness_tiers": {
+    "intimate": "-8.5",
+    "dramatic": "-4.0",
+    "climax": "-1.5"
+  },
+  "lufs_tiers": {
+    "intimate": { "i": -20.5, "tp": -2.0, "lra": 14.0 },
+    "dramatic": { "i": -16.5, "tp": -1.5, "lra": 14.0 },
+    "climax":   { "i": -13.5, "tp": -1.5, "lra": 15.0 }
+  },
+  "presets": {
+    "cathedral": {
+      "sample_rate": 44100,
+      "gain": 0.22,
+      "fluid_room": 0.90,
+      "fluid_damp": 0.30,
+      "fluid_width": 1.0,
+      "fluid_level": 0.72,
+      "sox_reverb": ["48", "50", "85", "90", "16", "0"],
+      "norm_db": "-1.5"
+    },
+    "concert_hall": {
+      "sample_rate": 44100,
+      "gain": 0.24,
+      "fluid_room": 0.72,
+      "fluid_damp": 0.35,
+      "fluid_width": 0.9,
+      "fluid_level": 0.60,
+      "sox_reverb": ["32", "50", "75", "85", "12", "0"],
+      "norm_db": "-1.5"
+    },
+    "chamber": {
+      "sample_rate": 44100,
+      "gain": 0.28,
+      "fluid_room": 0.45,
+      "fluid_damp": 0.45,
+      "fluid_width": 0.7,
+      "fluid_level": 0.40,
+      "sox_reverb": ["18", "50", "55", "70", "6", "0"],
+      "norm_db": "-1.5"
+    },
+    "subway_platform": {
+      "sample_rate": 44100,
+      "gain": 0.28,
+      "fluid_room": 0.68,
+      "fluid_damp": 0.20,
+      "fluid_width": 0.85,
+      "fluid_level": 0.58,
+      "ir_profile": "empty_subway_tunnel",
+      "ir_dry": 0.52,
+      "ir_wet": 0.68,
+      "sox_reverb": ["48", "24", "72", "88", "14", "0"],
+      "sox_post_fx": [
+        "highpass", "90",
+        "equalizer", "580", "1.4q", "+1.4",
+        "equalizer", "2200", "1.2q", "+1.5",
+        "treble", "-2.2", "7500"
+      ],
+      "norm_db": "-1.5"
+    }
+  }
+}

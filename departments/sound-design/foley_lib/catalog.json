@@ -1,0 +1,84 @@
+{
+  "sample_rate": 48000,
+  "packs": {
+    "mech": {
+      "count": 26,
+      "manifest": "mech/manifest.json",
+      "atoms": [
+        "ratchet_wrench_1",
+        "ratchet_wrench_2",
+        "ratchet_wrench_3",
+        "ratchet_wrench_4",
+        "ratchet_loop",
+        "metal_clang_1",
+        "metal_clang_2",
+        "metal_clang_3",
+        "metal_clang_4",
+        "metal_drop_bolt",
+        "latch_slam_tight",
+        "heavy_door_slam_1",
+        "heavy_door_slam_2",
+        "handle_creak_click_1",
+        "handle_creak_click_2",
+        "pneumatic_burst_1",
+        "pneumatic_burst_2",
+        "pneumatic_burst_3",
+        "hydraulic_motor_bed",
+        "hydraulic_clunk_1",
+        "hydraulic_clunk_2",
+        "heavy_lock_impact",
+        "compressor_motor_bed",
+        "heavy_compressor_start",
+        "chain_drive_rev",
+        "chain_drive_idle_bed"
+      ]
+    },
+    "cafe": {
+      "count": 15,
+      "manifest": "cafe/manifest.json",
+      "atoms": [
+        "water_pour_bed",
+        "water_splash_pour_1",
+        "water_splash_pour_2",
+        "wood_knock_1",
+        "wood_knock_2",
+        "register_bell_click",
+        "espresso_steam_bed",
+        "cafe_door_close_1",
+        "cafe_door_close_2",
+        "chair_creak_1",
+        "chair_creak_2",
+        "cup_clink_soft",
+        "table_tap_wood",
+        "cloth_brush_soft",
+        "cloth_rustle_swish"
+      ]
+    },
+    "outdoors": {
+      "count": 6,
+      "manifest": "outdoors/manifest.json",
+      "atoms": [
+        "rain_window_bed",
+        "woods_rain_bed",
+        "campfire_crackle_bed",
+        "thunder_rumble_bed",
+        "wood_step_dry",
+        "gravel_step_crisp"
+      ]
+    },
+    "scifi": {
+      "count": 8,
+      "manifest": "scifi/manifest.json",
+      "atoms": [
+        "commuter_rail_bed",
+        "airlock_door_close",
+        "distant_campus_bell",
+        "hull_warning_alarm",
+        "console_switch_click",
+        "deep_hull_gong",
+        "bowed_metal_drone_1",
+        "bowed_metal_drone_2"
+      ]
+    }
+  }
+}

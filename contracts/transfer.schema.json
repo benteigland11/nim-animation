@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Transfer input v1",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.-]{0,63}$"
+    },
+    "vec": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    },
+    "box": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "home",
+        "extent",
+        "albedo"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "home": {
+          "$ref": "#/$defs/vec"
+        },
+        "extent": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "albedo": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
+    "camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "eye",
+        "target",
+        "up",
+        "vfovRad",
+        "nearM",
+        "farM"
+      ],
+      "properties": {
+        "eye": {
+          "$ref": "#/$defs/vec"
+        },
+        "target": {
+          "$ref": "#/$defs/vec"
+        },
+        "up": {
+          "$ref": "#/$defs/vec"
+        },
+        "vfovRad": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 3.141592653589793
+        },
+        "nearM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "farM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "event": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      ],
+      "minItems": 3,
+      "items": false
+    },
+    "segment": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "$ref": "#/$defs/vec"
+        },
+        {
+          "$ref": "#/$defs/vec"
+        }
+      ],
+      "minItems": 5,
+      "items": false
+    },
+    "binding": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "$ref": "#/$defs/vec"
+        }
+      ],
+      "minItems": 5,
+      "items": false
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "id",
+    "rate",
+    "frames",
+    "camera",
+    "boxes",
+    "events",
+    "tracks",
+    "bindings"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "rate": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000
+      }
+    },
+    "frames": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    },
+    "camera": {
+      "$ref": "#/$defs/camera"
+    },
+    "boxes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/box"
+      },
+      "maxItems": 65536
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/event"
+      },
+      "maxItems": 65536
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/segment"
+      },
+      "maxItems": 65536
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/binding"
+      },
+      "maxItems": 65536
+    }
+  }
+}

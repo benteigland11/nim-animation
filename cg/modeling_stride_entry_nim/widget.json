@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-stride-entry-nim",
+    "name": "Stride Entry",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "gait",
+      "motion",
+      "contacts",
+      "stride"
+    ]
+  },
+  "description": "Register an alternating stride on planted footprints with independent release and continuous root acceleration.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T13:03:35.164426+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-fracture-shards-nim",
+    "name": "Fracture Shards",
+    "version": "1.0.1",
+    "domain": "modeling",
+    "tags": [
+      "fracture",
+      "destruction",
+      "shards",
+      "procedural-mesh",
+      "rigid-body"
+    ]
+  },
+  "description": "Pure Nim 3D box fracture partitioner, watertight chipped shard mesh generator with exterior/interior face classification, and debounced impact VFX cue extractor.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T11:52:21.413820+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

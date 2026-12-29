@@ -1,0 +1,31 @@
+{
+  "id": "bp-reel-compiler-nim",
+  "name": "reel-compiler",
+  "language": "nim",
+  "version": "0.1.0",
+  "description": "Compile typed callbacks and clip metadata to a seekable reel with source marks.",
+  "tags": [
+    "timeline",
+    "compiler",
+    "editing"
+  ],
+  "dependencies": [
+    {
+      "id": "data-clip-frame-index-nim",
+      "version": "1.0.0"
+    },
+    {
+      "id": "universal-reel-declarations-nim",
+      "version": "1.0.0"
+    }
+  ],
+  "domains": [
+    "data",
+    "universal"
+  ],
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:12:16.672776+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

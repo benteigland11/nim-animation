@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-transform-acoustics-nim",
+    "name": "Transforming Mechanism & Robotics Physical Acoustics (Nim)",
+    "version": "2.0.0",
+    "domain": "universal",
+    "tags": [
+      "audio",
+      "sfx",
+      "robotics",
+      "modal-synthesis",
+      "nim-macros"
+    ]
+  },
+  "description": "Physical 48 kHz stereo acoustics synthesis and compile-time validated Nim DSL (defineMech, transformSequence) for transforming mechanisms, articulated robots, servos, steel ratchets, inharmonic modal metal plates, pneumatic releases, sub-bass lock-in thuds, and physics-driven joint velocity audio.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T23:42:15.884322+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

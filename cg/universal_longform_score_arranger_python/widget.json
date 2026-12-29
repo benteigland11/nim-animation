@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-longform-score-arranger-python",
+    "name": "Longform Score Arranger",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "music",
+      "midi",
+      "composition",
+      "arrangement",
+      "longform"
+    ]
+  },
+  "description": "Stdlib macro-form planner, thematic development operators (transposition, inversion, augmentation, sequencing), and dynamic contrast analyzer for composing 2:30-5:00+ multi-section musical works.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 2,
+    "validated_at": "2026-12-12T05:16:00.572359+00:00",
+    "runtime": "python 3.14.10"
+  }
+}

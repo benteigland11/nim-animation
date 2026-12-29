@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Give him a tell · Sculpt</title>
+<style>
+*{box-sizing:border-box} :root{color-scheme:dark;--gold:#ffbd6a;--mint:#82dfc7;--line:#34403f;--paper:#fbf5e8;--muted:#aebbb8;--mono:ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace}
+body{margin:0;background:#101716;color:var(--paper);font:16px/1.5 Inter,Arial,sans-serif}
+main{max-width:1450px;margin:auto;padding:0 5% 36px}
+header,.brand,.row,.transport,.tag{display:flex;align-items:center}header,.row{justify-content:space-between}
+header{padding:26px 0;border-bottom:1px solid var(--line)}
+.brand{gap:10px;font-size:20px;letter-spacing:.025em}
+.logo{display:inline-block;background:repeating-linear-gradient(90deg,var(--gold) 0 5px,transparent 5px 8px);width:21px;height:16px;transform:skew(-21deg);margin:0 4px}
+.tag,.meta,summary{font:600 12px/1.4 var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.tag{color:var(--muted);gap:12px}.tag strong{color:var(--paper)}
+h1{font:normal clamp(48px,6.2vw,95px)/1 Georgia,serif;margin:clamp(24px,4vh,48px) 0 12px;letter-spacing:-.045em}
+em{font-weight:400;color:var(--gold)}
+p{color:var(--muted);margin:0}
+.intro{font-size:clamp(16px,1.6vw,21px);margin-bottom:clamp(22px,4vh,42px)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(285px,26vw,375px);gap:4%;align-items:start}
+.stage{position:relative;aspect-ratio:16/9;background:black;overflow:hidden}
+video{width:200%;height:100%;max-width:none;display:block;transform:translateX(-50%)}
+[data-target=corin] video{transform:none}
+#caption{position:absolute;bottom:5%;left:50%;transform:translateX(-50%);font-weight:bold;font-size:clamp(13px,1.6vw,22px);text-align:center;background:#101716cb;border-radius:3px;white-space:nowrap;padding:2px 10px}
+#caption:empty{display:none}
+#badge{position:absolute;top:16px;left:16px;background:#101716e6;color:var(--tone);padding:6px 10px;border-radius:2px}
+.transport{gap:14px;padding:16px 0 20px;font:13px var(--mono);color:var(--muted)}
+button,summary{cursor:pointer}button{border:none;font:inherit;color:inherit;background:none;text-align:left;padding:0}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid white;outline-offset:4px}
+button:hover{filter:brightness(1.22)}
+#play{font:bold 14px Arial,sans-serif;border-radius:4px;background:var(--paper);color:#101716;display:flex;align-items:center;justify-content:center;height:42px;min-width:105px}
+.scrub{flex:1;min-width:50px;position:relative;display:flex;align-items:center;height:26px}
+.scrub:before{content:'';position:absolute;left:45.08%;width:2px;height:19px;background:var(--gold);pointer-events:none}
+input{width:100%;accent-color:var(--gold);cursor:pointer;margin:0}
+.time{white-space:nowrap}
+aside{padding-top:1px}
+.meta{color:var(--muted)}
+.code{font:clamp(18px,1.65vw,24px) var(--mono);padding:22px 0 28px;white-space:nowrap}
+.code b{color:var(--tone)} .code span{color:var(--muted)}
+[data-target=door]{--tone:var(--gold)}[data-target=corin]{--tone:var(--mint)}
+.options{display:grid;gap:11px}
+.choice{display:flex;align-items:center;gap:16px;width:100%;background:#182120;border:1px solid var(--line);padding:14px 16px;border-radius:7px}
+.choice b{font:600 18px var(--mono);color:var(--label)}.choice small{display:block;color:var(--muted);font-size:14px;margin-top:3px}
+.choice i{font:16px var(--mono);color:var(--label);border-right:1px solid var(--line);padding:8px 14px 8px 0}
+.choice[aria-pressed=true]{border-color:var(--label);background:color-mix(in srgb,var(--label) 8%,#101716)}
+.choice[aria-pressed=true]:after{content:'✓';color:var(--label);margin-left:auto;font-size:20px}
+#jump{color:var(--gold);font-size:15px;border-bottom:1px solid #886337;padding:1px 0;margin:22px 0 18px}
+details{border-top:1px solid var(--line);padding-top:17px;margin:9px 0}
+summary{color:var(--muted);width:fit-content}
+details p{max-width:65em;margin:14px 0;font-size:15px}code{font:inherit;font-family:var(--mono);color:var(--gold)}
+@media(max-width:870px){.grid{display:block}main{padding:0 4% 26px;max-width:700px}.options{grid-template-columns:1fr 1fr}.choice{padding:10px 12px;gap:8px}.choice i{display:none}.code{padding:9px 0 15px}.intro{font-size:16px}header{padding:16px 0}.tag{font-size:10px}.brand{font-size:17px}#badge{top:8px;left:8px;font-size:10px}#jump{margin:14px 0}.time{font-size:12px}.transport{gap:10px;padding:10px 0 16px}#play{min-width:90px;height:38px}}
+@media(max-width:420px){.choice small{font-size:12px}.choice[aria-pressed=true]:after{display:none}.choice b{font-size:17px}.tag span{display:none}.time small{display:none}}
+</style>
+<main data-target="door">
+<header><strong class="brand"><i class="logo"></i>SCULPT</strong><div class="tag"><span>Nim animation &nbsp; / </span> <strong>You Quit</strong></div></header>
+<h1>Give him a <em>tell.</em></h1>
+<p class="intro">Change one word to redirect Tovin’s gaze. Switch takes at the same instant or play the line.</p>
+<div class="grid">
+<section aria-label="Synchronized performances">
+<div class="stage">
+<video playsinline preload="auto" src="data:video/mp4;base64,@@MOVIE@@"></video>
+<div class="meta" id="badge">B · DOOR</div><div id="caption"></div>
+</div>
+<div class="transport"><button id="play">▶ Play line</button><div class="scrub"><input id="seek" aria-label="Film time in seconds" type="range" min="10.625" max="18.291667" step="0.001" value="15"></div><span class="time"><span id="clock">15.00</span> s</span></div>
+</section>
+<aside>
+<div class="meta">Gaze target &nbsp; / &nbsp; 14.10 s</div>
+<div class="code"><span>const</span> glance = <b id="word">door</b></div>
+<div class="options">
+<button class="choice" data-mark="corin" aria-pressed="false" style="--label:var(--mint)"><i>A</i><span><b>corin</b><small>Hold eye contact</small></span></button>
+<button class="choice" data-mark="door" aria-pressed="true" style="--label:var(--gold)"><i>B</i><span><b>door</b><small>Check the exit</small></span></button>
+</div>
+<button id="jump">Pause on the glance ↗</button>
+<p id="hint">Watch his eyes move before his head turns.</p>
+</aside>
+</div>
+<details><summary>How it works</summary>
+<p>These are two pre-rendered performances from the same Nim scene. One video stores both views side by side, so switching the visible half keeps the picture and sound in sync.</p>
+<p>At <code>14.10 s</code>, the cue <code>(14.1'f32, glance)</code> names the target. Sculpt moves the eyes first. The head follows 84 ms later. At <code>15.43 s</code> both takes target Corin again. The dialogue, lighting, camera and other acting cues stay fixed.</p>
+</details>
+</main>
+<script>
+const $=s=>document.querySelector(s), v=$('video'), play=$('#play'), seek=$('#seek'), origin=255/24;
+const lines=[[255,293,'You only order'],[293,332,'a double espresso'],[332,370,'when you’ve already'],[370,406,'done something stupid.'],[406,440,'I didn’t do anything stupid!']];
+let first=true;
+function show(){
+ const s=v.currentTime+origin, f=Math.floor(s*24+.0001);
+ $('#clock').textContent=s.toFixed(2);
+ seek.value=s;
+ $('#caption').textContent=lines.find(([a,b])=>f>=a&&f<b)?.[2]||'';
+ if(!v.paused) requestAnimationFrame(show);
+}
+function jump(){v.pause();v.currentTime=15-origin;first=true;play.textContent='▶ Play line';show()}
+v.addEventListener('loadedmetadata',jump,{once:true});
+if(v.readyState)jump();
+v.onplay=()=>{play.textContent='Ⅱ Pause';show()};
+v.onpause=()=>{play.textContent=first?'▶ Play line':'▶ Resume'};
+v.onended=()=>{first=true;play.textContent='↻ Replay'};
+play.onclick=()=>{
+ if(!v.paused){v.pause();return}
+ if(first||v.ended)v.currentTime=0;
+ first=false; v.play().catch(()=>$('#hint').textContent='Use a browser with H.264 playback.');
+};
+$('#jump').onclick=jump;
+seek.oninput=()=>{v.pause();first=false;play.textContent='▶ Resume';v.currentTime=+seek.value-origin;show()};
+for(const b of document.querySelectorAll('.choice')) b.onclick=()=>{
+ const mark=b.dataset.mark;
+ $('main').dataset.target=mark;
+ $('#word').textContent=mark;
+ $('#badge').textContent=mark==='door'?'B · DOOR':'A · CORIN';
+ for(const button of document.querySelectorAll('.choice'))button.setAttribute('aria-pressed',String(button===b));
+ $('#hint').textContent=mark==='door'?'Watch his eyes move before his head turns.':'He keeps looking at Corin through her question.';
+};
+</script>
+</html>

@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-phyllotactic-cap-nim",
+    "name": "Phyllotactic Cap",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "phyllotaxis",
+      "spiral",
+      "spherical-cap",
+      "florets"
+    ]
+  },
+  "description": "Place oriented samples at equal-area intervals along a golden angle spiral on a flat or domed disk.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T06:49:28.866111+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

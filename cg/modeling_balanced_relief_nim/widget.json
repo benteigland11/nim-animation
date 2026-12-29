@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-balanced-relief-nim",
+    "name": "Balanced Relief",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "mesh",
+      "displacement",
+      "volume",
+      "quadrature"
+    ]
+  },
+  "description": "Balance two nonnegative sampled relief masks by surface area with a bounded peak signed displacement.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T17:11:33.876555+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

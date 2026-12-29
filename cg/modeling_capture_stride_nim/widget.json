@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-capture-stride-nim",
+    "name": "Capture Stride",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "locomotion",
+      "pendulum",
+      "capture-point",
+      "foot-placement"
+    ]
+  },
+  "description": "Forecast biped foot placement from the divergent component of a linear inverted pendulum and an alternating support orbit.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T14:12:42.053646+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

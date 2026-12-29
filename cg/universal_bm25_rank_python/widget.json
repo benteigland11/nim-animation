@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-bm25-rank-python",
+    "name": "BM25 Rank",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "search",
+      "bm25",
+      "relevance",
+      "related-documents",
+      "agent-context"
+    ]
+  },
+  "description": "In-memory Okapi BM25F relevance ranking over documents with weighted text fields, for answering 'what do we already know that relates to this?' rather than 'where is this exact phrase?'. Any shared term matches and rare terms dominate via IDF, so a task description that shares one distinctive word with a note still finds it, where an all-words substring filter returns nothing. Field weights apply before length normalisation so title hits outrank body hits and long documents do not win by length. Tokenisation keeps camelCase, snake_case and hyphenated identifiers (P2-05, lb_render_tile) both whole and split. related() finds similar documents from a document's own top TF-IDF terms, with no model or network. Deterministic ordering (ties on id); supports add/replace/remove. Stdlib only.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "Built for Linebind tools/research.py brief/related after measuring that bounded navigation cut the number of prior notes agents consulted (Gemini median 6 -> 2 per session).",
+  "validation": {
+    "engine_version": 2,
+    "validated_at": "2026-12-21T22:47:02.386476+00:00",
+    "runtime": "python 3.14.11"
+  }
+}

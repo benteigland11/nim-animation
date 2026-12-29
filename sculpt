@@ -1,0 +1,1525 @@
+#!/usr/bin/env python3
+"""Look up a shot technique, scaffold/inspect/sheet scenes, or run linked tests."""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+GUIDE = ROOT / "docs/SCULPT.md"
+# Optional project catalog, kept with private film sets.
+FILM_GUIDE = ROOT / "world/CATALOG.md"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "cg/universal_bm25_rank_python/src"))
+from bm25_rank import Bm25Index, DEFAULT_STOPWORDS
+
+# Public symbols in an include belong to the enclosing module.
+INCLUDES = {"strideposture": "procession", "dynamicwalk": "recovery", "departure": "procession", "humanwall": "tailoring", "legcloth": "procession", "bodysurface": "procession", "gpu_finish": "gpu_trace", "gpu_refit": "gpu_trace", "gpu_ray": "gpu_trace", "dual_surface": "surface", "diction": "speech", "hairlocks": "coiffure", "hairdrape": "casting", "checkpoint_io": "dynamics", "transport": "studio", "spectral_transport": "studio"}
+LINK = re.compile(r"\[([^\]]+)\]\(\.\./([\w/]+\.nim)\)")
+# Direct top-level exports and named public material declarations. Other
+# generated names and re-exports are outside this lexical index. 'check --nim' verifies the imports.
+# Inside a type/const block a bare name followed by *(...) is multiplication.
+EXPORT = re.compile(r"^(?:(?:proc|func|template|macro|iterator|type|let|const|var) |  (?!\w+\*\s*\())"
+                    r"([A-Za-z]\w*)\*(?=\s*(?:\(|\[|=|\{))")
+
+
+PUBLIC_MATERIAL = re.compile(r"^(?:material|craftMaterial) pub ([A-Za-z]\w*):")
+
+DOMAINS = ("compose", "cast", "set", "geometry", "physics", "vfx", "camera", "sound", "verify")
+
+DOMAIN_STEMS = {
+    "compose": {
+        "compose", "scene_stage", "director", "actionscore", "effects",
+        "filmmaking", "screenplay", "feature", "motion", "api",
+    },
+    "cast": {
+        "stagecast", "staging", "actorplan", "acting", "anatomy", "anatomyview",
+        "background", "blocking", "bodices", "bodyacting", "bodyaction", "bodyplan",
+        "bodysurface", "casting", "cheeks", "coiffure", "collars", "costume",
+        "couture", "dentition", "departure", "dermis", "diction", "dynamicwalk",
+        "embodiment", "eyewear", "face", "facialfit", "facialtissue", "fingerdrive",
+        "fittedcast", "garment_algebra", "grasp", "groom", "hairdrape", "hairlocks",
+        "handcage", "handling", "handrig", "human", "humanwall", "inertia",
+        "laughter", "legcloth", "legtissue", "neckwear", "ocular", "oral", "pelt",
+        "phonation", "portraitcast", "procession", "prosody", "recovery", "reflex",
+        "rounddance", "skeletaldynamics", "skinfinish", "skirts", "snatch",
+        "speech", "speechmotion", "stageroute", "strand_pose", "stride",
+        "strideposture", "subtext", "tailoring", "upperarm", "wardroberack",
+    },
+    "set": {
+        "room_dsl", "environment", "architecture", "interior", "storefront",
+        "cafecraft", "terrain", "alpine", "basin_world", "outskirts_sets",
+        "downtown_sets", "coords", "props", "ship_and_space", "earth_atlas",
+        "water", "swell", "wicker", "bouquet", "gpu_interior", "flight",
+    },
+    "geometry": {
+        "surface_network", "mech_kit", "spatial_grammar", "class_a_surface",
+        "auto_body", "forms", "implicit", "subdiv", "asset_craft", "carving",
+        "craft", "ornament_ops", "precision_craft", "letterpress", "bridge",
+        "vehicle_shell", "folding", "tambour", "gearwork", "yarn", "fleece",
+        "textile", "prop_affordance", "palette", "craft_materials", "materials",
+        "surface", "dual_surface", "industrial",
+    },
+    "physics": {
+        "rigid", "grounded_rig", "morph_plan", "landinggear", "dynamics",
+        "rolling", "sliding", "socketrail", "loadbank", "sandbed", "surge",
+        "breakup", "sheetguide", "checkpoint_io", "fracture_vfx",
+        "prop_affordance", "spatial_grammar", "flight",
+    },
+    "vfx": {
+        "fracture_vfx", "sandwake", "volumes", "atmosphere", "caustics",
+        "entropy", "optical_print", "effects", "lighting", "living", "studio",
+        "transport", "denoise", "gpu_trace", "hit_program", "render_device",
+        "finalrender", "temporal",
+    },
+    "camera": {
+        "camerawork", "cinema", "director", "effects", "actionscore",
+        "finalrender", "optical_print", "motion", "trace", "meter", "filmmaking",
+    },
+    "sound": {
+        "foley", "motorscore", "speech", "prosody", "phonation",
+        "fracture_vfx", "compose", "scene_stage",
+    },
+    "verify": {
+        "contacts", "clearance", "preflight", "meter", "trace", "render_device",
+        "compose", "surface_network", "grounded_rig", "morph_plan",
+        "prop_affordance", "spatial_grammar", "palette",
+    },
+}
+
+BRIEF_SECTIONS = {
+    "compose": [
+        "## Compose (Golden Path — Single Import)",
+        "  import sculpt/compose",
+        "  Time / Angles:  secs(1.5) -> Tick (48 kHz) | yawDeg(30), pitchDeg, rollDeg, degRad(30)",
+        "  Linear Color:   srgb(0.8, 0.1, 0.1) | hexColor(\"#C41E1A\") | enamelHex(\"#1E3A5F\", coat = 0.9)",
+        "  Palette:        paintMarkIVRed(), paintCrimson(), brushedAluminum(), machinedSteel(),",
+        "                  weatheredAsphalt(), wetAsphalt(), warmOak(), ceramicWhite(), rubberTire(),",
+        "                  smokedGlass(), clearGlass(), calibratedDustDensity(targetTau = 0.45, cloudThicknessM = 1.8)",
+        "  Looks:          lookGoldenHourSalon(wsLeft), lookIndustrialYard(), lookNightPort(),",
+        "                  lookDesertDusk(), lookOvercastStudio()",
+        "  Scene Macro:    composeScene(\"name\"): look ... / set: / hero: / actors: / fx: / cameras:",
+        "  Escape Hatches: overrideFinish prefix, finish | layer: (ex, ctx) | raw: (scene, stage)",
+        "  Render:         scene.renderFrame(f, take(w, s, workers, height = h).cinematic, prefix, exportPng = true)",
+    ],
+    "cast": [
+        "## Cast (One-Line Actors & Blocking inside composeScene)",
+        "  actors:  (alias `` `cast`: ``)",
+        "    actor \"maya\", at = (0.0, 0.0, 1.2), facing = (0.8, 0.0, 0.0), outfit = ofBarista, build = abAverage",
+        "    walk  \"maya\", to = (0.8, 0.0, 0.4), fromSec = 0.0, toSec = 1.6",
+        "    grab  \"maya\", prop = \"mug\", atSec = 1.6, hand = \"right\"",
+        "    lookAt \"maya\", \"mug\"   # or (x, y, z)",
+        "    say   \"maya\", \"Fresh pour.\", atSec = 0.3, duration = 1.2",
+        "  Presets: defaultActor(name, outfit, build, skinTone) | Outfits: ofBarista, ofFormal, ofWorkwear, ofPitCrew, ofCasual",
+        "  Builds:  abCompact, abAverage, abTall | Queries: scene.actorPoseAt(name, tick), scene.vesselPoseAt(name, tick)",
+    ],
+    "set": [
+        "## Set & Lighting (Interiors, Yards, Worlds — Avoid Cartoon/Clay Lighting)",
+        "  Interior: architecturalRoom myRoom: size = (W, D, H), floor = fkInlaidMarble, wall left: frenchArchWindows(...)",
+        "            set: room myRoomSpec(), sunShaft = true, practicalLights = true",
+        "  Yard:     set: yard size = 24.0, finish = weatheredAsphalt(), centerZ = 0.0",
+        "  Outdoor:  environment myWorld: climate: / ground(x, z): / atmosphere: / lights: / marks: / sound: / static: / live(t):",
+        "            set: world myWorld()   # auto-grounds actors & props via scene.groundY(x, z)",
+        "  Height:   set: ground heightFn   # attach custom terrain callback directly",
+        "  Lighting: Motivated raking key (12-35 deg elev, 45-125 deg off camera — never flat frontal light).",
+        "            High-contrast sky (automotiveDaylightSky/daylight/nightSky) + off-camera stripSoftbox cards.",
+        "            Keep linear diffuse <= 0.65 via sculpt/palette (srgb/hexColor) and bevel edges (assemblyPlate).",
+    ],
+    "geometry": [
+        "## Geometry (1. One Mathematical Contract + 2. Craft Foundry First)",
+        "  Contract: surfaceNetwork (import sculpt/surface_network) + trimmedOpeningPatch + onSurface/alongSeam/inOpening",
+        "            (never decoupled moveBy pods!). Also bodySkin(...) and circularArchFlank(...) for wheel wells/portals.",
+        "    curve c, bezier(...) | catmullRom(...) | subCurve(...) | mirrorX(...)",
+        "    panel hood: bounds cU0, cU1, cV0, cV1; grid 8, 8; gap 0.004; flange 0.015; subdiv 2; mirrorX true",
+        "    recess vent: on hood; uv 0.25..0.75, 0.35..0.65; depth 0.045; auditNetworkSeams(net)",
+        "  Foundry:  mech_kit (import sculpt/mech_kit) — avoid raw un-beveled blockMesh hero anatomy:",
+        "    caseworkMesh / emitCasework(ckPlate|ckFairing|ckCowl|ckShield|ckCasque), emitDial, emitBeam, assemblyPlate",
+        "    layeredStack(...), hydraulicRam(...), clippedDecalMesh(...), detailPass (boltRow/boltRing/louvreBank/ribArray/pipingRun)",
+        "  Guardrails: hullKind = hkPressedShell | auditMassHierarchy(recipe, maxChildToParentRatio = 1.25)",
+    ],
+    "physics": [
+        "## Physics (Rigid Rigs, Transformers, Vessels & Destruction)",
+        "  Vessels:      hero: vessel \"mug\", at = (0.8, 0.78, 0.0)   # auto handle grip + 3D inertial slosh",
+        "                hero: vessel ceramicMugSpec(hot = true), poseFn, ceramicWhite(), secs(4.0)",
+        "  Transformers: rigidAssembly -> bakeRig(rig, dir, name) + groundedRig + vehicleShell + morphPlan",
+        "                hero: transformer rig, rigTake, ground, shell, morph, styleHeavyIndustrial()",
+        "  Destruction:  addFracturedWall(spec, pinPerimeter = true) + rigidBall(...) -> bakeRig(...)",
+        "                hero: fracture shards, take, defaultFractureStyle(), foleyMaterial = \"stone_debris\"",
+        "  Rigid:        hero: rigid recipe, rigTake, styleHeavyIndustrial()",
+        "  Momentum:     import sculpt/momentum_choreo   # never hand-key mid-air stops or wrong-way leans",
+        "                ballisticFlight(pos, vel, dur, inertiaFn = tuckExtendCurve)   # parabola + L=I*omega",
+        "                skidArrest(...) | palmCatch(...) | grabPivot(...) -> leanPoseFromUp(sample)",
+        "                auditMotionPhysics(samples, fps = 24, maxGs = 6.0)   # catches air-force/stop/lean/spin",
+    ],
+    "vfx": [
+        "## VFX & Optical Finishing",
+        "  fx: block inside composeScene:",
+        "    entropy 0.08 | opticalPrint printStock(streak = 0.14, span = 0.04, contrast = 1.03)",
+        "    burst secs(1.2), (0, 0.2, 0), radius = 0.8, density = calibratedDustDensity(0.45, 1.8), tag = \"hit\"",
+        "    volume myVol | caustic myCaster | overrideFinish \"prefix\", paintMarkIVRed()",
+        "  Optical Depth: keep tau = opticalDepth(density, thicknessM) in 0.2..0.7 (tau > 2.5 turns opaque).",
+    ],
+    "camera": [
+        "## Camera, Physical Sky & Directional Light Sweeps (Principle 5)",
+        "  cameras:  cut \"wide\",  at = secs(0.0), eye = (2.4, 1.45, 2.8), aim = (0.0, 1.0, 0.0), mm = 35, fstop = 4.0",
+        "            cut \"close\", at = secs(2.0), eye = (1.2, 1.20, 1.0), aim = (0.2, 0.95, 0.0), mm = 50, fstop = 2.8",
+        "  Dynamic tracks: pass proc(t: Tick): Point[World] to eye or aim for dollies and tracking shots.",
+        "  Physical Sky & Optics: lateAfternoonCloudSky + applyPhysicalAtmosphere + fmAgX + tintedGlass (bounces >= 2,",
+        "            bloom 0.04-0.08, halation ~0.01, grain ~0.012); use ./sculpt scout --light-sweep over fake light cards.",
+        "  Verify lighting/reflections with ./sculpt inspect + ./sculpt scout --light-sweep --meter + ./sculpt sheet.",
+        "  Production film channel: import sculpt/production + -d:sculptProduction (./sculpt list --channel production).",
+    ],
+    "sound": [
+        "## Sound (48 kHz Synchronized Foley & QA Gate)",
+        "  In scene:    let audio = scene.compileAudio(secs(4.0)); echo audio.audioSummary()",
+        "  Destruction: discard renderFractureFoleyWav(breachTake, \"build/out/breach.wav\")",
+        "  Foley atoms: departments/sound-design/foley_lib/ + cg/universal_foley_sampler_nim + cg/universal_engine_acoustics_nim",
+        "  Audio QA:    ./sculpt audio-check <path.wav> [--json]   (runs departments/sound-design/validate.py)",
+    ],
+    "verify": [
+        "## 5-Pass Craft Verification Loop (Principles 3, 4 & 6)",
+        "  5-Pass Order: 1) Silhouette & Fit -> 2) Dressed Clearance -> 3) Secondary Motion -> 4) Physical Light Sweep & Metering -> 5) Final Render",
+        "  1. Scaffold:   ./sculpt new scene.nim --template interior|character|transformer|destruction|outdoor",
+        "  2. Audit:      ./sculpt inspect scene.nim [--frames 0,24] [--audio mix.wav] [--json]  (dressed assemblyCrossings, maxExtent < 1.0, auditScene)",
+        "  3. Scout:      ./sculpt scout scene.nim [--frames 0,24] [--width 608] [--spp 2] [--light-sweep] [--meter]  (2-spp OIDN + metrics.py -> meter.json + sheet.png)",
+        "  4. Diff/Sheet: ./sculpt sheet --compare before.png after.png --out diff.png   |   ./sculpt sheet frames/ --out sheet.png --audit audit.json",
+        "  5. Audio/Test: ./sculpt audio-check mix.wav [--json]   |   ./sculpt test <topic_or_file>   |   ./sculpt find <query>",
+    ],
+}
+
+
+@contextmanager
+def quota_safe_tempdir(prefix="sculpt-"):
+    """Create a temp dir in /tmp (or TMPDIR), falling back to build/.tmp on disk-quota failure."""
+    tmp = None
+    try:
+        candidate = tempfile.mkdtemp(prefix=prefix)
+        probe = Path(candidate) / ".probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        tmp = candidate
+    except OSError:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+        fallback_root = ROOT / "build/.tmp"
+        fallback_root.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=prefix, dir=str(fallback_root))
+    try:
+        yield tmp
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def quota_safe_cache_dir(name="sculpt_inspect_cache"):
+    """Return a writable nimcache directory in /tmp, falling back to build/.tmp."""
+    for base in (Path(os.environ.get("TMPDIR") or "/tmp"), ROOT / "build/.tmp"):
+        cache_dir = base / name
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            probe = cache_dir / ".probe"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink()
+            return cache_dir
+        except OSError:
+            continue
+    raise OSError("Unable to allocate writable nimcache directory in /tmp or build/.tmp")
+
+
+@cache
+def lines(path):
+    return (ROOT / path).read_text(encoding="utf-8").splitlines()
+
+
+@cache
+def production_api():
+    # This same file generates sculpt/production's exports at compile time.
+    entries = {}
+    for line in lines("src/sculpt/production.api"):
+        if not line or line.startswith("#"):
+            continue
+        topic, *names = line.split()
+        if topic in entries or not names:
+            raise ValueError(f"Invalid production.api entry for {topic}")
+        entries[topic] = names
+    return entries
+
+
+@cache
+def declarations(path):
+    result = {}
+    for number, line in enumerate(lines(path), 1):
+        if match := EXPORT.match(line) or PUBLIC_MATERIAL.match(line):
+            result.setdefault(match[1], []).append(number)
+    return result
+
+
+@cache
+def code_lines(path):
+    # A CLI switch like "--meter" can precede the actual shot.meter(...) call.
+    return [re.sub(r'"(?:\\.|[^"\\])*"|#.*', "", line).strip() for line in lines(path)]
+
+
+@cache
+def use_site(path, symbol):
+    word = re.compile(r"\b" + re.escape(symbol) + r"\b")
+    for i, line in enumerate(code_lines(path), 1):
+        if not word.search(line) or line.startswith(("import ", "from ", "export ", "include ")):
+            continue
+        declaration = EXPORT.match(line)
+        if not declaration or declaration[1] != symbol:
+            return i
+    return None
+
+
+@dataclass
+class Topic:
+    name: str
+    task: str
+    source: str
+    symbols: list[str]
+    example: str
+    test: str | None
+
+    @property
+    def channel(self):
+        return "production" if self.name in production_api() else "development"
+
+    @property
+    def module(self):
+        stem = Path(self.source).stem
+        return "world/api" if self.source.startswith("world/") else "sculpt/" + INCLUDES.get(stem, stem)
+
+    @property
+    def domains(self):
+        stem = Path(self.source).stem
+        hits = {d for d, stems in DOMAIN_STEMS.items() if stem in stems}
+        low = f"{self.name} {self.task}".casefold()
+        if any(k in low for k in ("audio", "sound", "foley", "speech", "voice", "reverb")):
+            hits.add("sound")
+        if any(k in low for k in ("camera", "lens", "focus", "cut ", "cuts", "dolly", "framing")):
+            hits.add("camera")
+        if any(k in low for k in ("audit", "clearance", "verify", "check ", "preflight", "contact")):
+            hits.add("verify")
+        return hits
+
+    def describe(self, query=""):
+        exports = declarations(self.source)
+        # Nim distinguishes the first letter of a type from a lowercase name.
+        # A topic like "stubble" should open the binding call, not a field type.
+        selected = [] if query == self.name else [
+            s for s in exports if normalize(s) == normalize(query)]
+        if selected:
+            selected = [s for s in selected if s[0] == query[0]] or selected
+        else:
+            selected = self.symbols
+        symbol = selected[0]
+        # Show the requested identifier in context when possible. If it isn't
+        # used in the curated example, explicitly label the example's entry.
+        example = self.example
+        site = use_site(example, symbol)
+        if not site:
+            for candidate in (self.test, *shot_examples()):
+                if candidate and (site := use_site(candidate, symbol)):
+                    example = candidate
+                    break
+        demo = symbol if site else self.symbols[0]
+        site = site or use_site(example, demo)
+        # An exact lookup can resolve an unlisted neighbour in the same file.
+        approved = set(production_api().get(self.name, ()))
+        channel = "production" if approved.issuperset(selected) else "development"
+        entry = "sculpt/production" if channel == "production" else self.module
+        if self.name in {"dual-surface", "render-device", "hip-denoise", "diction", "settled-dialogue", "actor-profile", "dental-identity", "native-delivery", "subject-sampling", "cheeks", "facial-coupling", "tissue-feedback"}:
+            entry = "sculpt/development"
+        return dict(topic=self.name, task=self.task, **{"import": "import " + self.module},
+                    channel=channel, shot_import="import " + entry,
+                    build_flag="-d:sculpt" + channel.title(),
+                    source=self.source, definitions={s: exports[s] for s in selected},
+                    example=example, line=site, example_symbol=demo,
+                    test=self.test, verify=f"./sculpt test {self.name}" if self.test else None)
+
+
+@cache
+def shot_examples():
+    # Prefer the small demos. Include production shots as new folders appear.
+    priority = {"sculpt": 0, "outskirts": 1}
+    paths = sorted((ROOT / "examples").glob("*/*.nim"),
+                   key=lambda p: (priority.get(p.parent.name, 2), p))
+    result = []
+    for p in paths:
+        if p.is_symlink() or not p.is_file() or not p.resolve().is_relative_to(ROOT):
+            continue
+        path = str(p.relative_to(ROOT))
+        if p.parent.name in priority or any(re.match(r"(?:from|import) sculpt/", line)
+                                            for line in code_lines(path)):
+            result.append(path)
+    return result
+
+
+def normalize(name):
+    return name.replace("_", "").casefold()
+
+
+def link(cell):
+    match = LINK.fullmatch(cell)
+    if not match:
+        raise ValueError(f"expected a repository Nim link, got {cell!r}")
+    label, path = match.groups()
+    if not (ROOT / path).is_file() or not (ROOT / path).resolve().is_relative_to(ROOT):
+        raise ValueError(f"missing or external file {path}")
+    return label, path
+
+
+def catalog(strict=True):
+    topics = {}
+    errors = []
+    guides = [GUIDE] + ([FILM_GUIDE] if FILM_GUIDE.is_file() else [])
+    rows = ((guide.relative_to(ROOT), number, line) for guide in guides
+            for number, line in enumerate(lines(guide), 1))
+    for guide, number, line in rows:
+        if not line.startswith("|") or line.startswith(("| Topic ", "|---")):
+            continue
+        try:
+            source, task, names, example, test = (c.strip() for c in line.strip("|").split("|"))
+            name, path = link(source)
+            demo = link(example)[1]
+            suite = None if test == "—" else link(test)[1]
+            symbols = re.findall(r"`(\w+)`", names)
+            if not re.fullmatch("[a-z][a-z0-9-]*", name) or name in topics:
+                raise ValueError(f"invalid or duplicate topic {name!r}")
+            if not task or not re.fullmatch(r"`\w+`(?: +`\w+`)*", names) or (suite and not suite.startswith("tests/")):
+                raise ValueError(f"invalid task, symbols or test for {name}")
+            for symbol in symbols:
+                if symbol not in declarations(path):
+                    raise ValueError(f"{path} no longer declares {symbol}*")
+            if not use_site(demo, symbols[0]):
+                raise ValueError(f"{demo} has no use of {symbols[0]}")
+            topics[name] = Topic(name, task, path, symbols, demo, suite)
+        except ValueError as error:
+            errors.append(f"{guide}:{number}: {error}")
+    if errors:
+        if strict:
+            raise ValueError("\n".join(errors))
+        print("\n".join(errors), file=sys.stderr)
+    if not topics:
+        raise ValueError("No topics in docs/SCULPT.md")
+    return topics
+
+
+def lookup(topics, query):
+    key = normalize(query)
+    # Prefer an exact topic, then featured symbols, then other declarations.
+    by_source = {}
+    if query in topics:
+        by_source[topics[query].source] = topics[query]
+    for t in topics.values():
+        if any(normalize(s) == key for s in t.symbols):
+            by_source.setdefault(t.source, t)
+    # A type can live in a module shared by several techniques. Keep its
+    # matching topic's example and test instead of picking the first row.
+    if key in topics:
+        t = topics[key]
+        if any(normalize(s) == key for s in declarations(t.source)):
+            by_source.setdefault(t.source, t)
+    for t in topics.values():
+        if t.source not in by_source and any(normalize(s) == key for s in declarations(t.source)):
+            by_source[t.source] = t
+    return list(by_source.values())
+
+
+def find(topics, query, limit):
+    exact = lookup(topics, query)
+    if exact and query not in topics:
+        return exact[:limit]
+    index = Bm25Index({"topic": 6, "task": 2, "symbols": 3, "files": 0.6, "other": 0.4},
+                      stopwords=(DEFAULT_STOPWORDS - {"new"}) | {"how", "make", "animate", "add", "build"})
+    seen = set()
+    for t in topics.values():
+        # Don't repeat every symbol on every topic sharing the same module.
+        other = [] if t.source in seen else declarations(t.source)
+        seen.add(t.source)
+        index.add(t.name, {"topic": t.name, "task": t.task, "symbols": " ".join(t.symbols),
+                           "files": Path(t.source).stem+" "+Path(t.example).stem,
+                           "other": " ".join(other)})
+    ranked = [topics[h.doc_id] for h in index.search(query, limit=limit)]
+    return (exact + [t for t in ranked if t not in exact])[:limit]
+
+
+def check(topics, nim):
+    for name, exports in production_api().items():
+        if name not in topics or not topics[name].test:
+            raise ValueError(f"Production topic {name} needs a catalog entry and a test")
+        missing = set(topics[name].symbols) - set(exports)
+        if missing:
+            raise ValueError(f"Missing production exports for {name}: {sorted(missing)}")
+    files = {t.source for t in topics.values()}
+    expected = {str(p.relative_to(ROOT)) for base in ("src/sculpt", *(["world"] if FILM_GUIDE.is_file() else []))
+                for p in (ROOT / base).glob("*.nim")} - {"world/api.nim", "world/render_proofs.nim",
+                                                        "src/sculpt/production.nim", "src/sculpt/development.nim"}
+    missing = [f for f in expected - files if Path(f).stem not in INCLUDES or declarations(f)]
+    if missing:
+        raise ValueError("Add topics to docs/SCULPT.md for " + ", ".join(sorted(missing)))
+    if nim:
+        # Ask Nim about the actual module boundaries, including include files.
+        probe = ["import sculpt/production as approved"]
+        for topic in production_api():
+            for symbol in topics[topic].symbols:
+                probe.append(f"static: doAssert declared(approved.{symbol})")
+        aliases = {}
+        for t in {t.source: t for t in topics.values()}.values():
+            if t.module not in aliases:
+                aliases[t.module] = f"lib{len(aliases)}"
+                probe.append(f"import {t.module} as {aliases[t.module]}")
+            for symbol in declarations(t.source):
+                probe.append(f"static: doAssert declared({aliases[t.module]}.{symbol})")
+        with quota_safe_tempdir(prefix="sculpt-check-") as tmp:
+            path = Path(tmp) / "catalog_imports.nim"
+            path.write_text("\n".join(probe) + "\n")
+            subprocess.run(["nim", "check", "--path:src", "--path:.", "--hints:off",
+                            f"--nimcache:{tmp}/cache",
+                            "--warning:UnusedImport:off", str(path)], cwd=ROOT, check=True)
+    print(f"{len(topics)} topics, {len(files)} source files, "
+          f"{sum(len(declarations(f)) for f in files)} named exports. "
+          f"{sum(t.test is not None for t in topics.values())} topics link to tests.")
+    if nim:
+        print("Nim verified the indexed names through their recommended imports.")
+
+
+def resolve_test_file(target):
+    """Resolve a filename or stem under tests/ when target is not a catalog topic."""
+    if not target or ".." in Path(target).parts:
+        return None
+    tests_root = (ROOT / "tests").resolve()
+    candidates = []
+    if "/" not in target and "\\" not in target:
+        stem = target[:-4] if target.endswith(".nim") else target
+        candidates.append(ROOT / "tests" / "sculpt" / f"{stem}.nim")
+    else:
+        p = Path(target)
+        if not p.is_absolute():
+            candidates.append(ROOT / p)
+            if not target.endswith(".nim"):
+                candidates.append(ROOT / (target + ".nim"))
+        else:
+            candidates.append(p)
+    for cand in candidates:
+        try:
+            resolved = cand.resolve()
+        except OSError:
+            continue
+        if resolved.is_file() and resolved.suffix == ".nim" and resolved.is_relative_to(tests_root):
+            return str(resolved.relative_to(ROOT))
+    return None
+
+
+def run_nim_test(label, test_path, flags=None, check_oidn=False):
+    with quota_safe_tempdir(prefix="sculpt-test-") as tmp:
+        command = ["nim", "c", "-r", "--hints:off", "-d:release", "--path:src", "--path:.",
+                   f"--nimcache:{tmp}/cache", f"-o:{tmp}/verify"]
+        if check_oidn:
+            command.append("-d:checkOidn")
+        print(f"Testing {label} with {test_path}", flush=True)
+        for flag in (flags or [None]):
+            subprocess.run(command + ([flag] if flag else []) + [test_path],
+                           cwd=ROOT, env=dict(os.environ, TMPDIR=tmp), check=True)
+
+
+def test(topic):
+    if not topic.test:
+        raise ValueError(f"No linked test for {topic.name}. See {topic.example}")
+    flags = ["-d:sculptProduction", "-d:sculptDevelopment"] if topic.name == "production" else [None]
+    if topic.name == "dental-identity":
+        flags = ["-d:sculptDevelopment"]
+    run_nim_test(topic.name, topic.test, flags=flags, check_oidn=topic.name in ("denoise", "cinematic"))
+
+
+def cmd_brief(domain="all"):
+    if domain == "all":
+        print("# Sculpt Quick Brief (6-Principle Craft Philosophy & 5-Pass Discipline)")
+        print("  1. One Mathematical Contract (surfaceNetwork + trimmedOpeningPatch + onSurface)  2. Craft Foundry First (emitCasework/layeredStack/hydraulicRam)")
+        print("  3. Sub-Second Scout Loop (./sculpt scout 2spp@608px, 5-pass order)              4. Audit Dressed World (inspect + lookdev/metrics.py + audio-check)")
+        print("  5. Physical Sky & Light Sweeps (lateAfternoonCloudSky + fmAgX + --light-sweep)  6. Never Accept Visible Defects (./sculpt sheet --compare before after)")
+        for sec in DOMAINS:
+            print()
+            for line in BRIEF_SECTIONS[sec]:
+                print(line)
+        return 0
+    for line in BRIEF_SECTIONS[domain]:
+        print(line)
+    return 0
+
+
+def _inspect_cli_snippet(scene_name, duration_sec):
+    return f"""proc parseStrFlag(flag, defaultVal: string): string =
+  result = defaultVal
+  var i = 1
+  while i <= paramCount():
+    let arg = paramStr(i)
+    if arg.startsWith(flag & "="):
+      return arg[(flag.len + 1) .. ^1]
+    elif arg == flag and i < paramCount():
+      return paramStr(i + 1)
+    inc i
+
+proc parseIntFlag(flag: string, defaultVal: int): int =
+  let raw = parseStrFlag(flag, "")
+  if raw.len > 0: parseInt(raw.strip()) else: defaultVal
+
+proc parseInspectFrames(): seq[int] =
+  let raw = parseStrFlag("--frames", "0,24")
+  for tok in raw.split(','):
+    let s = tok.strip()
+    if s.len > 0:
+      result.add parseInt(s)
+  if result.len == 0:
+    result = @[0, 24]
+
+proc hasFlag(flag: string): bool =
+  for i in 1 .. paramCount():
+    if paramStr(i) == flag:
+      return true
+  false
+
+proc runInspect(scene: ComposedScene, frames: seq[int]) =
+  let report = auditScene(scene, sampleFrames = frames)
+  let audio = scene.compileAudio(secs({duration_sec}))
+  let astats = audio.audioSummary()
+  var payload = report.toJson()
+  payload["audioImpacts"] = %astats.impacts
+  payload["audioControls"] = %astats.controlTracks
+  echo payload.pretty()
+  if not report.ok:
+    quit(1)
+
+proc runScout(scene: ComposedScene, defaultOutDir: string, lightSweep: bool) =
+  let frames = parseInspectFrames()
+  let outDir = parseStrFlag("--out", defaultOutDir)
+  let width = parseIntFlag("--width", 608)
+  let height = parseIntFlag("--height", max(64, (width * 9 + 8) div 16))
+  let spp = parseIntFlag("--spp", 2)
+  let writeLin = hasFlag("--linear")
+  let sr =
+    if lightSweep:
+      scoutLightSweep(scene, frames[0], outDir, width = width, height = height,
+                      samples = spp, writeLinear = writeLin)
+    else:
+      scoutScene(scene, frames, outDir, width = width, height = height,
+                 samples = spp, writeLinear = writeLin)
+  let payload = %*{{
+    "mode": (if lightSweep: "light-sweep" else: "scout"),
+    "outDir": outDir,
+    "frames": sr.frames,
+    "linearFiles": sr.linearFiles,
+    "auditJsonPath": sr.auditJsonPath,
+    "elapsedMs": sr.elapsedMs,
+    "msPerFrame": sr.msPerFrame,
+  }}
+  echo payload.pretty()
+"""
+
+
+def render_scene_template(template_name, scene_name):
+    safe_ident = re.sub(r"[^A-Za-z0-9_]", "_", scene_name).strip("_") or "demoScene"
+    if not safe_ident[0].isalpha():
+        safe_ident = "scene_" + safe_ident
+
+    if template_name == "interior":
+        return f"""## {scene_name} — Architectural Interior Scene (`sculpt/compose`)
+import std/[json, os, strutils]
+import sculpt/[compose, preflight]
+
+architecturalRoom {safe_ident}Room:
+  size = (6.8, 8.0, 4.2)
+  ceiling = ckGroinVault
+  vaultBays = 2
+  chandelier = true
+  floor = fkInlaidMarble
+  tileSize = 0.60
+  wall left:  frenchArchWindows(count = 2, drapes = true, streetBackdrop = false)
+  wall back:  walnutBoiserie(mirror = true, sconces = true)
+  wall right: enclosedPlaster()
+  wall rear:  enclosedPlaster()
+
+proc buildScene*(): ComposedScene =
+  let tableSite = root().child("hero_table", moveBy(0.0, 0.0, -0.4))
+  var lk = lookGoldenHourSalon(wsLeft)
+  lk.climate.film = fmAgX
+  lk.climate.bounces = 3
+  lk.climate.bloom = 0.05'f32
+  lk.climate.halation = 0.012'f32
+  lk.climate.grain = 0.012'f32
+  composeScene("{scene_name}"):
+    look lk
+    set:
+      room {safe_ident}RoomSpec(), sunShaft = true, practicalLights = true
+    hero:
+      vessel "mug", at = (0.12, 0.78, -0.32), finish = ceramicWhite()
+    fx:
+      entropy 0.08
+      opticalPrint printStock(streak = 0.10'f32, span = 0.035'f32, contrast = 1.02'f32)
+    cameras:
+      cut "wide",   at = secs(0.0), eye = (2.1, 1.45, 2.7), aim = (0.0, 0.95, -0.4), mm = 32, fstop = 4.0
+      cut "detail", at = secs(2.0), eye = (0.75, 1.08, 0.45), aim = (0.12, 0.82, -0.32), mm = 50, fstop = 2.8
+    layer:
+      ex.art.addTurnedBistroTable(
+        tableSite, width = 1.12'f32, depth = 0.74'f32, height = 0.76'f32,
+        topFinish = ceramicWhite(), woodFinish = warmOak(), brassFinish = agedBrass()
+      )
+
+{_inspect_cli_snippet(scene_name, 4.0)}
+when isMainModule:
+  let scene = buildScene()
+  if hasFlag("--inspect"):
+    runInspect(scene, parseInspectFrames())
+  elif hasFlag("--scout") or hasFlag("--light-sweep"):
+    runScout(scene, "build/{scene_name}_scout", hasFlag("--light-sweep"))
+  else:
+    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
+    discard scene.renderStills("build/{scene_name}", [0, 48], cfg)
+"""
+
+    if template_name == "character":
+        return f"""## {scene_name} — Character Blocking & Prop Interaction Scene (`sculpt/compose`)
+import std/[json, os, strutils]
+import sculpt/[compose, preflight]
+
+architecturalRoom {safe_ident}Cafe:
+  size = (5.8, 6.2, 3.6)
+  ceiling = ckCoffered
+  chandelier = false
+  floor = fkInlaidMarble
+  tileSize = 0.60
+  wall left:  frenchArchWindows(count = 1, drapes = false, streetBackdrop = false)
+  wall back:  walnutBoiserie(mirror = false, sconces = true)
+  wall right: enclosedPlaster()
+  wall rear:  enclosedPlaster()
+
+proc buildScene*(): ComposedScene =
+  let tableSite = root().child("counter", moveBy(0.8, 0.0, 0.0))
+  var lk = lookGoldenHourSalon(wsLeft)
+  lk.climate.film = fmAgX
+  lk.climate.bounces = 3
+  lk.climate.bloom = 0.05'f32
+  lk.climate.halation = 0.012'f32
+  lk.climate.grain = 0.012'f32
+  composeScene("{scene_name}"):
+    look lk
+    set:
+      room {safe_ident}CafeSpec(), sunShaft = false, practicalLights = true
+    hero:
+      vessel "mug", at = (0.8, 0.78, 0.0), finish = ceramicWhite()
+    actors:
+      actor "maya", at = (0.0, 0.0, 1.2), facing = (0.8, 0.0, 0.0), outfit = ofBarista, build = abAverage
+      walk  "maya", to = (0.8, 0.0, 0.4), fromSec = 0.0, toSec = 1.6
+      grab  "maya", prop = "mug", atSec = 1.6
+      lookAt "maya", "mug"
+      say   "maya", "Fresh pour.", atSec = 0.3, duration = 1.2
+    cameras:
+      cut "wide",  at = secs(0.0), eye = (2.3, 1.45, 2.4), aim = (0.4, 1.0, 0.4), mm = 35, fstop = 4.0
+      cut "close", at = secs(2.4), eye = (1.5, 1.25, 1.0), aim = (0.8, 0.98, 0.05), mm = 50, fstop = 2.8
+    layer:
+      ex.art.addTurnedBistroTable(
+        tableSite, width = 0.92'f32, depth = 0.64'f32, height = 0.76'f32,
+        topFinish = ceramicWhite(), woodFinish = warmOak(), brassFinish = agedBrass()
+      )
+
+{_inspect_cli_snippet(scene_name, 4.5)}
+when isMainModule:
+  let scene = buildScene()
+  if hasFlag("--inspect"):
+    runInspect(scene, parseInspectFrames())
+  elif hasFlag("--scout") or hasFlag("--light-sweep"):
+    runScout(scene, "build/{scene_name}_scout", hasFlag("--light-sweep"))
+  else:
+    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
+    discard scene.renderStills("build/{scene_name}", [0, 48], cfg)
+"""
+
+    if template_name == "transformer":
+        return f"""## {scene_name} — Grounded Transforming Mechanism Scene (`sculpt/compose`)
+import std/[json, os, strutils]
+import sculpt/[compose, preflight]
+
+const {safe_ident}Duration = secs(2.5)
+
+const {safe_ident}Rig = rigidAssembly({safe_ident}Duration):
+  base "chassis", size = vec3(0.64, 0.34, 0.96), center = vec3(0, 0.56, 0), mass = 0.0
+  hinged "chassis", "cab", facePosY, faceNegZ,
+         size = vec3(0.52, 0.30, 0.56), mass = 42.0, gap = 0.015
+  mirrored "chassis", "leg", facePosX, facePosY,
+           size = vec3(0.18, 0.44, 0.22), mass = 18.0, gap = 0.025
+  mirrored "leg", "foot", faceNegY, facePosZ,
+           size = vec3(0.22, 0.10, 0.34), mass = 9.0, gap = 0.020
+  driveMirrored "leg",  secs(0.5), secs(1.6), target = 24.0, torque = 420.0
+  driveMirrored "foot", secs(0.5), secs(1.6), target = -18.0, torque = 220.0
+  drive "cab",          secs(0.6), secs(1.8), target = 14.0, torque = 360.0
+
+proc buildGrounding(): GroundedRigPlan =
+  groundedRig:
+    floorY = 0.0'f32
+    tread "leg.R", activeFrom = secs(0.0), activeUntil = secs(1.4)
+    tread "leg.L", activeFrom = secs(0.0), activeUntil = secs(1.4)
+    sole "foot.R", activeFrom = secs(0.0), activeUntil = {safe_ident}Duration
+    sole "foot.L", activeFrom = secs(0.0), activeUntil = {safe_ident}Duration
+    pin "foot.R", localAnchor = vec3(0'f32, -0.05'f32, 0'f32),
+        pinStart = secs(1.4), pinEnd = secs(2.4), blendTicks = 4800'i64
+
+proc buildShell(): VehicleShellPlan =
+  let env = makeBox([0'f32, 0.62'f32, 0'f32], [1.20'f32, 0.88'f32, 1.30'f32], "env")
+  vehicleShell("{scene_name}", env):
+    zone("cab_hood", makeBox([0'f32, 0.86'f32, 0'f32], [0.54'f32, 0.32'f32, 0.58'f32]),
+         "cab", paintMarkIVRed(), trimFinish = brushedAluminum(), hullKind = hkPressedShell)
+
+proc buildMorph(): MorphPlan =
+  let mastSlide = pinnedSlide(
+    stroke = 0.22'f32, engagement = 0.016'f32, clearance = 0.008'f32,
+    unlock = seconds(0.8'f32), clear = seconds(0.95'f32), depart = seconds(1.0'f32),
+    arrive = seconds(1.7'f32), insert = seconds(1.75'f32), locked = seconds(1.9'f32)
+  )
+  morphPlan("{scene_name}_morph", {safe_ident}Duration):
+    slide("sensor_mast", "cab", mastSlide, axis = vec3(0'f32, 1'f32, 0'f32),
+          actuatorTag = "hoist", detentTag = "mast_stop", seatTag = "pin_seat",
+          vfxTag = "pin_sparks", vfxRadius = 0.12'f32, seatImpulse = 1.6'f32)
+
+proc buildScene*(rigTake: RigidTake): ComposedScene =
+  var lk = lookIndustrialYard(sunAzimuthDeg = 118'f32, sunElevDeg = 20'f32)
+  lk.climate.film = fmAgX
+  lk.climate.bounces = 3
+  lk.climate.bloom = 0.05'f32
+  lk.climate.halation = 0.012'f32
+  lk.climate.grain = 0.012'f32
+  composeScene("{scene_name}"):
+    look lk
+    set:
+      yard size = 24.0, finish = weatheredAsphalt()
+    hero:
+      transformer {safe_ident}Rig, rigTake, buildGrounding(), buildShell(),
+                  buildMorph(), styleHeavyIndustrial(),
+                  upperBodyParts = ["cab"]
+    cameras:
+      cut "approach", at = secs(0.0), eye = (2.6, 1.25, 3.2), aim = (0.0, 0.72, 0.0), mm = 32, fstop = 5.6
+      cut "standing", at = secs(1.5), eye = (2.2, 1.40, 2.8), aim = (0.0, 0.85, 0.0), mm = 35, fstop = 5.6
+
+{_inspect_cli_snippet(scene_name, 2.5)}
+when isMainModule:
+  let outDir = "build/{scene_name}"
+  let rigTake = bakeRig({safe_ident}Rig, outDir, "{scene_name}")
+  let scene = buildScene(rigTake)
+  if hasFlag("--inspect"):
+    runInspect(scene, parseInspectFrames())
+  elif hasFlag("--scout") or hasFlag("--light-sweep"):
+    runScout(scene, outDir & "_scout", hasFlag("--light-sweep"))
+  else:
+    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
+    discard scene.renderStills(outDir, [0, 36], cfg)
+"""
+
+    if template_name == "destruction":
+        return f"""## {scene_name} — Physics Destruction & Fracture VFX Scene (`sculpt/compose`)
+import std/[json, os, strutils]
+import sculpt/[compose, preflight]
+
+proc buildBreachRig*(): tuple[recipe: Recipe, shards: seq[ShardBody]] =
+  var r = rigidScene(secs(2.5), hz = 240)
+  var spec = defaultFractureSpec(center = [0'f32, 1.1'f32, 0'f32], size = [2.4'f32, 2.2'f32, 0.28'f32])
+  spec.cols = 5
+  spec.rows = 4
+  spec.depthLayers = 1
+  spec.impactPoint = [0'f32, 1.1'f32, 0.14'f32]
+  result.shards = r.addFracturedWall(spec, namePrefix = "wall", pinPerimeter = true)
+  r.rigidBall("wreck_ball", vec(0, 1.15, 1.4), radius = 0.36'f32, mass = 180'f32, velocity = vec(0, 0, -7.5))
+  result.recipe = r
+
+proc buildScene*(shards: seq[ShardBody], breachTake: RigidTake): ComposedScene =
+  var lk = lookIndustrialYard(sunAzimuthDeg = 118'f32, sunElevDeg = 20'f32)
+  lk.climate.film = fmAgX
+  lk.climate.bounces = 3
+  lk.climate.bloom = 0.05'f32
+  lk.climate.halation = 0.012'f32
+  lk.climate.grain = 0.012'f32
+  composeScene("{scene_name}"):
+    look lk
+    set:
+      yard size = 24.0, finish = weatheredAsphalt()
+    hero:
+      fracture shards, breachTake, defaultFractureStyle(), foleyMaterial = "stone_debris"
+    fx:
+      opticalPrint printStock(streak = 0.14'f32, span = 0.04'f32, contrast = 1.03'f32)
+    cameras:
+      cut "impact", at = secs(0.0), eye = (2.4, 1.4, 3.8), aim = (0.0, 1.1, 0.0), mm = 32, fstop = 4.0
+
+{_inspect_cli_snippet(scene_name, 2.5)}
+when isMainModule:
+  let outDir = "build/{scene_name}"
+  let (breachRig, shards) = buildBreachRig()
+  let breachTake = bakeRig(breachRig, outDir, "{scene_name}")
+  let scene = buildScene(shards, breachTake)
+  if hasFlag("--inspect"):
+    runInspect(scene, parseInspectFrames())
+  elif hasFlag("--scout") or hasFlag("--light-sweep"):
+    runScout(scene, outDir & "_scout", hasFlag("--light-sweep"))
+  else:
+    discard renderFractureFoleyWav(breachTake, outDir / "{scene_name}_foley.wav")
+    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
+    discard scene.renderStills(outDir, [0, 24], cfg)
+"""
+
+    if template_name == "outdoor":
+        return f"""## {scene_name} — Outdoor WorldEnvironment Terrain & Actor Scene (`sculpt/compose`)
+import std/[json, os, strutils]
+import sculpt/[compose, preflight]
+
+environment {safe_ident}World:
+  climate:
+    sunDir = sunFromAngles(112.0'f32, 22.0'f32)
+    sunColor = vec3(12.2, 8.6, 5.4)
+    skyHorizon = vec3(0.76, 0.62, 0.48)
+    skyZenith = vec3(0.16, 0.28, 0.50)
+    wind = vec3(1.6, 0.0, 0.4)
+    exposure = 1.02
+    film = fmAgX
+    bounces = 3
+    bloom = 0.05
+    halation = 0.012
+    grain = 0.012
+  ground(x, z):
+    0.80'f32 + 0.14'f32 * x - 0.08'f32 * z
+  atmosphere:
+    bounds = (worldPoint(-6, 0, -6), worldPoint(6, 5, 6))
+    extinction = calibratedDustDensity(targetTau = 0.35'f32, cloudThicknessM = 12.0'f32)
+    ambient = vec3(0.01, 0.012, 0.016)
+    resolution = [16, 12, 16]
+    step = 0.25
+    albedo = 0.85
+  lights:
+    point "beacon":
+      at = worldPoint(0.0, 2.4, -0.6)
+      power = vec3(2.8, 2.1, 1.4)
+      radius = 0.22
+  marks:
+    startMark:
+      at = worldPoint(0.0, 0.80, 0.0)
+      facing = worldDirection(0, 0, -1)
+  setups:
+    wide:
+      eye = worldPoint(0.6, 2.4, 3.2)
+      aim = startMark
+      mm = 35.0
+      stop = 4.0
+      duration = 3.0
+  sound:
+    roomReverb = 0.12
+    airGain = 0.24
+    windGain = 0.35
+    dripRateHz = 0.0
+  static:
+    let terrainMesh = patch(12, 12, proc(u, v: float32): Point[Local] =
+      let x = -5.0'f32 + 10.0'f32 * u
+      let z = -5.0'f32 + 10.0'f32 * v
+      let y = 0.80'f32 + 0.14'f32 * x - 0.08'f32 * z
+      localPoint(x, y, z)
+    )
+    art.put(rootMount, "ridge_terrain", terrainMesh, rawConcrete())
+  live(t):
+    let sway = 0.04'f32 * sin(float32(int64(t)) / 48000'f32 * 2.0'f32)
+    let marker = blockMesh(vec3(0.14'f32, 0.46'f32, 0.14'f32))
+    art.put(rootMount, "trail_marker", marker, paintMarkIVRed(),
+            moveBy(1.4'f32 + sway, 0.80'f32 + 0.14'f32 * 1.4'f32 - 0.08'f32 * (-0.6'f32) + 0.23'f32, -0.6'f32))
+
+proc buildScene*(): ComposedScene =
+  let env = {safe_ident}World()
+  composeScene("{scene_name}"):
+    set:
+      world env
+    actors:
+      actor "scout", at = (0.0, 0.0, 0.0), facing = (1.4, 0.0, -0.6), outfit = ofWorkwear, build = abTall
+      walk  "scout", to = (1.4, 0.0, -0.6), fromSec = 0.0, toSec = 2.2
+    cameras:
+      cut "establish", at = secs(0.0), eye = (0.6, 2.6, 3.2), aim = (0.5, 1.8, -0.3), mm = 35, fstop = 4.0
+      cut "follow",    at = secs(1.5), eye = (2.8, 2.8, 1.6), aim = (1.2, 2.0, -0.5), mm = 50, fstop = 4.0
+
+{_inspect_cli_snippet(scene_name, 3.5)}
+when isMainModule:
+  let scene = buildScene()
+  if hasFlag("--inspect"):
+    runInspect(scene, parseInspectFrames())
+  elif hasFlag("--scout") or hasFlag("--light-sweep"):
+    runScout(scene, "build/{scene_name}_scout", hasFlag("--light-sweep"))
+  else:
+    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
+    discard scene.renderStills("build/{scene_name}", [0, 36], cfg)
+"""
+
+    raise ValueError(f"Unknown template: {template_name}")
+
+
+def cmd_new(dest_str, template_name="interior", force=False):
+    dest = Path(dest_str)
+    if dest.exists() and not force:
+        raise ValueError(f"Destination already exists: {dest} (pass --force to overwrite)")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    scene_name = dest.stem
+    content = render_scene_template(template_name, scene_name)
+    dest.write_text(content, encoding="utf-8")
+    print(f"Created {template_name} scene scaffold: {dest}")
+    print(f"Next: ./sculpt inspect {dest}")
+    return 0
+
+
+def run_audio_validator(wav_path, is_loop=False):
+    validator = ROOT / "departments/sound-design/validate.py"
+    if not validator.is_file():
+        raise FileNotFoundError(f"Missing audio validator: {validator}")
+    p = Path(wav_path)
+    if not p.exists():
+        # Try relative to ROOT if invoked from a subdirectory
+        alt = ROOT / wav_path
+        if alt.exists():
+            p = alt
+        else:
+            raise FileNotFoundError(f"Audio path not found: {wav_path}")
+    cmd = [sys.executable, str(validator), str(p)]
+    if is_loop:
+        cmd.append("--loop")
+    proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    try:
+        parsed = json.loads(proc.stdout)
+    except json.JSONDecodeError as err:
+        raise ValueError(f"Audio validator failed ({proc.returncode}): {proc.stderr or proc.stdout}") from err
+    passed = proc.returncode == 0 and all(item.get("passed", False) for item in parsed)
+    return passed, parsed
+
+
+def cmd_audio_check(wav_path, is_loop=False, as_json=False):
+    passed, results = run_audio_validator(wav_path, is_loop=is_loop)
+    if as_json:
+        print(json.dumps({"passed": passed, "files": results}, ensure_ascii=False, indent=2))
+    else:
+        for r in results:
+            tag = "PASS" if r.get("passed") else "FAIL"
+            lufs = f"{r['lufs']} LUFS" if r.get("lufs") is not None else "n/a LUFS"
+            print(
+                f"[{tag}] {r['path']}  ({r['duration_s']}s, {r['sample_rate']} Hz, "
+                f"peak {r['peak_dbfs']} dBFS, rms {r['rms_dbfs']} dBFS, {lufs}, "
+                f"centroid {r['centroid_hz']} Hz, tonality {r['tonality_db']} dB)"
+            )
+            for w in r.get("warnings", []):
+                print(f"  WARN: {w}")
+    return 0 if passed else 1
+
+
+def extract_json_payload(stdout_text):
+    text = stdout_text.strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    # Scan backwards for the last balanced JSON object in stdout (ignoring leading log lines)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end > start:
+        for idx in [m.start() for m in re.finditer(r"\{", text)]:
+            try:
+                return json.loads(text[idx:end + 1])
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+def cmd_inspect(scene_str, frames="0,24", audio_path=None, as_json=False):
+    scene_path = Path(scene_str)
+    if not scene_path.is_file():
+        alt = ROOT / scene_str
+        if alt.is_file():
+            scene_path = alt
+        else:
+            raise FileNotFoundError(f"Scene file not found: {scene_str}")
+    scene_path = scene_path.resolve()
+
+    cache_dir = quota_safe_cache_dir("sculpt_inspect_cache")
+    check_cmd = [
+        "nim", "check", "--hints:off", "--path:src", "--path:.",
+        f"--nimcache:{cache_dir}", str(scene_path),
+    ]
+    check_proc = subprocess.run(check_cmd, cwd=ROOT, capture_output=True, text=True)
+    compile_ok = check_proc.returncode == 0
+
+    report = {
+        "scene": str(scene_path),
+        "compileOk": compile_ok,
+        "frames": frames,
+        "audit": None,
+        "audio": None,
+        "ok": compile_ok,
+    }
+    if not compile_ok:
+        report["compileStderr"] = (check_proc.stderr or check_proc.stdout).strip()
+
+    source_text = scene_path.read_text(encoding="utf-8")
+    supports_inspect = ("--inspect" in source_text) or ("auditScene" in source_text)
+
+    if compile_ok and supports_inspect:
+        with quota_safe_tempdir(prefix="sculpt-inspect-") as tmp:
+            bin_path = Path(tmp) / "inspect_bin"
+            compile_cmd = [
+                "nim", "c", "--hints:off", "-d:release", "--path:src", "--path:.",
+                f"--nimcache:{cache_dir}", f"-o:{bin_path}", str(scene_path),
+            ]
+            cproc = subprocess.run(compile_cmd, cwd=ROOT, capture_output=True, text=True,
+                                   env=dict(os.environ, TMPDIR=tmp))
+            if cproc.returncode != 0:
+                report["ok"] = False
+                report["inspectError"] = (cproc.stderr or cproc.stdout).strip()
+            else:
+                rproc = subprocess.run(
+                    [str(bin_path), "--inspect", f"--frames={frames}"],
+                    cwd=ROOT, capture_output=True, text=True,
+                    env=dict(os.environ, TMPDIR=tmp),
+                )
+                parsed = extract_json_payload(rproc.stdout)
+                if parsed is not None:
+                    report["audit"] = parsed
+                    audit_ok = parsed.get("ok")
+                    if audit_ok is None:
+                        audit_ok = str(parsed.get("status", "PASS")).upper() != "FAIL"
+                    report["ok"] = report["ok"] and bool(audit_ok) and (rproc.returncode == 0)
+                else:
+                    report["auditRaw"] = rproc.stdout.strip()
+                    if rproc.returncode != 0:
+                        report["ok"] = False
+                        report["inspectError"] = rproc.stderr.strip() or f"Exit code {rproc.returncode}"
+
+    if audio_path:
+        audio_ok, audio_results = run_audio_validator(audio_path)
+        report["audio"] = {"passed": audio_ok, "files": audio_results}
+        report["ok"] = report["ok"] and audio_ok
+
+    if as_json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        status = "PASS" if report["ok"] else "FAIL"
+        print(f"[{status}] inspect {scene_path.name} (compile={'OK' if compile_ok else 'FAIL'})")
+        if not compile_ok:
+            print(report.get("compileStderr", ""), file=sys.stderr)
+        if report["audit"]:
+            a = report["audit"]
+            if "errorCount" in a and "warnCount" in a:
+                elapsed = f", {a['elapsedMs']:.1f} ms" if isinstance(a.get("elapsedMs"), (int, float)) else ""
+                print(
+                    f"  audit: {'PASS' if a.get('ok') else 'FAIL'} "
+                    f"(frames={len(a.get('frames', []))}, errors={a['errorCount']}, "
+                    f"warnings={a['warnCount']}{elapsed})"
+                )
+                for iss in a.get("issues", []):
+                    sev = str(iss.get("severity", "info")).upper()
+                    print(f"    [{sev}] f={iss.get('frame')} {iss.get('code')}: {iss.get('message')}")
+                    if iss.get("hint"):
+                        print(f"      -> {iss['hint']}")
+            else:
+                summary = a.get("summary") or a.get("status") or ("OK" if a.get("ok") else "FAIL")
+                print(f"  audit: {summary}")
+        elif compile_ok and not supports_inspect:
+            print("  audit: skipped (scene does not expose --inspect / auditScene)")
+        if report.get("inspectError"):
+            print(f"  inspect error: {report['inspectError']}", file=sys.stderr)
+        if report["audio"]:
+            ap = "PASS" if report["audio"]["passed"] else "FAIL"
+            print(f"  audio: {ap} ({len(report['audio']['files'])} file(s))")
+            for f in report["audio"]["files"]:
+                for w in f.get("warnings", []):
+                    print(f"    WARN: {w}")
+
+    return 0 if report["ok"] else 1
+
+
+def cmd_sheet(inputs, out_path, title=None, cols=None, cell_width=480, audit=None,
+              compare=None, footer=None, as_json=False):
+    tool = ROOT / "tools/sculpt_sheet.py"
+    if not tool.is_file():
+        raise FileNotFoundError(f"Missing contact sheet compositor: {tool}")
+    cmd = [sys.executable, str(tool)]
+    if compare:
+        cmd.extend(["--compare", compare[0], compare[1]])
+    else:
+        cmd.extend(inputs)
+    cmd.extend(["--out", out_path, "--cell-width", str(cell_width)])
+    if title is not None:
+        cmd.extend(["--title", title])
+    if footer is not None:
+        cmd.extend(["--footer", footer])
+    if cols is not None:
+        cmd.extend(["--cols", str(cols)])
+    if audit:
+        cmd.extend(["--audit", audit])
+    if as_json:
+        cmd.append("--json")
+    proc = subprocess.run(cmd)
+    return proc.returncode
+
+
+def _natural_sort_key(path):
+    parts = re.split(r"(\d+)", path.name.casefold())
+    return [int(p) if p.isdigit() else p for p in parts]
+
+
+def _run_lookdev_meter(png_paths, out_dir, scene_name, mode):
+    metrics_py = None
+    for cand in (
+        ROOT / ".cartograph/departments/lookdev/metrics.py",
+        ROOT / "departments/lookdev/metrics.py",
+    ):
+        if cand.is_file():
+            metrics_py = cand
+            break
+    if metrics_py is None:
+        return None, None
+    meter_frames = []
+    for png_path in png_paths:
+        lin_path = png_path.with_suffix(".lin")
+        if not lin_path.is_file():
+            continue
+        cmd = [sys.executable, str(metrics_py), "frame", str(png_path), "--linear", str(lin_path)]
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise ValueError(f"LookDev metrics.py failed on {png_path.name}: {proc.stderr or proc.stdout}")
+        parsed = json.loads(proc.stdout)
+        disp = parsed.get("display", {})
+        lin = parsed.get("linear", {})
+        meter_frames.append({
+            "frame": png_path.stem,
+            "png": str(png_path),
+            "linear": str(lin_path),
+            "dynamic_range_stops": lin.get("dynamic_range_stops"),
+            "clipped_white_pct": disp.get("clipped_white_pct"),
+            "clipped_black_pct": disp.get("clipped_black_pct"),
+            "nonfinite": lin.get("nonfinite", 0),
+            "highlight_hue_skew_p50_deg": disp.get("highlight_hue_skew_p50_deg", 0.0),
+            "highlight_hue_skew_p95_deg": disp.get("highlight_hue_skew_p95_deg", 0.0),
+            "peak_channel": lin.get("peak_channel"),
+            "display": disp,
+            "linearMetrics": lin,
+        })
+    if not meter_frames:
+        return None, None
+    dr_vals = [f["dynamic_range_stops"] for f in meter_frames if f["dynamic_range_stops"] is not None]
+    cw_vals = [f["clipped_white_pct"] for f in meter_frames if f["clipped_white_pct"] is not None]
+    nf_total = sum(int(f.get("nonfinite") or 0) for f in meter_frames)
+    hs_vals = [float(f.get("highlight_hue_skew_p95_deg") or 0.0) for f in meter_frames]
+    payload = {
+        "scene": scene_name,
+        "mode": mode,
+        "outDir": str(out_dir),
+        "frames": meter_frames,
+        "summary": {
+            "frameCount": len(meter_frames),
+            "minDrStops": min(dr_vals) if dr_vals else None,
+            "maxDrStops": max(dr_vals) if dr_vals else None,
+            "maxClippedWhitePct": max(cw_vals) if cw_vals else None,
+            "totalNonFinite": nf_total,
+            "maxHueSkewP95Deg": max(hs_vals) if hs_vals else 0.0,
+        },
+    }
+    meter_path = out_dir / "meter.json"
+    meter_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return meter_path, payload
+
+
+def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
+              meter=False, out_dir_str=None, as_json=False):
+    scene_path = Path(scene_str)
+    if not scene_path.is_file():
+        alt = ROOT / scene_str
+        if alt.is_file():
+            scene_path = alt
+        else:
+            raise FileNotFoundError(f"Scene file not found: {scene_str}")
+    scene_path = scene_path.resolve()
+
+    mode = "light-sweep" if light_sweep else "scout"
+    if out_dir_str:
+        out_dir = Path(out_dir_str)
+        if not out_dir.is_absolute():
+            out_dir = (Path.cwd() / out_dir).resolve()
+    else:
+        suffix = "_light_sweep" if light_sweep else "_scout"
+        out_dir = (ROOT / "build" / f"{scene_path.stem}{suffix}").resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cache_dir = quota_safe_cache_dir("sculpt_scout_cache")
+    scout_payload = None
+    with quota_safe_tempdir(prefix="sculpt-scout-") as tmp:
+        bin_path = Path(tmp) / "scout_bin"
+        compile_cmd = [
+            "nim", "c", "--hints:off", "-d:release", "--threads:on",
+            "--path:src", "--path:.",
+            f"--nimcache:{cache_dir}", f"-o:{bin_path}", str(scene_path),
+        ]
+        cproc = subprocess.run(compile_cmd, cwd=ROOT, capture_output=True, text=True,
+                               env=dict(os.environ, TMPDIR=tmp))
+        if cproc.returncode != 0:
+            err_text = (cproc.stderr or cproc.stdout).strip()
+            if as_json:
+                print(json.dumps({"ok": False, "scene": str(scene_path), "compileError": err_text}, indent=2))
+            else:
+                print(f"[FAIL] scout compile {scene_path.name}", file=sys.stderr)
+                print(err_text, file=sys.stderr)
+            return 1
+
+        run_cmd = [
+            str(bin_path),
+            "--light-sweep" if light_sweep else "--scout",
+            f"--frames={frames}",
+            f"--out={out_dir}",
+            f"--width={width}",
+            f"--spp={spp}",
+        ]
+        if meter:
+            run_cmd.append("--linear")
+        rproc = subprocess.run(run_cmd, cwd=ROOT, capture_output=True, text=True,
+                               env=dict(os.environ, TMPDIR=tmp))
+        if rproc.returncode != 0:
+            err_text = (rproc.stderr or rproc.stdout).strip()
+            if as_json:
+                print(json.dumps({"ok": False, "scene": str(scene_path), "runError": err_text}, indent=2))
+            else:
+                print(f"[FAIL] scout run {scene_path.name}", file=sys.stderr)
+                print(err_text, file=sys.stderr)
+            return rproc.returncode
+        scout_payload = extract_json_payload(rproc.stdout)
+
+    # Collect rendered PNG frames (prefer JSON frames list, fall back to directory scan excluding sheet.png)
+    png_paths = []
+    if isinstance(scout_payload, dict) and isinstance(scout_payload.get("frames"), list):
+        for raw_p in scout_payload["frames"]:
+            cand = Path(raw_p)
+            if not cand.is_absolute():
+                cand = (ROOT / cand).resolve()
+            if cand.is_file() and cand.suffix.lower() == ".png":
+                png_paths.append(cand)
+    if not png_paths:
+        png_paths = sorted(
+            (p for p in out_dir.iterdir()
+             if p.is_file() and p.suffix.lower() == ".png" and p.name != "sheet.png"),
+            key=_natural_sort_key,
+        )
+    if not png_paths:
+        raise ValueError(f"Scout produced no PNG frames in {out_dir}")
+
+    meter_path = None
+    meter_data = None
+    if meter:
+        meter_path, meter_data = _run_lookdev_meter(png_paths, out_dir, scene_path.stem, mode)
+
+    # Automatically stitch contact sheet at <outDir>/sheet.png
+    sheet_path = out_dir / "sheet.png"
+    audit_path = out_dir / "audit.json"
+    sheet_tool = ROOT / "tools/sculpt_sheet.py"
+    sheet_cmd = [
+        sys.executable, str(sheet_tool),
+        *[str(p) for p in png_paths],
+        "--out", str(sheet_path),
+        "--title", f"{scene_path.stem} {'Light Sweep' if light_sweep else 'Scout'} ({width}px, {spp}spp)",
+        "--json",
+    ]
+    if audit_path.is_file():
+        sheet_cmd.extend(["--audit", str(audit_path)])
+    sproc = subprocess.run(sheet_cmd, cwd=ROOT, capture_output=True, text=True)
+    if sproc.returncode != 0:
+        raise ValueError(f"Contact sheet generation failed: {sproc.stderr or sproc.stdout}")
+    sheet_summary = extract_json_payload(sproc.stdout)
+
+    result = {
+        "ok": True,
+        "scene": str(scene_path),
+        "mode": mode,
+        "outDir": str(out_dir),
+        "frames": [str(p) for p in png_paths],
+        "sheet": str(sheet_path),
+        "sheetSummary": sheet_summary,
+        "auditPath": str(audit_path) if audit_path.is_file() else None,
+        "meterPath": str(meter_path) if meter_path else None,
+        "meter": meter_data,
+        "scout": scout_payload,
+    }
+
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        ms_note = ""
+        if isinstance(scout_payload, dict) and isinstance(scout_payload.get("elapsedMs"), (int, float)):
+            ms_note = f" in {scout_payload['elapsedMs']:.0f} ms"
+        print(f"[PASS] scout ({mode}) {scene_path.name}: {len(png_paths)} frame(s){ms_note}")
+        print(f"  sheet: {sheet_path}")
+        if meter_data and meter_data.get("summary"):
+            ms = meter_data["summary"]
+            print(
+                f"  meter: {meter_path}  "
+                f"(DR {ms['minDrStops']}..{ms['maxDrStops']} stops, "
+                f"clipW<={ms['maxClippedWhitePct']}%, nonFinite={ms['totalNonFinite']}, "
+                f"hueSkewP95<={ms['maxHueSkewP95Deg']} deg)"
+            )
+    return 0
+
+
+def display(item, expanded):
+    names = ", ".join(item["definitions"])
+    first = next(iter(item["definitions"].values()))[0]
+    print(f"{item['topic']}   [{item['channel']}]   {item['task']}")
+    print(f"  {item['shot_import']}   ·   {names}")
+    label = "" if item["example_symbol"] in item["definitions"] else f" (uses {item['example_symbol']})"
+    print(f"  {item['source']}:{first}   →   {item['example']}:{item['line']}{label}")
+    if expanded:
+        print(f"  Build with {item['build_flag']}")
+        start = item["line"] - 1
+        code = lines(item["example"])
+        for i in range(max(0, start-1), min(len(code), start+5)):
+            print(f"  {'>' if i==start else ' '} {i+1:4}  {code[i]}")
+        print("  " + (f"{item['verify']}   ·   {item['test']}" if item["test"] else "No linked test yet."))
+
+
+def main():
+    cli = argparse.ArgumentParser(prog="./sculpt", description=__doc__,
+        epilog="Try: ./sculpt brief   ·   ./sculpt new demo.nim --template character   ·   ./sculpt find hand grip")
+    commands = cli.add_subparsers(dest="command")
+    for verb, help_text in [("find", "Search by task, example or symbol"),
+                            ("list", "Browse all topics"),
+                            ("show", "Inspect a topic or symbol"),
+                            ("test", "Run a topic's or file's Nim test"),
+                            ("check", "Check catalog coverage and links")]:
+        sub = commands.add_parser(verb, help=help_text)
+        if verb in ("list", "find", "show"):
+            sub.add_argument("--json", action="store_true")
+            sub.add_argument("--channel", choices=["production", "development"])
+        if verb == "list":
+            sub.add_argument("--domain", choices=list(DOMAINS), help="Filter topics by filmmaking domain")
+        if verb == "find":
+            sub.add_argument("words", nargs="+")
+            sub.add_argument("--limit", type=int, default=3)
+        elif verb in ("show", "test"):
+            sub.add_argument("topic")
+        elif verb == "check":
+            sub.add_argument("--nim", action="store_true", help="Also type-check import paths and symbols")
+
+    p_brief = commands.add_parser("brief", help="Print compact LLM-first capability cheatsheet")
+    p_brief.add_argument("--domain", choices=["all", *DOMAINS], default="all")
+
+    p_new = commands.add_parser("new", help="Generate a compilable single-import sculpt/compose scene scaffold")
+    p_new.add_argument("dest", help="Output .nim scene path")
+    p_new.add_argument("--template", choices=["interior", "character", "transformer", "destruction", "outdoor"],
+                       default="interior")
+    p_new.add_argument("--force", action="store_true", help="Overwrite destination if it exists")
+
+    p_inspect = commands.add_parser("inspect", help="Compile-check, run --inspect preflight audit, and optionally validate audio")
+    p_inspect.add_argument("scene", help="Path to scene .nim file")
+    p_inspect.add_argument("--frames", default="0,24", help="Comma-separated frame indices for --inspect (default: 0,24)")
+    p_inspect.add_argument("--audio", default=None, help="Optional WAV path or directory to validate")
+    p_inspect.add_argument("--json", action="store_true")
+
+    p_audio = commands.add_parser("audio-check", help="Validate 48 kHz WAV audio with Sound Design Department QA")
+    p_audio.add_argument("wav", help="WAV file or directory of WAV files")
+    p_audio.add_argument("--loop", action="store_true", help="Also check loop seam continuity")
+    p_audio.add_argument("--json", action="store_true")
+
+    p_sheet = commands.add_parser("sheet", help="Compose labeled contact sheet or BEFORE | AFTER visual diff PNG")
+    p_sheet.add_argument("inputs", nargs="*", help="Image files (.png/.ppm) or directory of frames")
+    p_sheet.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), default=None,
+                         help="Render a side-by-side BEFORE | AFTER visual regression comparison")
+    p_sheet.add_argument("--out", required=True, help="Output contact sheet PNG path")
+    p_sheet.add_argument("--title", default=None)
+    p_sheet.add_argument("--footer", default=None, help="Optional extra metrics footer text (for --compare)")
+    p_sheet.add_argument("--cols", type=int, default=None)
+    p_sheet.add_argument("--cell-width", type=int, default=480)
+    p_sheet.add_argument("--audit", default=None, help="Optional audit.json for PASS/WARN/FAIL badges")
+    p_sheet.add_argument("--json", action="store_true")
+
+    p_scout = commands.add_parser("scout", help="Fast 2-spp OIDN scout / light-sweep render + radiometric metering + sheet")
+    p_scout.add_argument("scene", help="Path to scene .nim file")
+    p_scout.add_argument("--frames", default="0,24,48", help="Comma-separated frame indices (default: 0,24,48)")
+    p_scout.add_argument("--width", type=int, default=608, help="Scout image width in pixels (default: 608)")
+    p_scout.add_argument("--spp", type=int, default=2, help="Samples per pixel (default: 2)")
+    p_scout.add_argument("--light-sweep", action="store_true", help="Run directional sun-azimuth light sweep on first frame")
+    p_scout.add_argument("--meter", action="store_true", help="Emit LIN1 buffers & run LookDev metrics.py -> meter.json")
+    p_scout.add_argument("--out", default=None, help="Output directory (default: build/<scene>_scout)")
+    p_scout.add_argument("--json", action="store_true")
+
+    args = cli.parse_args()
+    if not args.command:
+        cli.print_help()
+        return 0
+    if args.command == "brief":
+        return cmd_brief(args.domain)
+    if args.command == "new":
+        return cmd_new(args.dest, template_name=args.template, force=args.force)
+    if args.command == "inspect":
+        return cmd_inspect(args.scene, frames=args.frames, audio_path=args.audio, as_json=args.json)
+    if args.command == "audio-check":
+        return cmd_audio_check(args.wav, is_loop=args.loop, as_json=args.json)
+    if args.command == "sheet":
+        if not args.compare and not args.inputs:
+            p_sheet.error("Provide input frame paths or --compare BEFORE AFTER")
+        return cmd_sheet(args.inputs, args.out, title=args.title, cols=args.cols,
+                         cell_width=args.cell_width, audit=args.audit,
+                         compare=args.compare, footer=args.footer, as_json=args.json)
+    if args.command == "scout":
+        return cmd_scout(args.scene, frames=args.frames, width=args.width, spp=args.spp,
+                         light_sweep=args.light_sweep, meter=args.meter,
+                         out_dir_str=args.out, as_json=args.json)
+
+    topics = catalog(strict=args.command == "check")
+    if args.command == "check":
+        return check(topics, args.nim)
+    if args.command == "test":
+        if args.topic in topics:
+            return test(topics[args.topic])
+        resolved_test = resolve_test_file(args.topic)
+        if resolved_test:
+            return run_nim_test(args.topic, resolved_test)
+        cli.error("Unknown topic. Run ./sculpt list")
+    query = ""
+    if args.command == "find":
+        if args.limit < 1:
+            cli.error("--limit must be positive")
+        query = " ".join(args.words).strip()
+        # Resolve exact names before filtering, even when two topics share a
+        # module. A development symbol must never suggest a production cousin.
+        matches = find(topics, query, len(topics) if args.channel else args.limit)
+    elif args.command == "show":
+        query = args.topic
+        matches = lookup(topics, query)
+    else:
+        matches = list(topics.values())
+        if args.domain:
+            matches = [t for t in matches if args.domain in t.domains]
+    if args.channel:
+        matches = [t for t in matches if t.describe(query)["channel"] == args.channel]
+        if args.command == "find":
+            matches = matches[:args.limit]
+    if args.json:
+        print(json.dumps([t.describe(query) for t in matches], ensure_ascii=False))
+    elif not matches:
+        print("No match. Run ./sculpt list for available topics.", file=sys.stderr)
+    elif args.command == "list":
+        for t in matches:
+            print(f"{t.name:14} [{t.channel}] {t.task}")
+    else:
+        for t in matches:
+            display(t.describe(query), args.command == "show")
+    return 0 if matches else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        sys.exit(f"sculpt: {error}")
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

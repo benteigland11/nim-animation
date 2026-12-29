@@ -1,0 +1,32 @@
+# Catalog topic followed by its approved Nim exports. New names stay private.
+production renderChannel RenderChannel
+final-render finalRender renderFinal prepareCast FinalRender settings
+cinematic cinematic
+stability stabilizer Stabilizer stabilize reset captureSceneState
+start composeShot film Composition Exposure Sculpture Tick
+parts assembly root child worldPoint worldDirection localPoint Mount Point Local World Direction rawVec3 vec3 Vec3 unit dot moveBy yaw pitch radians degrees metres ease + - * /
+shapes ball sweep loft patch torus enamel put
+blur take exposureTicks Take
+focus pullFocus photograph lens Lens
+cuts edit score cut Edit Cut Beat
+transport meshLights sunlight
+sun illuminate
+passes writeFrame expose RenderedFrame
+casting castFace CastFace addCastHead Performer
+cast-detail withFaceDetail
+acting blinkAt expression addPerformance lowerLidTravel Muscle Expression
+expressions resolveExpression lipContact
+embodiment addReaction directBody suppressFear cornerStroke BodyPose Reaction
+subtext accent shiftFocus directLook ActingPose
+sightlines sightTrack sightAt stageTarget eyeMark SightTrack
+ensemble ensembleTargets limitGaze
+follow-through followThrough mouthCorners glance
+laughter chuckle laughAt laughing LaughSample LaughPuff
+tailoring dressTorso CoatCut coatCloth CoatPattern coatPattern cutPattern Stance
+body-accent bodyAccent
+shoulders shoulderPose ShoulderPose shoulderTravel
+word-timing fitWords WordWindow
+speech speechTrack articulate Phone shareAperture
+speech-motion inflect speechMotion postureAt carrySpeech Inflection SpeechBeat SpeechMotion SpeechPosture
+prosody readDelivery inferSpeech answerPause Prosody VocalAccent
+actor-plan actorPlan actorLine directAccent skipAccent hearOut playAt ActorLine ActorPlan DirectionNote PerformanceSample

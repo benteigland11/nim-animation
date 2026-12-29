@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-surface-roots-nim",
+    "name": "Surface Roots",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "surface",
+      "area",
+      "barycentric",
+      "scatter"
+    ]
+  },
+  "description": "Deterministic area-stratified barycentric anchors for animated triangle surfaces.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T03:11:36.745367+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

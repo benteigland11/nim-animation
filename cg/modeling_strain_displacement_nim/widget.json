@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-strain-displacement-nim",
+    "name": "Mesh Cauchy Strain & Adaptive Micro-Displacement",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "strain",
+      "displacement",
+      "subdivision",
+      "biomechanics",
+      "mesh"
+    ]
+  },
+  "description": "Directional rest-space strain metrics, per-vertex edge compression and stretch, biomechanical tissue response coupling, and view-adaptive sub-pixel micro-displacement tessellation.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T07:11:05.755317+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

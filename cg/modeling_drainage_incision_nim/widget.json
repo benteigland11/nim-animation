@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-drainage-incision-nim",
+    "name": "Drainage Incision",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "terrain",
+      "drainage",
+      "erosion",
+      "heightfield"
+    ]
+  },
+  "description": "Route runoff over a regular elevation grid, accumulate upstream area, and incise channels with an implicit stream power update.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:57:53.462776+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

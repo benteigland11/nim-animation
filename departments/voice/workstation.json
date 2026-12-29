@@ -1,0 +1,65 @@
+{
+  "department": "voice",
+  "version": "1.0.0",
+  "gpu": {
+    "backend": "rocm",
+    "default_device": "cuda:0",
+    "dtype": "bfloat16"
+  },
+  "models": {
+    "qwen_voice_design": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+    "qwen_base": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "qwen_custom": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "f5_tts": "SWivid/F5-TTS",
+    "whisper_align": "small"
+  },
+  "audio": {
+    "render_sample_rate": 48000,
+    "target_lufs": -16.0,
+    "true_peak_db": -1.5
+  },
+  "spaces": {
+    "dry_studio": {
+      "room_tone_db": -96.0,
+      "reverb_wet": 0.0,
+      "decay_ms": 0,
+      "hp_hz": 75,
+      "lp_hz": 14000,
+      "warmth_db": 0.3,
+      "cafe_foley": false
+    },
+    "canteen_back_table": {
+      "room_tone_db": -72.0,
+      "reverb_wet": 0.03,
+      "decay_ms": 140,
+      "hp_hz": 80,
+      "lp_hz": 13000,
+      "warmth_db": 0.8,
+      "cafe_foley": false
+    },
+    "brick_study": {
+      "room_tone_db": -53.0,
+      "reverb_wet": 0.06,
+      "decay_ms": 250,
+      "hp_hz": 75,
+      "lp_hz": 12500,
+      "warmth_db": 1.4
+    },
+    "downtown_glass": {
+      "room_tone_db": -52.0,
+      "reverb_wet": 0.13,
+      "decay_ms": 480,
+      "hp_hz": 95,
+      "lp_hz": 13500,
+      "warmth_db": -1.0
+    },
+    "cabin_comms": {
+      "room_tone_db": -46.0,
+      "reverb_wet": 0.03,
+      "decay_ms": 140,
+      "hp_hz": 260,
+      "lp_hz": 4400,
+      "warmth_db": -1.5
+    }
+  }
+}

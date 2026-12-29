@@ -1,0 +1,661 @@
+[
+  {
+    "speaker": "vale",
+    "line": 215,
+    "text": "They moved fast from \"we heard a pulse\" to \"we need a press stage.\"",
+    "voice": "en-us+m3",
+    "rate": 22050,
+    "samples": 182851,
+    "words": [
+      {
+        "text": "they",
+        "tick": 0,
+        "offset": 0,
+        "sample": 0
+      },
+      {
+        "text": "moved",
+        "tick": 7484,
+        "offset": 5,
+        "sample": 3438
+      },
+      {
+        "text": "fast",
+        "tick": 23658,
+        "offset": 11,
+        "sample": 10868
+      },
+      {
+        "text": "from",
+        "tick": 39998,
+        "offset": 16,
+        "sample": 18374
+      },
+      {
+        "text": "we",
+        "tick": 58027,
+        "offset": 22,
+        "sample": 26656
+      },
+      {
+        "text": "heard",
+        "tick": 64259,
+        "offset": 25,
+        "sample": 29519
+      },
+      {
+        "text": "a",
+        "tick": 75352,
+        "offset": 31,
+        "sample": 34615
+      },
+      {
+        "text": "pulse",
+        "tick": 78143,
+        "offset": 33,
+        "sample": 35897
+      },
+      {
+        "text": "to",
+        "tick": 99228,
+        "offset": 40,
+        "sample": 45583
+      },
+      {
+        "text": "we",
+        "tick": 112255,
+        "offset": 44,
+        "sample": 51567
+      },
+      {
+        "text": "need",
+        "tick": 118724,
+        "offset": 47,
+        "sample": 54539
+      },
+      {
+        "text": "a",
+        "tick": 128211,
+        "offset": 52,
+        "sample": 58897
+      },
+      {
+        "text": "press",
+        "tick": 131133,
+        "offset": 54,
+        "sample": 60239
+      },
+      {
+        "text": "stage",
+        "tick": 145319,
+        "offset": 60,
+        "sample": 66756
+      }
+    ],
+    "phones": [
+      {
+        "symbol": "D",
+        "tick": 575,
+        "sample": 264
+      },
+      {
+        "symbol": "eI",
+        "tick": 2943,
+        "sample": 1352
+      },
+      {
+        "symbol": "m",
+        "tick": 7915,
+        "sample": 3636
+      },
+      {
+        "symbol": "'u:",
+        "tick": 11816,
+        "sample": 5428
+      },
+      {
+        "symbol": "v",
+        "tick": 16414,
+        "sample": 7540
+      },
+      {
+        "symbol": "d",
+        "tick": 21144,
+        "sample": 9713
+      },
+      {
+        "symbol": "f",
+        "tick": 24233,
+        "sample": 11132
+      },
+      {
+        "symbol": "'aa",
+        "tick": 27866,
+        "sample": 12801
+      },
+      {
+        "symbol": "s",
+        "tick": 33757,
+        "sample": 15507
+      },
+      {
+        "symbol": "t",
+        "tick": 37825,
+        "sample": 17376
+      },
+      {
+        "symbol": "f",
+        "tick": 40573,
+        "sample": 18638
+      },
+      {
+        "symbol": "r",
+        "tick": 44206,
+        "sample": 20307
+      },
+      {
+        "symbol": "V",
+        "tick": 46713,
+        "sample": 21459
+      },
+      {
+        "symbol": "m",
+        "tick": 48943,
+        "sample": 22483
+      },
+      {
+        "symbol": "_:",
+        "tick": 52750,
+        "sample": 24232
+      },
+      {
+        "symbol": "_:",
+        "tick": 55388,
+        "sample": 25444
+      },
+      {
+        "symbol": "w",
+        "tick": 58027,
+        "sample": 26656
+      },
+      {
+        "symbol": "i:",
+        "tick": 61928,
+        "sample": 28448
+      },
+      {
+        "symbol": "h",
+        "tick": 64834,
+        "sample": 29783
+      },
+      {
+        "symbol": "'3:",
+        "tick": 67272,
+        "sample": 30903
+      },
+      {
+        "symbol": "d",
+        "tick": 72984,
+        "sample": 33527
+      },
+      {
+        "symbol": "a#",
+        "tick": 75352,
+        "sample": 34615
+      },
+      {
+        "symbol": "p",
+        "tick": 80494,
+        "sample": 36977
+      },
+      {
+        "symbol": "'V",
+        "tick": 82061,
+        "sample": 37697
+      },
+      {
+        "symbol": "l",
+        "tick": 89049,
+        "sample": 40907
+      },
+      {
+        "symbol": "s",
+        "tick": 89049,
+        "sample": 40907
+      },
+      {
+        "symbol": "_:",
+        "tick": 93952,
+        "sample": 43159
+      },
+      {
+        "symbol": "_:",
+        "tick": 96590,
+        "sample": 44371
+      },
+      {
+        "symbol": "t",
+        "tick": 101098,
+        "sample": 46442
+      },
+      {
+        "symbol": "U",
+        "tick": 103018,
+        "sample": 47324
+      },
+      {
+        "symbol": "_:",
+        "tick": 106978,
+        "sample": 49143
+      },
+      {
+        "symbol": "_:",
+        "tick": 109616,
+        "sample": 50355
+      },
+      {
+        "symbol": "w",
+        "tick": 112255,
+        "sample": 51567
+      },
+      {
+        "symbol": "i:",
+        "tick": 116156,
+        "sample": 53359
+      },
+      {
+        "symbol": "n",
+        "tick": 119155,
+        "sample": 54737
+      },
+      {
+        "symbol": "'i:",
+        "tick": 122499,
+        "sample": 56273
+      },
+      {
+        "symbol": "d",
+        "tick": 125843,
+        "sample": 57809
+      },
+      {
+        "symbol": "a#",
+        "tick": 128211,
+        "sample": 58897
+      },
+      {
+        "symbol": "p",
+        "tick": 133484,
+        "sample": 61319
+      },
+      {
+        "symbol": "r",
+        "tick": 135438,
+        "sample": 62217
+      },
+      {
+        "symbol": "'E",
+        "tick": 138225,
+        "sample": 63497
+      },
+      {
+        "symbol": "s",
+        "tick": 141830,
+        "sample": 65153
+      },
+      {
+        "symbol": "s",
+        "tick": 145894,
+        "sample": 67020
+      },
+      {
+        "symbol": "t",
+        "tick": 149185,
+        "sample": 68532
+      },
+      {
+        "symbol": "'eI",
+        "tick": 151105,
+        "sample": 69414
+      },
+      {
+        "symbol": "dZ",
+        "tick": 161276,
+        "sample": 74086
+      },
+      {
+        "symbol": "_:",
+        "tick": 168067,
+        "sample": 77206
+      },
+      {
+        "symbol": "_",
+        "tick": 182515,
+        "sample": 83843
+      },
+      {
+        "symbol": "_:",
+        "tick": 182515,
+        "sample": 83843
+      },
+      {
+        "symbol": "_",
+        "tick": 182851,
+        "sample": 83997
+      }
+    ]
+  },
+  {
+    "speaker": "corin",
+    "line": 218,
+    "text": "They're not building a press stage, Edrin. They're building a budget.",
+    "voice": "en-us+f3",
+    "rate": 22050,
+    "samples": 175789,
+    "words": [
+      {
+        "text": "they're",
+        "tick": 0,
+        "offset": 0,
+        "sample": 0
+      },
+      {
+        "text": "not",
+        "tick": 9576,
+        "offset": 8,
+        "sample": 4399
+      },
+      {
+        "text": "building",
+        "tick": 20961,
+        "offset": 12,
+        "sample": 9629
+      },
+      {
+        "text": "a",
+        "tick": 36826,
+        "offset": 21,
+        "sample": 16917
+      },
+      {
+        "text": "press",
+        "tick": 42260,
+        "offset": 23,
+        "sample": 19413
+      },
+      {
+        "text": "stage",
+        "tick": 56747,
+        "offset": 29,
+        "sample": 26068
+      },
+      {
+        "text": "edrin",
+        "tick": 87438,
+        "offset": 36,
+        "sample": 40167
+      },
+      {
+        "text": "they're",
+        "tick": 121027,
+        "offset": 43,
+        "sample": 55597
+      },
+      {
+        "text": "building",
+        "tick": 130658,
+        "offset": 51,
+        "sample": 60021
+      },
+      {
+        "text": "a",
+        "tick": 147196,
+        "offset": 60,
+        "sample": 67618
+      },
+      {
+        "text": "budget",
+        "tick": 152768,
+        "offset": 62,
+        "sample": 70178
+      }
+    ],
+    "phones": [
+      {
+        "symbol": "D",
+        "tick": 575,
+        "sample": 264
+      },
+      {
+        "symbol": "eI",
+        "tick": 2804,
+        "sample": 1288
+      },
+      {
+        "symbol": "3",
+        "tick": 6008,
+        "sample": 2760
+      },
+      {
+        "symbol": "n",
+        "tick": 10007,
+        "sample": 4597
+      },
+      {
+        "symbol": ",0",
+        "tick": 12933,
+        "sample": 5941
+      },
+      {
+        "symbol": "t",
+        "tick": 18789,
+        "sample": 8631
+      },
+      {
+        "symbol": "b",
+        "tick": 22496,
+        "sample": 10334
+      },
+      {
+        "symbol": "'I",
+        "tick": 24028,
+        "sample": 11038
+      },
+      {
+        "symbol": "l",
+        "tick": 32438,
+        "sample": 14901
+      },
+      {
+        "symbol": "d",
+        "tick": 33204,
+        "sample": 15253
+      },
+      {
+        "symbol": "I",
+        "tick": 33900,
+        "sample": 15573
+      },
+      {
+        "symbol": "N",
+        "tick": 36826,
+        "sample": 16917
+      },
+      {
+        "symbol": "a#",
+        "tick": 40866,
+        "sample": 18773
+      },
+      {
+        "symbol": "p",
+        "tick": 44611,
+        "sample": 20493
+      },
+      {
+        "symbol": "r",
+        "tick": 46565,
+        "sample": 21391
+      },
+      {
+        "symbol": "'E",
+        "tick": 49352,
+        "sample": 22671
+      },
+      {
+        "symbol": "s",
+        "tick": 53257,
+        "sample": 24465
+      },
+      {
+        "symbol": "s",
+        "tick": 57321,
+        "sample": 26332
+      },
+      {
+        "symbol": "t",
+        "tick": 60613,
+        "sample": 27844
+      },
+      {
+        "symbol": "'eI",
+        "tick": 62533,
+        "sample": 28726
+      },
+      {
+        "symbol": "dZ",
+        "tick": 73818,
+        "sample": 33910
+      },
+      {
+        "symbol": "_:",
+        "tick": 80239,
+        "sample": 36860
+      },
+      {
+        "symbol": "_",
+        "tick": 87438,
+        "sample": 40167
+      },
+      {
+        "symbol": "'E",
+        "tick": 87438,
+        "sample": 40167
+      },
+      {
+        "symbol": "d",
+        "tick": 95658,
+        "sample": 43943
+      },
+      {
+        "symbol": "r",
+        "tick": 98445,
+        "sample": 45223
+      },
+      {
+        "symbol": "I",
+        "tick": 101092,
+        "sample": 46439
+      },
+      {
+        "symbol": "n",
+        "tick": 103321,
+        "sample": 47463
+      },
+      {
+        "symbol": "_:",
+        "tick": 106580,
+        "sample": 48960
+      },
+      {
+        "symbol": "_",
+        "tick": 121027,
+        "sample": 55597
+      },
+      {
+        "symbol": "D",
+        "tick": 121602,
+        "sample": 55861
+      },
+      {
+        "symbol": "eI",
+        "tick": 123831,
+        "sample": 56885
+      },
+      {
+        "symbol": "3",
+        "tick": 127036,
+        "sample": 58357
+      },
+      {
+        "symbol": "b",
+        "tick": 130658,
+        "sample": 60021
+      },
+      {
+        "symbol": "'I",
+        "tick": 134280,
+        "sample": 61685
+      },
+      {
+        "symbol": "l",
+        "tick": 142807,
+        "sample": 65602
+      },
+      {
+        "symbol": "d",
+        "tick": 143573,
+        "sample": 65954
+      },
+      {
+        "symbol": "I",
+        "tick": 144270,
+        "sample": 66274
+      },
+      {
+        "symbol": "N",
+        "tick": 147196,
+        "sample": 67618
+      },
+      {
+        "symbol": "a#",
+        "tick": 151236,
+        "sample": 69474
+      },
+      {
+        "symbol": "b",
+        "tick": 152768,
+        "sample": 70178
+      },
+      {
+        "symbol": "'V",
+        "tick": 156948,
+        "sample": 72098
+      },
+      {
+        "symbol": "dZ",
+        "tick": 163914,
+        "sample": 75298
+      },
+      {
+        "symbol": "I2",
+        "tick": 166840,
+        "sample": 76642
+      },
+      {
+        "symbol": "t",
+        "tick": 172079,
+        "sample": 79049
+      },
+      {
+        "symbol": "_:",
+        "tick": 174252,
+        "sample": 80047
+      },
+      {
+        "symbol": "_",
+        "tick": 174587,
+        "sample": 80201
+      }
+    ]
+  }
+]

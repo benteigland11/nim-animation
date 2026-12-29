@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-periodic-channel-nim",
+    "name": "Periodic Channel",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "periodic",
+      "motion",
+      "interpolation",
+      "curves"
+    ]
+  },
+  "description": "Check a closed uniform cycle and sample it with a continuous tangent through the wrap.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T14:25:51.749692+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

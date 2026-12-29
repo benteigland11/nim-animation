@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-tetra-elasticity-nim",
+    "name": "Tetra Elasticity",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "xpbd",
+      "elasticity",
+      "volume",
+      "tetrahedra"
+    ]
+  },
+  "description": "Project predicted tetrahedral nodes using mass-weighted elastic edges, signed volume constraints, prescribed supports and two-way vector stitches to auxiliary particles.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T18:24:32.758395+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

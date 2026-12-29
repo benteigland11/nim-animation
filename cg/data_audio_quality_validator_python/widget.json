@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "data-audio-quality-validator-python",
+    "name": "Audio Quality Validator",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "audio",
+      "qa",
+      "validation",
+      "clipping",
+      "masking"
+    ]
+  },
+  "description": "Headless audio auditor that detects technical flaws like clipping, masking, and abrupt volume jumps in machine-readable JSON format.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 1,
+    "validated_at": "2026-04-29T00:51:50.070747+00:00",
+    "runtime": "python 3.14.4"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "id": "data-clip-frame-index-nim",
+    "name": "Clip Frame Index",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "clips",
+      "timeline",
+      "index"
+    ]
+  },
+  "description": "Checked half-open timeline with source trims and binary search for random frame access.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:10:00.641307+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

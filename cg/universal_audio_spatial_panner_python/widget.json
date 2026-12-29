@@ -1,0 +1,27 @@
+{
+  "meta": {
+    "id": "universal-audio-spatial-panner-python",
+    "name": "Audio Spatial Panner",
+    "version": "1.1.0",
+    "domain": "universal",
+    "tags": [
+      "audio",
+      "panning",
+      "surround-sound",
+      "5.1",
+      "spatial-audio",
+      "atmos-ready"
+    ]
+  },
+  "description": "Mathematical engine for translating 3D coordinates (X, Y, Z) into channel-specific gain multipliers for Stereo and 5.1 layouts. Implements constant-power panning laws and is prepared for future height-channel resolution.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 1,
+    "validated_at": "2026-05-01T02:42:46.835075+00:00",
+    "runtime": "python 3.14.4"
+  }
+}

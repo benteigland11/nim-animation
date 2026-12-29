@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-moulding-profile-nim",
+    "name": "Classical Moulding Profile & Concave Extrusion Geometry",
+    "version": "1.2.0",
+    "domain": "modeling",
+    "tags": [
+      "moulding",
+      "architecture",
+      "profile",
+      "sweep",
+      "ear-clipping"
+    ]
+  },
+  "description": "Pure Nim classical 2D moulding profile algebra (fillet, ovolo, cavetto, cyma recta, ogee, torus, scotia, astragal) with sharp-crease normal splitting, mitered 3D path sweeps, planar arch sweeps, fluted entasis revolution, and concave polygon ear-clipping extrusion.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T02:31:38.915692+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

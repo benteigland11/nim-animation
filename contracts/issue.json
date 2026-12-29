@@ -1,0 +1,1 @@
+{"version":1,"severity":"error","stage":"plan","code":"TIME003","subject":"lift","tick":70400,"source":{"path":"transfer.json","line":11,"column":6},"message":"Lift starts at frame 44, four frames before lock at 48.","hint":"Set lift.after to locked and lift.delta to 2 frames."}

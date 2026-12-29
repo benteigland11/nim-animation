@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@ · Sculpt</title>
+<style>
+:root{color-scheme:dark;--ink:#121614;--paper:#faf4e9;--rule:#38403b;--gold:#ffbe80;--mint:#94d6bb;--dim:#afbbb3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ink);color:var(--paper);font:16px/1.5 system-ui}
+main{width:min(92%,1600px);margin:auto;padding:25px 0 55px}
+.meta,button,summary{font:600 12px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.08em}
+.meta{display:flex;align-items:center;justify-content:space-between;color:var(--dim);gap:12px}
+header{padding-bottom:16px;border-bottom:1px solid var(--rule)}
+header b:before{content:'';display:inline-block;width:20px;height:13px;transform:skew(-18deg);background:repeating-linear-gradient(90deg,var(--gold) 0 4px,transparent 4px 7px);margin-right:12px;vertical-align:-2px}
+h1{font:normal clamp(46px,5vw,90px)/1.02 Georgia,serif;letter-spacing:-.045em;margin:28px 0}
+.grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:4%;align-items:start}
+video{display:block;background:black;width:100%;aspect-ratio:2.4}
+footer{margin:14px 0 18px}
+nav{display:flex;flex-wrap:wrap;gap:6px}
+button{color:var(--paper);cursor:pointer;background:none;border:1px solid var(--rule);border-radius:3px;min-width:38px;padding:9px 7px}
+button:hover,button:focus-visible{border-color:var(--gold)}
+button[aria-current=true]{color:var(--ink);background:var(--gold);border-color:var(--gold)}
+section .meta{border-block:1px solid var(--rule);padding:12px 0}
+b,em{color:var(--mint)}strong,section b{color:var(--gold)}
+i,em{font-style:normal}i,header b{color:var(--paper)}
+pre{font:clamp(14px,1.06vw,18px)/1.58 ui-monospace,'Liberation Mono',monospace;color:#bfcac3;white-space:pre-wrap;overflow-wrap:anywhere;margin:17px 0}
+aside{position:sticky;top:22px}
+details{border-top:1px solid var(--rule);margin-top:20px}
+summary{color:var(--mint);cursor:pointer;padding-top:14px}
+@media(max-width:900px){
+ main{padding:14px 0;width:92%}h1{margin:17px 0}
+ .grid{display:block}aside{background:var(--ink);top:0;padding:6px 0 12px}section{padding:4px 0}
+ .meta,summary{font-size:11px}footer{margin:8px 0}pre{font-size:13px}
+}
+@media(max-width:630px){
+ nav{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+ button{min-width:0;padding:9px 0}
+}
+@media(max-height:560px){aside{position:static}}
+</style>
+<main>
+<header class="meta"><b>Sculpt</b><span>@@HEADING@@</span></header>
+<h1>@@TITLE@@</h1>
+<div class="grid">
+<aside>
+<video aria-label="@@TITLE@@" controls playsinline preload="metadata" poster="@@POSTER@@" src="data:video/mp4;base64,@@MOVIE@@"></video>
+<footer class="meta"><span>Jump to shot</span><span id="position"></span></footer>
+<nav aria-label="Shots">@@SHOTS@@</nav>
+</aside>
+<article>@@PAGES@@<details><summary>Cast and setup</summary>@@SETUP@@</details></article>
+</div>
+</main>
+<script>
+const video=document.querySelector('video'), clock=document.querySelector('#position');
+const nav=document.querySelector('nav'), shots=[...nav.children], pages=[...document.querySelectorAll('section')];
+const fps=@@FPS@@, last=@@LAST@@;
+let active=-1;
+function show(seconds){
+  const frame=Math.min(last, Math.floor(seconds*fps+0.0001));
+  clock.textContent='Frame '+String(frame).padStart(4,'0')+' / '+fps+' fps';
+  const current=shots.findLastIndex(button=>Number(button.dataset.first)<=frame);
+  if(current<0 || current===active)return;
+  active=current;
+  pages.forEach((page,i)=>page.hidden=i!==current);
+  shots.forEach((button,i)=>button.setAttribute('aria-current',i===current));
+}
+shots.forEach(button=>button.onclick=()=>{
+  video.currentTime=Number(button.dataset.first)/fps;
+  show(video.currentTime);
+  video.play();
+});
+video.addEventListener('seeked',()=>show(video.currentTime));
+if('requestVideoFrameCallback' in video){
+  function next(t,frame){show(frame.mediaTime);video.requestVideoFrameCallback(next)}
+  video.requestVideoFrameCallback(next);
+}else video.addEventListener('timeupdate',()=>show(video.currentTime));
+show(0);
+</script>
+</html>

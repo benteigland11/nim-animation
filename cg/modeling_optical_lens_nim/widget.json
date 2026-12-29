@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-optical-lens-nim",
+    "name": "Multi-Element Optical Lens Ray Tracer",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "optics",
+      "lens",
+      "raytracing",
+      "bokeh",
+      "aberration"
+    ]
+  },
+  "description": "Exact sequential multi-element optical lens ray tracer with Double-Gauss, Cooke Triplet, and Anamorphic prescriptions, paraxial cardinal-point solver, Cauchy chromatic dispersion, polygonal diaphragm blades, and cat's-eye mechanical vignetting.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:30:36.389253+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

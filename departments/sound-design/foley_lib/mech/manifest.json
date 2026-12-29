@@ -1,0 +1,186 @@
+{
+  "pack": "mech",
+  "sample_rate": 48000,
+  "atoms": [
+    {
+      "name": "ratchet_wrench_1",
+      "file": "ratchet_wrench_1.wav",
+      "duration_s": 0.65,
+      "centroid_hz": 9766.7
+    },
+    {
+      "name": "ratchet_wrench_2",
+      "file": "ratchet_wrench_2.wav",
+      "duration_s": 0.65,
+      "centroid_hz": 9645.1
+    },
+    {
+      "name": "ratchet_wrench_3",
+      "file": "ratchet_wrench_3.wav",
+      "duration_s": 0.65,
+      "centroid_hz": 11359.3
+    },
+    {
+      "name": "ratchet_wrench_4",
+      "file": "ratchet_wrench_4.wav",
+      "duration_s": 0.65,
+      "centroid_hz": 9658.6
+    },
+    {
+      "name": "ratchet_loop",
+      "file": "ratchet_loop.wav",
+      "duration_s": 1.8,
+      "centroid_hz": 9833.9
+    },
+    {
+      "name": "metal_clang_1",
+      "file": "metal_clang_1.wav",
+      "duration_s": 0.55,
+      "centroid_hz": 3103.6
+    },
+    {
+      "name": "metal_clang_2",
+      "file": "metal_clang_2.wav",
+      "duration_s": 0.55,
+      "centroid_hz": 3426.3
+    },
+    {
+      "name": "metal_clang_3",
+      "file": "metal_clang_3.wav",
+      "duration_s": 0.55,
+      "centroid_hz": 4179.3
+    },
+    {
+      "name": "metal_clang_4",
+      "file": "metal_clang_4.wav",
+      "duration_s": 0.55,
+      "centroid_hz": 3598.8
+    },
+    {
+      "name": "metal_drop_bolt",
+      "file": "metal_drop_bolt.wav",
+      "duration_s": 0.62,
+      "centroid_hz": 6094.1
+    },
+    {
+      "name": "latch_slam_tight",
+      "file": "latch_slam_tight.wav",
+      "duration_s": 0.243,
+      "centroid_hz": 1877.3
+    },
+    {
+      "name": "heavy_door_slam_1",
+      "file": "heavy_door_slam_1.wav",
+      "duration_s": 0.55,
+      "centroid_hz": 1299.7
+    },
+    {
+      "name": "heavy_door_slam_2",
+      "file": "heavy_door_slam_2.wav",
+      "duration_s": 0.55,
+      "centroid_hz": 3848.9
+    },
+    {
+      "name": "handle_creak_click_1",
+      "file": "handle_creak_click_1.wav",
+      "duration_s": 0.45,
+      "centroid_hz": 320.5
+    },
+    {
+      "name": "handle_creak_click_2",
+      "file": "handle_creak_click_2.wav",
+      "duration_s": 0.45,
+      "centroid_hz": 2143.6
+    },
+    {
+      "name": "pneumatic_burst_1",
+      "file": "pneumatic_burst_1.wav",
+      "duration_s": 0.38,
+      "centroid_hz": 10957.4
+    },
+    {
+      "name": "pneumatic_burst_2",
+      "file": "pneumatic_burst_2.wav",
+      "duration_s": 0.38,
+      "centroid_hz": 1262.9
+    },
+    {
+      "name": "pneumatic_burst_3",
+      "file": "pneumatic_burst_3.wav",
+      "duration_s": 0.38,
+      "centroid_hz": 1224.5
+    },
+    {
+      "name": "hydraulic_motor_bed",
+      "file": "hydraulic_motor_bed.wav",
+      "duration_s": 2.5,
+      "centroid_hz": 1056.2
+    },
+    {
+      "name": "hydraulic_clunk_1",
+      "file": "hydraulic_clunk_1.wav",
+      "duration_s": 0.5,
+      "centroid_hz": 518.4
+    },
+    {
+      "name": "hydraulic_clunk_2",
+      "file": "hydraulic_clunk_2.wav",
+      "duration_s": 0.5,
+      "centroid_hz": 1266.3
+    },
+    {
+      "name": "heavy_lock_impact",
+      "file": "heavy_lock_impact.wav",
+      "duration_s": 0.285,
+      "centroid_hz": 1897.9
+    },
+    {
+      "name": "compressor_motor_bed",
+      "file": "compressor_motor_bed.wav",
+      "pack": "mech",
+      "subtag": "motor",
+      "duration_s": 2.6,
+      "centroid_hz": 201.8,
+      "tonality_db": 37.5,
+      "lufs": -16.0,
+      "source_title": "File:Compressor motor.ogg",
+      "license": "Public domain"
+    },
+    {
+      "name": "heavy_compressor_start",
+      "file": "heavy_compressor_start.wav",
+      "pack": "mech",
+      "subtag": "motor",
+      "duration_s": 3.2,
+      "centroid_hz": 7484.6,
+      "tonality_db": 16.0,
+      "lufs": -8.7,
+      "source_title": "File:WWS H.C. \u00d8rsted engine \u2013 compressor start.oga",
+      "license": "CC BY 4.0"
+    },
+    {
+      "name": "chain_drive_rev",
+      "file": "chain_drive_rev.wav",
+      "pack": "mech",
+      "subtag": "drive",
+      "duration_s": 2.2,
+      "centroid_hz": 1129.2,
+      "tonality_db": 21.2,
+      "lufs": -15.6,
+      "source_title": "File:Chainsaw 10.ogg",
+      "license": "Public domain"
+    },
+    {
+      "name": "chain_drive_idle_bed",
+      "file": "chain_drive_idle_bed.wav",
+      "pack": "mech",
+      "subtag": "drive",
+      "duration_s": 2.4,
+      "centroid_hz": 913.6,
+      "tonality_db": 28.3,
+      "lufs": -14.3,
+      "source_title": "File:Chainsaw 11.ogg",
+      "license": "Public domain"
+    }
+  ]
+}

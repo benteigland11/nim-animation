@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-engine-acoustics-nim",
+    "name": "Physical Engine Acoustics DSL (Nim)",
+    "version": "1.3.0",
+    "domain": "universal",
+    "tags": [
+      "nim",
+      "metaprogramming",
+      "audio-synthesis",
+      "physical-modeling",
+      "sfx"
+    ]
+  },
+  "description": "Compile-time validated Nim metaprogramming physical engine acoustics and procedural vehicle SFX synthesizer (multi-cylinder blowdown, dual-bank waveguides, formants, ignition-cut shifts, ECU downshift blips, and physical Doppler pass-by).",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T12:08:51.805513+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

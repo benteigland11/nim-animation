@@ -1,0 +1,102 @@
+{
+  "pack": "scifi",
+  "sample_rate": 48000,
+  "atoms": [
+    {
+      "name": "commuter_rail_bed",
+      "file": "commuter_rail_bed.wav",
+      "pack": "scifi",
+      "subtag": "transit",
+      "duration_s": 3.4,
+      "centroid_hz": 528.0,
+      "tonality_db": 29.1,
+      "lufs": -15.1,
+      "source_title": "File:JR\u6771\u65e5\u672c209\u7cfb1000\u756a\u53f0(\u8c4a\u7530\u21d2\u65e5\u91ce).ogg",
+      "license": "CC BY-SA 4.0"
+    },
+    {
+      "name": "airlock_door_close",
+      "file": "airlock_door_close.wav",
+      "pack": "scifi",
+      "subtag": "airlock",
+      "duration_s": 2.4,
+      "centroid_hz": 1724.9,
+      "tonality_db": 34.2,
+      "lufs": -15.4,
+      "source_title": "File:F Series4000 door closing.ogg",
+      "license": "CC BY-SA 4.0"
+    },
+    {
+      "name": "distant_campus_bell",
+      "file": "distant_campus_bell.wav",
+      "pack": "scifi",
+      "subtag": "resonance",
+      "duration_s": 3.0,
+      "centroid_hz": 558.0,
+      "tonality_db": 34.2,
+      "lufs": -14.5,
+      "source_title": "File:Trinity Great Court noon chime 0291.ogg",
+      "license": "CC BY-SA 2.0"
+    },
+    {
+      "name": "hull_warning_alarm",
+      "file": "hull_warning_alarm.wav",
+      "pack": "scifi",
+      "subtag": "alarm",
+      "duration_s": 2.4,
+      "centroid_hz": 2734.2,
+      "tonality_db": 32.3,
+      "lufs": -10.1,
+      "source_title": "File:Activated fire alarm (sound).ogg",
+      "license": "CC BY-SA 3.0 au"
+    },
+    {
+      "name": "console_switch_click",
+      "file": "console_switch_click.wav",
+      "pack": "scifi",
+      "subtag": "switch",
+      "duration_s": 0.55,
+      "centroid_hz": 12719.3,
+      "tonality_db": 28.2,
+      "lufs": -19.8,
+      "source_title": "File:406243 stubb typewriter-ding-near-mono.wav",
+      "license": "CC0"
+    },
+    {
+      "name": "deep_hull_gong",
+      "file": "deep_hull_gong.wav",
+      "pack": "scifi",
+      "subtag": "resonance",
+      "duration_s": 3.0,
+      "centroid_hz": 1220.0,
+      "tonality_db": 21.4,
+      "lufs": -14.6,
+      "source_title": "tamtam-a.wav",
+      "license": "CC Sampling Plus 1.0 (Sonatina Symphonic Orchestra)"
+    },
+    {
+      "name": "bowed_metal_drone_1",
+      "file": "bowed_metal_drone_1.wav",
+      "pack": "scifi",
+      "subtag": "resonance",
+      "duration_s": 3.4,
+      "centroid_hz": 1325.1,
+      "tonality_db": 19.6,
+      "lufs": -18.2,
+      "source_title": "File:Singing bowl.ogg",
+      "license": "CC BY-SA 3.0"
+    },
+    {
+      "name": "bowed_metal_drone_2",
+      "file": "bowed_metal_drone_2.wav",
+      "pack": "scifi",
+      "subtag": "resonance",
+      "duration_s": 3.4,
+      "centroid_hz": 2720.9,
+      "tonality_db": 46.4,
+      "lufs": -21.0,
+      "source_title": "File:Small tibetan singing bowl.ogg",
+      "license": "CC BY-SA 4.0"
+    }
+  ]
+}

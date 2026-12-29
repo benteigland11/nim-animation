@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "data-audio-wav-reader-python",
+    "name": "Audio WAV Reader",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "audio",
+      "wav",
+      "pcm",
+      "riff",
+      "file-reader",
+      "synthesis",
+      "sampler"
+    ]
+  },
+  "description": "Mathematical file reader for standard 16-bit PCM WAV files (RIFF/WAVE). Parses binary headers and extracts audio data into float32 buffers for use in samplers, synthesis, and analysis.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 1,
+    "validated_at": "2026-04-30T22:54:51.730834+00:00",
+    "runtime": "python 3.14.4"
+  }
+}

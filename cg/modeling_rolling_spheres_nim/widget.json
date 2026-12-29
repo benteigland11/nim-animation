@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-rolling-spheres-nim",
+    "name": "Rolling Spheres",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "rolling",
+      "friction",
+      "spin",
+      "impacts"
+    ]
+  },
+  "description": "Pack hexagonal layers of spheres, advance spinning solid spheres on a plane and resolve pair impacts with friction, restitution, rolling resistance and contact impulses.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T02:44:59.330560+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1, "id": "transfer", "rate": [30, 1], "frames": 240,
+  "camera": {"eye":[4,3.3,7], "target":[0,1,0], "up":[0,1,0], "vfovRad":0.62, "nearM":0.1, "farM":40},
+  "boxes": [
+    {"id":"cargo","home":[-1,0.3,0],"extent":[0.8,0.6,0.6],"albedo":[0.9,0.3,0.04]},
+    {"id":"floor","home":[0,-0.05,0],"extent":[12,0.1,12],"albedo":[0.12,0.15,0.2]},
+    {"id":"head","home":[-1,1.7,0],"extent":[0.52,0.2,0.46],"albedo":[0.08,0.55,0.55]}
+  ],
+  "events": [
+    ["start","",0], ["contact","start",36], ["locked","contact",6],
+    ["lift","locked",2], ["high","lift",30], ["cross","high",10],
+    ["arrive","cross",60], ["lower","arrive",10], ["land","lower",30],
+    ["release","land",6], ["clear","release",6], ["park","clear",30]
+  ],
+  "tracks": [
+    ["head","start","contact",[-1,1.7,0],[-1,0.7,0]],
+    ["head","lift","high",[-1,0.7,0],[-1,1.7,0]],
+    ["head","cross","arrive",[-1,1.7,0],[1,1.7,0]],
+    ["head","lower","land",[1,1.7,0],[1,0.7,0]],
+    ["head","clear","park",[1,0.7,0],[1,1.7,0]]
+  ],
+  "bindings": [["head","cargo","locked","release",[0,-0.4,0]]]
+}

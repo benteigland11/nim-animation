@@ -1,0 +1,44 @@
+{
+  "department": "sound-design",
+  "sample_rate": 48000,
+  "bit_depth": 16,
+  "binaries": {
+    "sox": "/usr/bin/sox",
+    "ffmpeg": "/usr/bin/ffmpeg",
+    "pw-play": "/usr/bin/pw-play"
+  },
+  "python_packages": [
+    "numpy",
+    "scipy",
+    "soundfile",
+    "pedalboard",
+    "pyloudnorm"
+  ],
+  "loudness_tiers": {
+    "ui_tactile":       { "target_lufs": -22.0, "max_peak_db": -3.0 },
+    "chassis_internal": { "target_lufs": -18.0, "max_peak_db": -2.0 },
+    "ground_impact":    { "target_lufs": -14.0, "max_peak_db": -1.0 },
+    "heavy_machinery":  { "target_lufs": -13.0, "max_peak_db": -1.0 },
+    "continuous_loop":  { "target_lufs": -20.0, "max_peak_db": -3.0 }
+  },
+  "ir_profiles": {
+    "chassis_aluminum": {
+      "description": "Tight dark-anodized machined aluminum Style C frame conduction",
+      "length_s": 0.14,
+      "modes_hz": [165, 312, 540, 890, 1480, 2340],
+      "decay_s": 0.045
+    },
+    "chassis_composite": {
+      "description": "Damped matte-white/charcoal carbon-composite panel housing",
+      "length_s": 0.10,
+      "modes_hz": [128, 260, 470, 790, 1290],
+      "decay_s": 0.030
+    },
+    "lunar_crust_basalt": {
+      "description": "Dry, fractured Mare Tranquillitatis basaltic crust with subtle dry-bell ring",
+      "length_s": 0.65,
+      "modes_hz": [58, 94, 142, 218, 335],
+      "decay_s": 0.24
+    }
+  }
+}

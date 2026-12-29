@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-capture-balance-nim",
+    "name": "Capture Balance",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "balance",
+      "pendulum",
+      "support",
+      "capture"
+    ]
+  },
+  "description": "Exact constant-input integration and capture prediction for a planar linear inverted pendulum with bounded ground pressure.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T05:11:55.516952+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

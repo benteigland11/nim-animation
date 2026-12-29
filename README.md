@@ -1,0 +1,95 @@
+# Nim Animation
+
+Write a shot as a Nim program. Render it with a path tracer. Test whether the feet stay planted.
+
+| | | |
+|---|---|---|
+| ![A fire truck transforming on a desert dune](docs/gallery/breakwater.jpg) | ![A red sports car unfolding in mid-air](docs/gallery/corner-exit.jpg) | ![The same car standing as a robot](docs/gallery/landing.jpg) |
+| ![A warm Parisian salon with a fireplace](docs/gallery/atelier.jpg) | ![A brass pocket chronometer in close-up](docs/gallery/chronometer.jpg) | ![A carved stone town house](docs/gallery/facade.jpg) |
+
+Every frame here was built and rendered by this engine. The geometry, motion, materials and light are all source code.
+
+## What it does
+
+- **One clock.** Picture, physics, acting and sound share a 48 kHz integer timeline. A contact in the simulation can trigger a camera cut and an impact sound on the same sample.
+- **People.** Actors walk, reach, balance and speak. Faces, hair, tailored clothing and hands are procedural or fitted from open meshes.
+- **Machines and materials.** Build transforming rigs, hydraulics, class-A car bodies, cloth, sand, water, glass and fracture.
+- **Path tracing.** Render on the CPU with Embree or on the GPU, then denoise with Open Image Denoise.
+- **Checks before pixels.** Audits catch clipping, floating feet, bad framing and implausible motion before a render starts.
+- **Searchable techniques.** `./sculpt find` looks up hundreds of techniques by the problem you have. Nearly all link to a test.
+
+## Start a shot
+
+You need Linux, [Nim 2.2.10](https://nim-lang.org/install.html), Python 3.10 or newer, Embree 4 and FFmpeg with libx264. Some features also use Cairo, Open Image Denoise 2 or a Vulkan or OpenGL GPU. Search and browsing need only Python.
+
+```sh
+./sculpt brief                                   # the whole vocabulary on one page
+./sculpt find keep a hand on a screwdriver       # search by task
+./sculpt new shot.nim --template interior        # a scene that compiles
+./sculpt inspect shot.nim                        # audit before rendering
+./sculpt scout shot.nim --frames 0,24,48         # quick, denoised stills
+```
+
+A scene reads in the order you would describe it.
+
+```nim
+import sculpt/compose
+
+let shot = composeScene("fresh_pour"):
+  look lookGoldenHourSalon()
+  set:
+    yard size = 16.0
+  hero:
+    vessel "mug", at = (0.8, 0.78, 0.0)
+  actors:
+    actor "maya", at = (0.0, 0.0, 1.2), outfit = ofBarista
+    walk "maya", to = (0.8, 0.0, 0.4), fromSec = 0.0, toSec = 1.6
+    grab "maya", prop = "mug", atSec = 1.6
+  cameras:
+    cut "wide", at = secs(0.0), eye = (2.4, 1.4, 2.8), aim = (0.4, 1.0, 0.4), mm = 35, fstop = 4.0
+```
+
+Continue with the [authoring guide](examples/sculpt/AUTHORING.md), the [technique catalog](docs/SCULPT.md) or the [starter](examples/sculpt/starter.nim).
+
+## Work with an agent
+
+The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.md) sets the working habits. The [compose-scene skill](.agents/skills/compose-scene/SKILL.md) covers the loop from first sketch to final render. `find`, `list`, `show` and `inspect` accept `--json`.
+
+## Find your way around
+
+| Path | Contents |
+|---|---|
+| [`src/sculpt`](src/sculpt) | Renderer, characters, physics, materials and shot library |
+| [`src`](src/anim.nim) | The original `anim` scene compiler, described in [SPEC.md](SPEC.md) |
+| [`cg`](cg) | Small reusable packages, each with its own tests |
+| [`examples`](examples) | Complete shots and studies |
+| [`tests`](tests) | Suites linked from the catalog |
+| [`departments`](departments) | Look development, sound, music and voice workflows |
+| [`physics`](physics/README.md) | Bridge to [nim-physics](https://github.com/benteigland11/nim-physics) for rigid bodies |
+
+### Shots to read first
+
+- [Breakwater](examples/breakwater/README.md) turns a six-wheel fire truck into a robot.
+- [Corner Exit](examples/ford_gt/RACE.md) takes a sports car through a transformation in one shot.
+- [Vale's office](examples/office/README.md) directs two actors around a shared cup.
+- [The last orange](examples/market/README.md) covers woven baskets, rolling fruit and contact sound.
+- [Crosswind](examples/ridge/CROSSWIND.md) catches loose silk on a moving goat's horns.
+
+## Run the tests
+
+```sh
+./sculpt check                              # catalog, sources and links agree
+./sculpt test contacts                      # one technique
+./build.sh --core --release                 # the anim compiler
+./test.sh --core --g5 --release-only        # its suite, with no GPU needed
+```
+
+Tests for baked rigid bodies need the [physics baker](physics/README.md). They look for it at `build/rigid/bake`.
+
+## About the examples
+
+Rendered films, evidence archives and one feature film project are kept outside this repository. Some notes still link to those files, and those links will not open here.
+
+## License
+
+Code is under the [MIT license](LICENSE). Character meshes, motion references and sound recordings have separate terms in [THIRD_PARTY.md](THIRD_PARTY.md).

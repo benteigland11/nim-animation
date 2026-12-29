@@ -1,0 +1,22 @@
+import tract_voice_lib
+const g=Gesture[2](areas:[1.0,1.0],excitation:Excitation(hz:120,openness:0.5))
+when defined(duplicate):
+  const bad=utterance(2,48000):
+    key start,0,g
+    key start,10,g
+elif defined(backwards):
+  const bad=utterance(2,48000):
+    key start,0,g
+    key finish,0,g
+elif defined(malformed):
+  const bad=utterance(2,48000):
+    stop start,0,g
+    key finish,1,g
+elif defined(invalidArea):
+  const bad=utterance(2,48000):
+    key start,0,g
+    key finish,1,Gesture[2](excitation:g.excitation)
+elif defined(invalidSeal):
+  const bad=utterance(2,48000):
+    key start,0,g
+    key finish,1,Gesture[2](areas:g.areas,excitation:g.excitation,seal:1.01)

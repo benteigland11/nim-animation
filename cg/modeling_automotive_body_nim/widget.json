@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-automotive-body-nim",
+    "name": "Automotive Bodywork & Wheel Geometry (Nim)",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "automotive",
+      "procedural-modeling",
+      "compound-curves",
+      "wheels",
+      "supercar"
+    ]
+  },
+  "description": "Pure procedural 3D automotive bodywork, wheel-arch fenders, radial tires, forged multi-spoke alloy rims, ventilated brake assemblies, and rear aerodynamic diffusers with rest-space surface coordinates.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T13:09:04.773250+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

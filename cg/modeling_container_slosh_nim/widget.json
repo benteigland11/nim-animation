@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-container-slosh-nim",
+    "name": "Container Slosh",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "fluid",
+      "slosh",
+      "vessel",
+      "container",
+      "mesh"
+    ]
+  },
+  "description": "Pure 3D inertial liquid slosh solver and wall-conforming free-surface mesh generator for moving and tilting axisymmetric vessels.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T04:43:37.458215+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

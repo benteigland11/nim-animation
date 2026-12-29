@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "data-speech-prosody-nim",
+    "name": "Speech Prosody",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "speech",
+      "pitch",
+      "voice",
+      "prosody"
+    ]
+  },
+  "description": "Measure voiced pitch, periodicity and RMS contours from mono samples or PCM16 WAV.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T14:40:36.883405+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

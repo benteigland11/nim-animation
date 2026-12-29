@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "id": "universal-reel-declarations-nim",
+    "name": "Reel Declarations",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "macro",
+      "reel",
+      "timeline"
+    ]
+  },
+  "description": "Parse closed clip declarations with source locations, scoped marks, constraints and typed callback bindings.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:11:10.262929+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "jobs": [
+    {"id":"I","owner":"driver","gate":"G0","needs":[],"ports":{}},
+    {"id":"M","owner":"math","gate":"G1","needs":[],"ports":{}},
+    {"id":"T","owner":"clock","gate":"G1","needs":[],"ports":{}},
+    {"id":"R","owner":"reader","gate":"G1","needs":["T"],"ports":{"readShot":"ReadShot"}},
+    {"id":"A","owner":"author","gate":"G1","needs":["T","M"],"ports":{"buildShot":"BuildShot"}},
+    {"id":"P","owner":"planner","gate":"G1","needs":["T","M"],"ports":{"resolve":"Resolve"}},
+    {"id":"S","owner":"sampler","gate":"G1","needs":["M"],"ports":{"sample":"Sample"}},
+    {"id":"O","owner":"output","gate":"G1","needs":[],"ports":{"save":"Save","encode":"Encode"}},
+    {"id":"Q","owner":"inspection","gate":"G1","needs":[],"ports":{"inspect":"Inspect"}},
+    {"id":"V","owner":"reference","gate":"G2","needs":["M"],"ports":{"draw":"Draw"}},
+    {"id":"K","owner":"kernel","gate":"G3","needs":[],"ports":{"validate":"Validate","evaluate":"Evaluate"}},
+    {"id":"E","owner":"emitter","gate":"G3","needs":["K"],"ports":{"lower":"Lower"}},
+    {"id":"L","owner":"layout","gate":"G3","needs":[],"ports":{"packScene":"PackScene"}},
+    {"id":"D","owner":"device","gate":"G3","needs":[],"ports":{"dispatch":"Dispatch"}},
+    {"id":"J","owner":"indicator","gate":"G4","needs":["I","M","T","R","A","P","S","O","Q","V","K","E","L","D"],"ports":{}}
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-folding-clearance-nim",
+    "name": "Folding Clearance",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "clearance",
+      "hinge",
+      "shutters",
+      "radial",
+      "folding"
+    ]
+  },
+  "description": "Compute projected box envelopes and minimum hinge offsets for independently tilting rectangular panels on straight or circular rails.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T01:40:44.422545+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

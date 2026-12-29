@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-terrain-erosion-nim",
+    "name": "Coupled Hydraulic, Thermal, Sediment & Puddle Terrain Erosion",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "terrain",
+      "erosion",
+      "hydrology",
+      "heightfield",
+      "procedural"
+    ]
+  },
+  "description": "Coupled Lagrangian hydraulic droplet erosion, thermal angle-of-repose talus slumping, D8 drainage flow accumulation, Barnes priority-flood depression puddle pooling, and capillary soil moisture diffusion on 2D elevation grids.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T02:51:27.160772+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

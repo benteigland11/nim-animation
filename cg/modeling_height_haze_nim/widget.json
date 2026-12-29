@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-height-haze-nim",
+    "name": "Height Haze",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "atmosphere",
+      "aerial perspective",
+      "height fog",
+      "optical depth"
+    ]
+  },
+  "description": "Analytic path integral of a vertically stratified medium with an exponential upper layer and constant density below the base.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T04:04:02.856424+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

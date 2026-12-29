@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-gear-crank-nim",
+    "name": "Gear Crank",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "spur",
+      "involute",
+      "piston",
+      "crank"
+    ]
+  },
+  "description": "Generate toothed profiles and sample a geared slider crank with fixed connecting rod length.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T02:04:31.441164+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

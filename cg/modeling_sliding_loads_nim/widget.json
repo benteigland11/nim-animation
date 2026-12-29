@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-sliding-loads-nim",
+    "name": "Sliding Loads",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "friction",
+      "inertia",
+      "impact",
+      "moving platform"
+    ]
+  },
+  "description": "Advance ordered loads on a translating horizontal support with stick-slip friction, rail contacts and pair impulses.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T22:53:36.219426+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

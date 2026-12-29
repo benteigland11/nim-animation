@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "data-audio-energy-contour-python",
+    "name": "Audio Energy Contour",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "audio",
+      "RMS",
+      "dynamics",
+      "contour"
+    ]
+  },
+  "description": "Compute time-block RMS energy means from decoded mono PCM samples and assess a middle-peaking three-part audio contour.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 1,
+    "validated_at": "2026-09-26T01:39:53.541035+00:00",
+    "runtime": "python 3.12.13"
+  }
+}

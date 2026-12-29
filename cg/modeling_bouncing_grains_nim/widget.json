@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "id": "modeling-bouncing-grains-nim",
+    "name": "Bouncing Grains",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "[TODO: add 3-5 tags]"
+    ]
+  },
+  "description": "[TODO] Describe what Bouncing Grains does",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

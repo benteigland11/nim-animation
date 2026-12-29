@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-pixel-resolve-nim",
+    "name": "Pixel Resolve",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "supersampling",
+      "linear",
+      "depth",
+      "coverage"
+    ]
+  },
+  "description": "Resolve a double-resolution linear RGBA raster in place with paired depth and object labels.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T22:53:04.792122+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

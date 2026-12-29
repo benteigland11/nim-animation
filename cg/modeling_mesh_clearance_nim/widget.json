@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-mesh-clearance-nim",
+    "name": "Mesh Clearance",
+    "version": "1.3.0",
+    "domain": "modeling",
+    "tags": [
+      "mesh",
+      "clearance",
+      "triangles",
+      "proximity",
+      "bvh"
+    ]
+  },
+  "description": "Unsigned triangle surface distance with nearest points and face indices on a pair of indexed meshes. Query closest barycentric weights on a single triangle and find close pairs within a folded surface. Prepare reusable surface hierarchies for early exit at the first triangle pair within a clearance margin.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T15:03:08.873565+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

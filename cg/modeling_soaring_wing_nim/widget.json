@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-soaring-wing-nim",
+    "name": "Soaring Wing",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "avian",
+      "animation",
+      "flight",
+      "kinematics"
+    ]
+  },
+  "description": "Length-preserving three-section avian wing with mirrored joints, swept recovery and local feather attachment frames.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T02:02:15.465386+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

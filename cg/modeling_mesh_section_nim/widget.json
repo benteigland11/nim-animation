@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-mesh-section-nim",
+    "name": "Mesh Section",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "mesh",
+      "section",
+      "area",
+      "perimeter"
+    ]
+  },
+  "description": "Measure the closed planar contour around an axis in an indexed triangle surface.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T23:56:19.962487+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "data-reel-composition-python",
+    "name": "Reel Composition Timeline",
+    "version": "1.1.0",
+    "domain": "data",
+    "tags": [
+      "timeline",
+      "reel",
+      "composition",
+      "video-editing",
+      "audio"
+    ]
+  },
+  "description": "Pure timeline resolver for agent-first reel composition. It converts ordered clip declarations plus dialogue, sound effect, music, or arbitrary lane items into deterministic global clip and track boundaries without reading media files or rendering.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 1,
+    "validated_at": "2026-06-13T01:23:02.008657+00:00",
+    "runtime": "python 3.14.5"
+  }
+}

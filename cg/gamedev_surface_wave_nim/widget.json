@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "gamedev-surface-wave-nim",
+    "name": "Surface Wave",
+    "version": "1.0.0",
+    "domain": "gamedev",
+    "tags": [
+      "waves",
+      "fluid",
+      "pressure",
+      "foam"
+    ]
+  },
+  "description": "Deterministic staggered height and velocity grid with moving pressure footprints, reflective walls, tracer transport and bilinear sampling.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-26T22:19:09.514839+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

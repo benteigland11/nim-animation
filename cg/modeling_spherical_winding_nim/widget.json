@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-spherical-winding-nim",
+    "name": "Spherical Winding",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "winding",
+      "sphere",
+      "yarn",
+      "spiral",
+      "twist"
+    ]
+  },
+  "description": "Sample a continuous pitched spiral and twisted plies with a tangent frame around a spherical core.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T05:40:15.365927+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

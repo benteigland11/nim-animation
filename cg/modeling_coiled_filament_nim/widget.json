@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-coiled-filament-nim",
+    "name": "Coiled Filament",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "filament",
+      "helix",
+      "arclength",
+      "geometry"
+    ]
+  },
+  "description": "Generate equal-length helix steps with configurable winding and axial reach.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T21:33:58.222314+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

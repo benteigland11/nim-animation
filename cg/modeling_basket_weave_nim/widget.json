@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-basket-weave-nim",
+    "name": "Basket Weave",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "weave",
+      "wicker",
+      "basket",
+      "reed"
+    ]
+  },
+  "description": "Sample closed over-under courses, upright stakes and coiled rim bindings along a flared cylindrical vessel.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T02:36:02.651480+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

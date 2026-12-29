@@ -1,0 +1,28 @@
+{
+  "meta": {
+    "id": "frontend-ensemble-stage-visualizer-python",
+    "name": "Ensemble Stage Visualizer",
+    "version": "1.5.0",
+    "domain": "frontend",
+    "tags": [
+      "audio",
+      "orchestra",
+      "stage",
+      "animation",
+      "midi",
+      "canvas",
+      "visualizer"
+    ]
+  },
+  "description": "Self-contained HTML/CSS/Canvas animated concert-stage visualizer synced to HTML5 audio playback. Renders a semicircular ensemble seating map where instrument sections illuminate, pulse, and emit acoustic ripples in real time from timed note events.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 2,
+    "validated_at": "2026-12-12T15:36:28.216810+00:00",
+    "runtime": "python 3.14.10"
+  }
+}

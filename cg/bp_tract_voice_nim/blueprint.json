@@ -1,0 +1,31 @@
+{
+  "id": "bp-tract-voice-nim",
+  "name": "tract-voice",
+  "language": "nim",
+  "version": "0.4.0",
+  "description": "Compile articulatory gesture keys into a sample-clock score and stream radiated vocal sound through a variable acoustic tube.",
+  "tags": [
+    "phonation",
+    "waveguide",
+    "articulation",
+    "speech"
+  ],
+  "dependencies": [
+    {
+      "id": "modeling-glottal-pulse-nim",
+      "version": "1.2.0"
+    },
+    {
+      "id": "modeling-acoustic-tube-nim",
+      "version": "1.1.0"
+    }
+  ],
+  "domains": [
+    "modeling"
+  ],
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T02:57:53.454101+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

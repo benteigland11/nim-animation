@@ -1,0 +1,24 @@
+{
+  "meta": {
+    "id": "modeling-acoustic-tube-nim",
+    "name": "Acoustic Tube",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "acoustics",
+      "waveguide",
+      "scattering"
+    ]
+  },
+  "description": "Model pressure propagation through a variable area tube with energy-normalized junctions and dissipative boundaries.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T02:31:47.173898+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

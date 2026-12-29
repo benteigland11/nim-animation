@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-surface-network-nim",
+    "name": "Surface Network & Mount Geometry (Nim)",
+    "version": "1.0.1",
+    "domain": "modeling",
+    "tags": [
+      "coons-patch",
+      "surface-network",
+      "subdivision",
+      "procedural-modeling",
+      "panel-mounting"
+    ]
+  },
+  "description": "Pure-Nim 3D feature curve network, transfinite Coons patch evaluation, exact orthonormal surface and seam frames, quad panel cages with physical shutline gaps and manifold inward return flanges, UV-bounded topological recessed pockets, bilateral mirroring, and Catmull-Clark limit-surface fitting.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T14:54:17.543278+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

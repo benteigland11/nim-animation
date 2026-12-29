@@ -1,0 +1,17 @@
+{
+  "meta": {
+    "id": "modeling-plate-modes-nim",
+    "name": "Plate Modes",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "[TODO: add 3-5 tags]"
+    ]
+  },
+  "description": "[TODO] Describe what Plate Modes does",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

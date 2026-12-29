@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "frontend-playlist-doc-renderer-python",
+    "name": "Playlist Documentation Renderer",
+    "version": "1.0.0",
+    "domain": "frontend",
+    "tags": [
+      "playlist",
+      "markdown",
+      "documentation",
+      "music",
+      "renderer"
+    ]
+  },
+  "description": "Render normalized playlist and track records as portable Markdown documentation with listening links, concepts, commands, lyrics, and generation prompts.",
+  "tech_stack": {
+    "language": "python",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 1,
+    "validated_at": "2026-07-10T21:03:23.517782+00:00",
+    "runtime": "python 3.14.6"
+  }
+}

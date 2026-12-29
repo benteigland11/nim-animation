@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-centroidal-momentum-nim",
+    "name": "Centroidal Momentum",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "momentum",
+      "inertia",
+      "motion",
+      "mass"
+    ]
+  },
+  "description": "Measure the inertia tensor, centre velocity and angular momentum of matched moving masses.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-28T12:48:54.557612+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

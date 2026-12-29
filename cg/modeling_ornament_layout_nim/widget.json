@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-ornament-layout-nim",
+    "name": "Architectural Ornament Path Stamping & Clipped Masonry Layout Solver",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "ornament",
+      "layout",
+      "masonry",
+      "stamping",
+      "architecture"
+    ]
+  },
+  "description": "Pure Nim combinator solver for architectural ornament distribution (line frames, radial rings, arc-length-uniform planar curves) and multi-opening clipped staggered masonry block layouts (rectangular, semicircular, and pointed Gothic openings).",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T02:08:57.444895+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

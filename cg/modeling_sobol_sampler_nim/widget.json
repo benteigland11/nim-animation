@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-sobol-sampler-nim",
+    "name": "Owen-Scrambled Sobol QMC & ReSTIR Sampler",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "sobol",
+      "qmc",
+      "owen-scrambling",
+      "restir",
+      "light-bvh"
+    ]
+  },
+  "description": "Owen-scrambled 8D Sobol low-discrepancy quasi-Monte Carlo sampler, ReSTIR weighted reservoir resampling, and compact SAH Light BVH for O(log N) importance-weighted emitter sampling.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T01:18:09.626468+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

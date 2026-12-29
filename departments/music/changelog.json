@@ -1,0 +1,272 @@
+[
+  {
+    "timestamp": "20261212T050309Z",
+    "reason": "Integrate frontend-album-score-player-python v1.2.0 into review.py so every soundtrack gets centered Score Mode (with square album cover slot and SVG controls) alongside Studio Bench.",
+    "files_added": [],
+    "files_modified": [
+      "DEPARTMENT.md",
+      "review.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T050448Z",
+    "reason": "Default album_kicker and album_subtitle to empty in review.py so Score Mode omits unnecessary header labels.",
+    "files_added": [],
+    "files_modified": [
+      "review.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T050632Z",
+    "reason": "Leave track subtitles blank in Score Mode so tracklist rows stay clean and single-line like a streaming player.",
+    "files_added": [],
+    "files_modified": [
+      "review.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T050848Z",
+    "reason": "Adopt unified Warm Obsidian & Brushed Amber palette across both Score Mode and Studio Bench in review.py.",
+    "files_added": [],
+    "files_modified": [
+      "review.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T051017Z",
+    "reason": "Start playback volume at 100% (1.0) in both Score Mode and Studio Bench.",
+    "files_added": [],
+    "files_modified": [
+      "review.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T051636Z",
+    "reason": "Add long-form composition playbook (2:30-5:00+) and macro dynamic_range_db auditing backed by universal-longform-score-arranger-python.",
+    "files_added": [],
+    "files_modified": [
+      "COMPOSITION.md",
+      "DEPARTMENT.md",
+      "validate.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T051910Z",
+    "reason": "Use SoX logarithmic fade-out (fade l 1.8) in render.py to eliminate linear-fade dB cliff artifacts right before the trailing silence pad.",
+    "files_added": [],
+    "files_modified": [
+      "render.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T053136Z",
+    "reason": "Upgrade render.py to per-stem orchestral mixing with depth staging, surgical SoX EQ, and sf2_overrides; add spectral mud_ratio_db audit to validate.py.",
+    "files_added": [],
+    "files_modified": [
+      "DEPARTMENT.md",
+      "render.py",
+      "validate.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T053443Z",
+    "reason": "Upgrade default workstation SoundFont to 206 MB MuseScore_General.sf2 (with automatic fallback to FluidR3_GM.sf2).",
+    "files_added": [],
+    "files_modified": [
+      "DEPARTMENT.md",
+      "render.py",
+      "workstation.json"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T054131Z",
+    "reason": "Wire native per-track SFZ rendering (sfizz_render + Sonatina Symphonic Orchestra) into render.py and workstation.json with automatic fallback to per-stem FluidSynth.",
+    "files_added": [],
+    "files_modified": [
+      "DEPARTMENT.md",
+      "render.py",
+      "workstation.json"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T054714Z",
+    "reason": "Upgrade Live Performance stage to Warm Obsidian & Brushed Amber palette, realistic instrument formations via frontend-ensemble-stage-visualizer-python v1.3.0, and automatic seat collision avoidance (including Piano LH/RH).",
+    "files_added": [],
+    "files_modified": [
+      "review.py",
+      "stage.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T055112Z",
+    "reason": "Increase Live Performance stage canvas height to 340px to showcase detailed realistic instrument illustrations.",
+    "files_added": [],
+    "files_modified": [
+      "review.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T055632Z",
+    "reason": "Add SFZ CC1 dynamics translation + automatic Staccato/Marcato/Sustain articulation routing in render.py, and wire universal-midi-orchestration-linter-python (audit_midi_score) into validate.py.",
+    "files_added": [],
+    "files_modified": [
+      "DEPARTMENT.md",
+      "render.py",
+      "validate.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T060337Z",
+    "reason": "Add 40ms negative track-delay pre-attack compensation (sustain_pre_delay_s) for slow-attack SFZ sustain stems in render.py and codify anti-stagger rhythmic pocket rule in COMPOSITION.md.",
+    "files_added": [],
+    "files_modified": [
+      "COMPOSITION.md",
+      "render.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T061955Z",
+    "reason": "Add continuous mid-note CC1 hairpins, CC10 stage-matched constant-power stereo panning, EBU R128 LUFS album mastering via ffmpeg loudnorm, and full Sonatina woodwind + cymbal/drum SFZ mappings.",
+    "files_added": [],
+    "files_modified": [
+      "render.py",
+      "stage.py",
+      "workstation.json"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T144318Z",
+    "reason": "Update COMPOSITION.md long-form playbook with One-Foreground-Melody, harmonic-lock, and spacious 4-5 arc coherence rules.",
+    "files_added": [],
+    "files_modified": [
+      "COMPOSITION.md"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T145407Z",
+    "reason": "Map pizz to focused Celli Pizzicato.sfz instead of 4-section layered All Strings Pizzicato.sfz for tighter rhythmic alignment.",
+    "files_added": [],
+    "files_modified": [
+      "workstation.json"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T145804Z",
+    "reason": "Default sustain_pre_delay_s=0.0 in render.py so all SFZ stems stay sample-locked to t=0 without pulling sustain stems ahead of piano/harp/timpani.",
+    "files_added": [],
+    "files_modified": [
+      "render.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T150820Z",
+    "reason": "Document MECHANICAL_SEESAW automated linter guard and anti-pattern guidance in COMPOSITION.md and DEPARTMENT.md",
+    "files_added": [],
+    "files_modified": [
+      "COMPOSITION.md",
+      "DEPARTMENT.md"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T151654Z",
+    "reason": "Add Stage-1 Score Blueprint & Pause-and-Think Critique workbench (plan.py) and update COMPOSITION.md / DEPARTMENT.md for 2-stage music planning",
+    "files_added": [
+      "plan.py"
+    ],
+    "files_modified": [
+      "COMPOSITION.md",
+      "DEPARTMENT.md"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T153152Z",
+    "reason": "Add FreePats Spanish Classical Guitar expressive SFZ routing, guitar stem EQ profile, subway_platform acoustic preset, and Solo Fingerstyle Guitar Craft documentation",
+    "files_added": [],
+    "files_modified": [
+      "COMPOSITION.md",
+      "DEPARTMENT.md",
+      "render.py",
+      "workstation.json"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T153612Z",
+    "reason": "Add centered solo guitar seating and merge per-string S1..S6 MIDI tracks into one unified classical guitar seat in stage.py",
+    "files_added": [],
+    "files_modified": [
+      "stage.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T163552Z",
+    "reason": "Upgrade subway_platform preset with multi-tap ceramic-tile early reflections, low-damping tunnel reverb, distance voicing, and optional room_tone_wav location bedding in render.py",
+    "files_added": [],
+    "files_modified": [
+      "render.py",
+      "workstation.json"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T163910Z",
+    "reason": "Add procedural empty underground tiled subway stereo Impulse Response (ir_gen.py) and ffmpeg afir convolution support for subway_platform preset",
+    "files_added": [
+      "ir_gen.py"
+    ],
+    "files_modified": [
+      "render.py",
+      "workstation.json"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T164308Z",
+    "reason": "Smooth empty_subway_tunnel IR early reflections into diffused micro-clusters to eliminate comb-filter choppiness on soft guitar plucks",
+    "files_added": [],
+    "files_modified": [
+      "ir_gen.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T165255Z",
+    "reason": "Extend IR tail pad to 3.6s, lower trailing silence trim to -68dB, and use smooth quarter-sine 2.6s fade so underground tunnel tails never cut off abruptly",
+    "files_added": [],
+    "files_modified": [
+      "render.py"
+    ],
+    "files_removed": []
+  },
+  {
+    "timestamp": "20261212T181537Z",
+    "reason": "Document ir_gen.py stereo IR convolution, subway_platform preset, ampeg_release/double-stroke guardrails, and 24fps guitar playmap animation export in DEPARTMENT.md and COMPOSITION.md",
+    "files_added": [],
+    "files_modified": [
+      "COMPOSITION.md",
+      "DEPARTMENT.md"
+    ],
+    "files_removed": []
+  }
+]

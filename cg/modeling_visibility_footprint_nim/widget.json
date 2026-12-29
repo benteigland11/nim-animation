@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-visibility-footprint-nim",
+    "name": "Visibility Footprint",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "bilinear",
+      "reprojection",
+      "depth",
+      "visibility"
+    ]
+  },
+  "description": "Return subpixel raster taps that match a surface label and predicted depth while preserving their original weights.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-27T23:05:05.201196+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}
