@@ -10,6 +10,8 @@ Head, hand, body and hair data under `examples/outskirts` and `src/sculpt/hand.c
 
 `evidence/tailoring/balance/reference.csv` and `evidence/tailoring/arm_motion/reference.csv` are derived from walk 02_01. The data used in this project was obtained from [mocap.cs.cmu.edu](http://mocap.cs.cmu.edu/). The database was created with funding from NSF EIA-0196217.
 
+The fight clips in `assets/mocap` come from the same database, through Bruce Hahne's BVH conversion. [Their notes](assets/mocap/README.md) list each clip and the terms.
+
 ## Sound library
 
 Files are in `departments/sound-design/foley_lib`. All were converted to 48 kHz mono, filtered, trimmed and level matched. Keep these credits, and the share-alike terms where they apply, when you redistribute a sound or an adaptation of it.
@@ -34,9 +36,18 @@ Files are in `departments/sound-design/foley_lib`. All were converted to 48 kHz 
 | `mech/compressor_motor_bed` | [Compressor motor](https://commons.wikimedia.org/wiki/File:Compressor_motor.ogg), stephan | Public domain |
 | `mech/chain_drive_rev`, `chain_drive_idle_bed` | [Chainsaw 10](https://commons.wikimedia.org/wiki/File:Chainsaw_10.ogg) and [11](https://commons.wikimedia.org/wiki/File:Chainsaw_11.ogg), ezwa | Public domain |
 | Percussion in the top folder, plus `cafe/cup_clink_soft`, `table_tap_wood`, `cloth_brush_soft`, `cloth_rustle_swish`, `outdoors/wood_step_dry`, `gravel_step_crisp`, `scifi/deep_hull_gong` | [Sonatina Symphonic Orchestra](https://github.com/peastman/sso), Mattias Westlund and contributors | [CC Sampling Plus 1.0](https://creativecommons.org/licenses/sampling+/1.0/) |
+| `mech/ratchet_wrench_1` to `_4`, `ratchet_loop` | [Tools ratchet](https://commons.wikimedia.org/wiki/File:Tools_Ratchet.ogg), CapsLok | CC0 |
+| `mech/metal_clang_1` to `_4` | [Metal clanging noises](https://commons.wikimedia.org/wiki/File:Metal_Clanging_Noises.ogg), Camshaft64 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
+| `mech/metal_drop_bolt` | [Drop metal thing](https://commons.wikimedia.org/wiki/File:Dropmetalthing.ogg), Secretlondon | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| `mech/latch_slam_tight` | [Cupboard door close](https://commons.wikimedia.org/wiki/File:Cupboarddoorclose.ogg), Secretlondon | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0) |
+| `mech/heavy_door_slam_1`, `_2`, `cafe/cafe_door_close_1`, `_2` | [Closing an old door](https://commons.wikimedia.org/wiki/File:Closing_an_old_door.ogg), ezwa | Public domain |
+| `mech/handle_creak_click_1`, `_2`, `cafe/chair_creak_1`, `_2` | [Door handle creaking](https://commons.wikimedia.org/wiki/File:Door_handle_creaking.ogg), stephan | Public domain |
+| `mech/pneumatic_burst_1` to `_3` | [Air duster, short](https://commons.wikimedia.org/wiki/File:Air_duster_short.ogg), stephan | Public domain |
+| `cafe/espresso_steam_bed` | [Air duster](https://commons.wikimedia.org/wiki/File:Air_duster.ogg), stephan | Public domain |
+| `mech/hydraulic_motor_bed`, `hydraulic_clunk_1`, `_2` | [Hydraulic elevator ride](https://commons.wikimedia.org/wiki/File:Hydraulic_elevator_ride.ogg), stephan | Public domain |
+| `mech/heavy_lock_impact` | [9 mm gunshot](https://commons.wikimedia.org/wiki/File:9_mm_gunshot-mike-koenig-123.wav), Mike Koenig, uploaded by Dantedun | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0) |
 
-**Source not recorded yet.** The other 22 files in `mech/`, plus `cafe/espresso_steam_bed`, `cafe_door_close_*` and `chair_creak_*`. Trace or replace these before relying on their license.
 
 ## Synthetic voices and music tools
 
-Voice files under `examples/cafe`, `examples/long_way` and `examples/performance` are synthetic readings. The voice and music departments call outside services for new recordings. Those services have their own terms.
+Voice files under `examples/cafe`, `examples/long_way`, `examples/make_a_wish`, `examples/performance` and `examples/underdog` are synthetic readings. The effects in `examples/underdog/foley` were generated with OpenAI Sound. The voice and music departments call outside services for new recordings. Those services have their own terms.
