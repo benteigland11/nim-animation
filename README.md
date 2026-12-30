@@ -24,6 +24,8 @@ Every frame here was built and rendered by this engine. The geometry, motion, ma
 
 You need Linux, [Nim 2.2.10](https://nim-lang.org/install.html), Python 3.10 or newer, Embree 4 and FFmpeg with libx264. Some features also use Cairo, Open Image Denoise 2 or a Vulkan or OpenGL GPU. Search and browsing need only Python.
 
+**Want transforming robots or breaking walls?** Those also need [nim-physics](https://github.com/benteigland11/nim-physics), which works out how heavy parts swing, fall and collide. Everything else runs without it. [Set it up](physics/README.md) before trying the `transformer` or `destruction` starters. It needs a second compiler, Nim 2.4.4, alongside 2.2.10.
+
 ```sh
 ./sculpt brief                                   # the whole vocabulary on one page
 ./sculpt find keep a hand on a screwdriver       # search by task
