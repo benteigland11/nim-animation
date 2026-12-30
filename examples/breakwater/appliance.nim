@@ -2,6 +2,7 @@
 ## running gear behind it. Each bay remains on its original carrier.
 import std/math
 import ./foundry, ./deployment
+import ./services
 import sculpt/tambour
 from sculpt/industrial import stampNumber, coachPaint, brushedStock
 
@@ -12,7 +13,7 @@ const
   deck=1.419'f32
   wall=2.209'f32
   breaks* = [0.478'f32,-1.124,-2.404,-3.836]
-  ports = [43,50,56]
+  lockerDrives* = [ram(43,62),ram(50,56),ram(56,69)]
 let
   white* = enamel(vec3(0.735,0.712,0.639),0.18,0.255,coat=0.77,coatRoughness=0.125).coachPaint
   paint* = enamel(vec3(0.227,0.021,0.012),0.23,0.204,coat=0.98,coatRoughness=0.09).coachPaint
@@ -76,8 +77,7 @@ proc cabDoor*(a:var Sculpture,m:Mount,s,u,w:float32,crew:static bool) =
     a.bar(mirror,nickel,-s*0.111,0,0.237,0.061,0.315,0.161,ry(s*18))
 
 func travel*(f:float32,side:RigSide,i:int):float32 =
-  let start=ports[i].float32+(if side==port:4'f32 else:0'f32)
-  phase(f,start,start+14)
+  lockerDrives[i].throwAt(boomFrame(f,side))
 
 # Clip a continuous livery band to each part in the closed pose.
 proc bandMesh*(x0,x1,y0,y1,slope,intercept,halfWidth:float32):Mesh =
@@ -169,11 +169,10 @@ proc bodywork*(a:var Sculpture,m:Mount,side:RigSide,l:Limb,f:float32) =
   let skid=m.child("runningBoard",moveBy(s*(1.88-1.252*stow),-0.326-0.165*stow,
     0.05+1.282*stow+0.15*pulse(f,78,87,98))*ry(s*(90-80*stow))*rz(s*9*stow))
   a.panel(skid,red,0,0,0,1.126,0.838,0.227)
-  a.bar(skid,paint,0,0.139,0.11,1.19,0.672,0.089)
+  a.panelPump(skid,s,f,stow)
   a.bar(skid,dark,0,-0.268,0.11,1.19,0.195,0.091)
   a.bar(skid,carbon,0,-0.35,0.148,1.194,0.044,0.086)
-  for j in 0..4:
-    a.bar(skid,carbon,0,-0.103+0.034*j.float32,0.157,0.886,0.017,0.015)
+  a.coolerCore(skid.child("sill",moveBy(0,-0.212,0.156)),service,0.812,0.08,0.024,pulse(f-4*s,88,101,151))
   a.bar(skid,amber,0,-0.272,0.16,0.146,0.035,0.021)
 # The flat front of a cab-over. Its daylight lamps sit in one black
 # reveal and the lower grille winds into the bumper before the lift.

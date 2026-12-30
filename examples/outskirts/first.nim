@@ -4,7 +4,7 @@ import ./essay
 import ./ridge
 import ./burn
 import ./bulletin
-import ./window
+import ./office
 when isMainModule:
   let args = commandLineParams()
   if args.len notin 8..9: quit "first {ridge|macro|essay|signal|window|burn} directory first end width spp workers slices [passes]",1

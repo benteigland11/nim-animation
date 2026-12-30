@@ -25,7 +25,7 @@ For cloth colliding with a thin moving part, run `./sculpt show snag` and see [C
 
 See [Directing a story beat](STORY.md) for named cues, camera cuts, volumetric lighting, particles and a shared wave field.
 
-Begin with a copy of [starter.nim](starter.nim). Give it a new filename and keep `import sculpt`. No scene registration, project edits or example imports are needed. Use Nim 2.2.10 on Linux with libembree4.so.4, FFmpeg with libx264, ffprobe and Bash.
+Begin with a copy of [starter.nim](starter.nim). Give it a new filename and keep `import sculpt`. No scene registration, project edits or example imports are needed. Use Nim 2.4.4 on Linux with libembree4.so.4, FFmpeg with libx264, ffprobe and Bash. Nim 2.4 rejects a closure that captures the variable of `for s in [-1, 1]` ("cannot be captured as it would violate memory safety"). Start the loop body with `let s = s`.
 
 From the checkout or extracted source archive root, run these commands with a fresh output path.
 
@@ -104,6 +104,60 @@ ffmpeg -framerate 24 -i "$out/film/%04d.ppm" -i "$out/rehearsal.wav" \
 
 The next extension is a handoff between moving performers. Keep the prop on one clock, check both hands through the transfer and use the same contact events across every camera.
 
+## Retime an action without moving its cues
+
+Start with `./sculpt show ramp-score` and `./sculpt test ramp-score`. In a development shot import `sculpt/actionscore`. Give the edit its output frame rate and each beat its duration in frames. A ramp takes the screen duration, source advance and easing length at each end, in that order.
+
+```nim
+import sculpt/actionscore
+type Lens = enum wide, close
+const
+  take = actionScore(24):
+    shot wide:
+      beat approach, 42
+      ramp miss, 96, 48, 18
+      beat landing, 84
+    shot close:
+      beat reaction, 36
+  plan = take.plan
+static:
+  doAssert take.miss.frame == 138
+  doAssert plan.shotRanges[0].past.frame == 222
+```
+
+Here the camera stays wide for all three beats. Change 96 to 120 to add a second at the miss. The landing keeps its source pose and the reaction begins 24 frames later. The ease must be positive, fit twice in the screen span and be shorter than the source span. Both tracks advance by the same amount during a ramp, preserving any earlier offset. Use an ordinary `beat` for independent linear advances or holds.
+
+* At every shutter sample, use `plan.actionAt(t)` for the angle and source and auxiliary ticks. Use `plan.sourceSeconds(t)` for an existing seconds-based trajectory.
+* For sound and particle triggers use `plan.actionCue(sourceTick)` once per event. This returns the first 48 kHz output sample that reaches the cue, including a repeated or skipped source tick. Use `screenSeconds` for cues authored in seconds. An out-of-take cue raises an error.
+* Use `plan.shotRanges` for half-open render jobs with a new history only when the angle changes. Export `plan.actionManifest` for the encoder and verifier. The manifest describes shot boundaries. For motion between them, sample the plan itself.
+
+See [Eighth Avenue's score](../crossing/sequence.nim) and [rehearsal commands](../crossing/README.md#hold-the-miss). The score changes presentation timing. Keep vehicle dynamics, load transfer and camera paths on the underlying performance clock.
+
+## Direct a chase and its surroundings
+
+Use the [Eighth Avenue stunt](../crossing/stunt.nim) as a development example. Give each system the right clock. A slow-motion edit stretches the audience's view of the action. It should not reduce the load that bends a spring or lifts a leaf.
+
+* **Overlapping mechanisms** — `./sculpt show drive-bank`. Import `sculpt/socketrail`. A constant `driveBank(1, 1.4, 0.5, [1'f32, 2, 1])` schedules three drives between one and 1.4 seconds. Each releases halfway through its predecessor's travel. The middle drive takes twice as long. Sample `bank.cascadeAt(seconds(t), 0, 90)` to drive three local angles. Each entry has a release and seat time for sound. Use the latest seat for the final lock, since a fast follower can finish first.
+* **Chassis and wheels** — `./sculpt show suspension`. Import `sculpt/suspension`. Feed `rideAt` a pure function from physical seconds to a `DriveState`. Attach `body` under the vehicle root. Place `axle` immediately underneath it on each wheel branch, before steering and spin. Apply touchdown compression once, in rig metres. Check the dressed tread and splitter against the road.
+* **Street debris** — `./sculpt show pass-wake`. Import `sculpt/passwake`. Record world positions with `tracePass` in strictly increasing physical seconds. Start a fresh trail after a time skip. Use `wakeAt` for one item or `scatterStrip` with a constant `wakePatch` for a street. Sample `tumbleAt` at each shutter time. Compare a high pass, a close pass and a stationary control.
+
+## Batch set dressing by finish
+
+Use `./sculpt show finish-batch` and `./sculpt test finish-batch`. Import `sculpt/finishbatch` alongside `sculpt/compose`. Supply an enum-indexed finish array so the compiler checks each material name. The two builder names are local to the block.
+
+```nim
+type Stock = enum post, cap
+let paint: array[Stock, Finish] = [brushedAluminum(), agedBrass()]
+let street = staticSet(art):
+  art = batchSet(paint, "rail", box, mountShape):
+    let knob = ball(1, 12, 6)
+    for i in 0..11:
+      box(post, i.float32, 0.5, 0, 0.08, 1, 0.08)
+      mountShape(cap, knob, moveBy(i.float32, 1, 0), 0.08, 0.05, 0.08)
+```
+
+This emits two meshes for 24 objects. Use `ex.art.placeSet(street)` in the live layer. Pass a rigid pose and three positive sizes separately so normals follow the inverse scale. Grouping preserves UVs and changes local coordinates to the set frame. Keep independently moving or selectable parts, curve geometry, varying data, strain attributes and part-local shaders separate. See [the avenue](../crossing/avenue.nim) for the larger example.
+
 ## Choose a render channel
 
 **Use fused Vulkan tracing for GPU renders on Linux.** Build with
@@ -154,7 +208,7 @@ Use `import sculpt/development` for device selection. Build with `-d:sculptDevel
 | `openRenderer(RenderDevice.gpu, "7900 XTX")` | Trace on the selected hardware. Reject known unsupported effects before tracing. This check does not guarantee matching pixels. |
 | `openRenderer(RenderDevice.gpuPreview, "7900 XTX")` | Allow approximations and report them. Older material callbacks run on CPU at pixel centers with vertex samples for secondary rays. |
 | `openRenderer(RenderDevice.gpuResident, "7900 XTX")` | Keep the acceleration tree and fitted skin samples on the card. Update geometry and shade projected eyes and paired fibres on the GPU. Skip the CPU centre-ray pass. |
-| `openRenderer(RenderDevice.gpuPipeline, "7900 XTX")` | Add shared HIP denoising, temporal stabilization and film on the GPU. Use one shutter sample. Add `.cinematic` for a 2× sensor. |
+| `openRenderer(RenderDevice.gpuPipeline, "7900 XTX")` | Add shared HIP denoising, temporal stabilization and film on the GPU. Shutter slices are added up on the card. Add `.cinematic` for a 2× sensor. |
 
 Keep the renderer open across the take. The same `usingRenderer` works on `finalRender()` and on `take(...)`. Both share the shot clock, shutter, linear processing and film controls. Use separate directories for each backend. A missing card or software GL device raises an error.
 
@@ -203,7 +257,7 @@ proc stage(t: Tick): Exposure =
 
 The block uses fixed world transforms and cannot capture local frame state. Treat the shared meshes as read-only. Each placement keeps the original part IDs and rejects name conflicts before adding anything. Keep simulations outside the block. The cast binds the neutral face's UV seams and triangle indices once per detail level. For a custom performer, save `let prepared = role.bindFaceLayout(levels)` and call `role.perform(pose, levels, layout=prepared.layout)` with the same performer and detail.
 
-For a resident take, use `RenderDevice.gpuResident` with `usingRenderer(renderer, hip=true)` in the example above. For incremental uploads use `RenderDevice.gpuPipeline`, or pass `pipeline=true` to `renderGpuFinal` for an edit. Use a fresh directory. The first exposure builds the tree from primitive bounds on the CPU, uploads triangle and strand indices, and bakes fitted skin into a triangular grid in rest coordinates. The GPU builds the world geometry. Changes to connectivity, baked skin inputs or sensor height rebuild the plan. Split jobs at cuts and keep one renderer alive across each shot.
+For a resident take, use `RenderDevice.gpuResident` with `usingRenderer(renderer, hip=true)` in the example above. For incremental uploads use `RenderDevice.gpuPipeline`, or pass `pipeline=true` to `renderGpuFinal` for an edit. Use a fresh directory. The first exposure builds the tree from primitive bounds on the CPU, uploads triangle and strand indices, and bakes fitted skin into a triangular grid in rest coordinates. The GPU builds the world geometry. With hardware rays, pieces that come, go or change connectivity send only themselves and whatever moves along behind them. Changes to sensor height rebuild the whole plan, and so does any change of connectivity with `-d:sculptGlOnly`. Split jobs at cuts and keep one renderer alive across each shot.
 
 On compatible frames the renderer compares geometry with independent snapshots, including in-place edits. It keeps stationary geometry, refreshes view-dependent materials when the eye moves and updates changed pieces. Movement still triggers a refit of the whole tree. Shared film buffers allow partial geometry uploads. With separate readback, camera guides reuse the staging slots and a refit needs a full upload.
 
@@ -252,6 +306,8 @@ For the hybrid and resident modes, use `finalRender().usingRenderer(renderer, hi
 
 Use the development build on Linux with a discrete Radeon, ROCm HIP, the OIDN HIP module and a driver supporting shared DMA-BUF allocations through GL_EXT_memory_object_fd. The pipeline checks that the selected model has a matching HIP device and verifies all four images before tracing. It stops on a failed import. Use the resident mode in a different folder if sharing is unavailable.
 
+A Linux distribution's OIDN package may lack the HIP module. Put the release in `build/oidn-2.5.1.x86_64.linux/lib` first in `LD_LIBRARY_PATH`. Do not switch to `hip=false, pipeline=false` to get past that error. That denoises on the CPU and took about 3.5 times as long on [Make a Wish](../make_a_wish/README.md). If the shell sets `HIP_VISIBLE_DEVICES=0`, reach the second card with `ROCR_VISIBLE_DEVICES=1 HIP_VISIBLE_DEVICES=0`.
+
 ```nim
 proc proof(shot: Composition) =
   let renderer = openRenderer(RenderDevice.gpuPipeline, "7900 XT")
@@ -263,7 +319,7 @@ proc proof(shot: Composition) =
     echo renderer.lastTiming
 ```
 
-For an edit use `movie.renderGpuFinal(dir, first, past, "7900 XT", preset, pipeline=true)`. This selects native delivery, includes HIP and records `gpuPipeline/ray-query-v2` on Linux or `gpuPipeline/transport-v5` with `-d:sculptGlOnly`. Multiple shutter slices and custom finish callbacks are rejected. Keep one stabilizer per shot. A cut, gap, reset, changed image size or different history owner starts fresh.
+For an edit use `movie.renderGpuFinal(dir, first, past, "7900 XT", preset, pipeline=true)`. This selects native delivery, includes HIP and records `gpuPipeline/ray-query-v2` on Linux or `gpuPipeline/transport-v5` with `-d:sculptGlOnly`. Shutter slices are added up on the card and `withOverlay` draws before bloom. Custom finish callbacks are rejected. Keep one stabilizer per shot. A cut, gap, reset, changed image size or different history owner starts fresh.
 
 **Frame export.** The built-in GPU pipeline automatically packs display-only
 PPM frames on the device during `renderFinal` and `renderGpuFinal`. Denoising,
@@ -657,9 +713,9 @@ In the café test, Hero preserved more individual curls and stubble than raising
 | Pipeline with `SCULPT_SPP=16` | 2304 × 960 | 16 | 16 | 6.54 |
 | Hero | 4608 × 1920 | 4 | 16 | 4.89 |
 
-These are [measured frame times](../../evidence/cafe-sensor.csv) for Tovin’s close-up on one Radeon RX 7900 XTX. Each run covered frames 121–126. The median excludes startup at frame 121 and includes posing and writing the frame. Hero took about 25% less time than native 16 on this shot. The default four-sample pipeline remained fastest. Use a short test on your own shot to estimate render time.
+These are measured frame times for Tovin’s close-up on one Radeon RX 7900 XTX. Each run covered frames 121–126. The median excludes startup at frame 121 and includes posing and writing the frame. Hero took about 25% less time than native 16 on this shot. The default four-sample pipeline remained fastest. Use a short test on your own shot to estimate render time.
 
-[Open the three crops at full size](../../evidence/cafe-sensor.png) · [Run the same comparison](../cafe/YOU_QUIT.md#gpu-render)
+Open the three crops at full size · [Run the same comparison](../cafe/YOU_QUIT.md#gpu-render)
 
 ### Set up a cinematic take
 

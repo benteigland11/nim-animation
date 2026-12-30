@@ -3,7 +3,7 @@ import std/math
 from sculpt/asset_craft import helicalSpringMesh, hexBoltMesh, braidedCableMesh
 from sculpt/asset_craft import machinedSleeveMesh, AssetCraftSpec
 import sculpt/industrial
-import ./[foundry,deployment]
+import ./[foundry,deployment,services]
 
 let
   opticRing=machinedSleeveMesh(AssetCraftSpec(flutes:28),0.062,0.083,0.033,0.002,0.0025)
@@ -147,6 +147,7 @@ proc faceRig*(a:var Sculpture,m:Mount,f:float32) =
     for i in 0..4:
       a.strip(fin,steel,0,0.037+0.037*i.float32,0.267,0.134,0.018,0.027,rz(s*9))
     a.fasten(fin,0,-0.085,0.28,0.8)
+    a.pumpRotor(fin.child("servo",moveBy(0,-0.105,0.297)),service,0.142,s*lock*173)
 
 proc thorax*(a:var Sculpture,m:Mount,p:Deployment,f:float32) =
   let u=p.lift

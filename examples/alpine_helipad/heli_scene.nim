@@ -444,10 +444,11 @@ proc buildCrewCloseupScene*(
   let vfxOn = enableVfx
   let crew = ensureCrewPerformance()
 
-  # Position camera on the crewman's left-front 3/4 side so his left arm & gloved rail grip,
-  # bent knees, grounded boots, right arm visor-shield, and aviation helmet read crystal-clear!
-  let focusPt = CrewRailPos + vec3(0.18'f32, 0.80'f32, 0.08'f32)
-  let eyePt = CrewRailPos + vec3(-0.75'f32, 1.05'f32, 2.38'f32)
+  # Position camera on the crewman's left-front 3/4 side framing his FULL crouched silhouette:
+  # white aviation helmet + Peltor headset + boom mic, left gloved rail grip, right visor shield,
+  # deeply bent knees, and both boots planted flat on concrete at y = 0.000 m!
+  let focusPt = CrewRailPos + vec3(0.22'f32, 0.68'f32, 0.12'f32)
+  let eyePt = CrewRailPos + vec3(-0.92'f32, 0.96'f32, 2.95'f32)
 
   result = composeScene("alpine_helipad_crew_closeup"):
     fx:

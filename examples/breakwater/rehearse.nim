@@ -4,7 +4,8 @@
 import std/[os,json]
 import sculpt/foley
 import ./loose_sand
-from ./deck import deckAt,tailDraw,railSeats,packSeat,ribLocks
+from ./deck import deckAt,tailDraw,railSeats,packSeat,ribLocks,edges
+from ./appliance import lockerDrives
 import ./[blocking,machine,lenses,banks,deployment,powerclock,carriages,sound_rig,fascia,hoist]
 
 let take=machine.machine.readRigid(paramStr(1))
@@ -44,7 +45,7 @@ for i in 0..<(duration div dt):
     let a=bank.foldAt(prior)
     for j,leaf in bank.foldAt(current):
       if a[j].progress<1 and leaf.progress>=1:
-        hit(evRatchet,if j==bank.count-1:0.71'f32 else:0.19'f32,at)
+        hit(evRatchet,if current>=1 and prior<1:0.71'f32 else:0.19'f32,at)
   let hz=48000'f32/dt.float32
   let foot=p.sides[starboard].foot
   let rolling=p.roadState.speed/approachRun.speed
@@ -97,6 +98,12 @@ for i in 0..<(duration div dt):
     if tailDraw.seats(aBoom,bBoom):hit(evRatchet,0.53,equipment.shutters[^1])
     for j,stroke in railSeats:
       if stroke.seats(aBoom,bBoom):hit(evSkinLock,0.55,equipment.trays[j+1])
+    for j,r in edges:
+      if r.seats(aBoom,bBoom):hit(evFinLock,0.29,equipment.spurs[j])
+    for j,r in lockerDrives:
+      if r.seats(aBoom,bBoom):
+        let carrier=[p.sides[side].fore,p.sides[side].thigh,p.sides[side].shin][j]
+        hit(evRatchet,0.47,carrier)
     for j,r in ribLocks:
       if r.seats(aBoom,bBoom):hit(evPinSeat,0.33+0.04*j.float32,equipment.shutters[j])
     if packSeat.seats(aBoom,bBoom):hit(evBuffer,0.93,equipment.trays[0])
@@ -130,7 +137,13 @@ for i in 0..<(duration div dt):
     let a=conversion(before,side)
     let b=conversion(f,side)
     let glass=p.cab*b.glass.pose
-    latch(shutter,screenPhase(prior,s),screenPhase(screen,s),glass)
+    # The big shutters also vent after the stride. Sample the same
+    # stroke as the fitted leaves and stop counting on the first seat
+    # so the spring rebound cannot trigger another train of clicks.
+    if crosses(drawSeat(s)):
+      hit(evSkinLock,0.65,glass)
+    elif f<drawSeat(s):
+      latch(shutter,shutterAt(prior,before,s),shutterAt(screen,f,s),glass)
     template snap(plan:PanelPeel,base:Pose,level:float32,id:BreakwaterRigContact) =
       if plan.stops(prior,screen):
         hit(id,level,base*plan.pivotAt(seconds(screen/24)).shift)

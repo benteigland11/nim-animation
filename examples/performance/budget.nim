@@ -125,8 +125,8 @@ func posture(who:Role,time:Tick,voice,answer:SpeechMotion):SpeechPosture =
 
 when autonomous:
   let sceneLines* = [
-    actorLine(professor,score.atMark("firstLine"),readings[0],dialogue[professor].track,dialogue[professor].levels),
-    actorLine(archivist,score.atMark("reply"),readings[1],dialogue[archivist].track,dialogue[archivist].levels)]
+    actorLine(professor,score.atMark("firstLine"),readings[0],dialogue[professor].track),
+    actorLine(archivist,score.atMark("reply"),readings[1],dialogue[archivist].track)]
 
   proc rehearseCast*(notes:openArray[tuple[actor:Role,note:DirectionNote]]=[]):array[Role,ActorPlan] =
     for who in Role:
@@ -166,7 +166,7 @@ proc blocking*(t:Tick,moving=true):array[Role,Blocking] =
           brace:sample.brace,swallow:sample.swallow)
         result=gaze.sightAt(site,marks(opposite),time).directLook(role,time,
           speech.face,response,pitchOffset=sample.pitch,bank=sample.bank,lean=sample.lean)
-        if moving:result=result.carrySpeech(sample.posture)
+        if moving:result=result.carrySpeech(sample)
       let stance=if moving:plan.playAt(int(t)).posture.stance else:Stance()
     else:
       when automatic:
@@ -183,7 +183,7 @@ proc blocking*(t:Tick,moving=true):array[Role,Blocking] =
         let blink=if her:blinkAt(a,1.82)+blinkAt(a,10.11)+blinkAt(a,14.02)
           else:blinkAt(a,0.73)+blinkAt(a,6.29)+blinkAt(a,float32(releaseAt+0.084))
         let breath=0.10+0.07*sin(a*2.12+index.float32)+p.breath
-        let face=when defined(performed):p.face else:p.face.shareAperture()
+        let face=when defined(proceduralVoices):p.face.shareAperture() else:p.face
         var e=face.accent(blink,(closeL,1'f32),(closeR,1'f32))
         e=e.accent(brace,(narrowL,0.19'f32),(narrowR,0.22'f32))
         let weight=if her:beat(0,0.75,5.45,6.1,a)+beat(9.63,11.06,13.28,14.82,a)

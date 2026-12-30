@@ -11,7 +11,6 @@
 ## - Faceted heat-blued steel Breguet hands + 5-knuckle machined brass hinge + stitched saddle-leather strap
 import std/[os, math, strutils, monotimes, times]
 import ../../src/sculpt/[environment, precision_craft, craft_materials]
-import ../../cg/modeling_moulding_profile_nim/src/moulding_profile_lib as mp
 from ../../src/sculpt/denoise import denoise
 
 # ---------------------------------------------------------------------------
@@ -252,182 +251,145 @@ proc addMarineChronometer*(art: var Sculpture, site: Mount, sec: float32,
                            dialMat, lidInnerMat, crystalMat, rubyMat: Finish) =
   ## Complete 1894 Paris Open-Heart Marine Pocket Chronometer (radius 4.3 cm).
   let rCase = 0.043'f32
-
-  # A. Heavy stepped turned lower brass case body (`y = 0.0 .. 0.016m`, TRUE deep cavity down to y=0.0077m!)
-  var caseSpec = mp.initMouldingSpec(0.001'f32, 0.0'f32)
-  mp.addSegment(caseSpec, mp.stepSeg(rCase - 0.008'f32))
-  mp.addSegment(caseSpec, mp.ovoloSeg(0.0065'f32, 0.0042'f32, 8))
-  mp.addSegment(caseSpec, mp.filletSeg(0.0022'f32))
-  mp.addSegment(caseSpec, mp.stepSeg(0.0015'f32))
-  mp.addSegment(caseSpec, mp.filletSeg(0.0078'f32))
-  mp.addSegment(caseSpec, mp.chamferSeg(-0.0022'f32, 0.0020'f32))
-  mp.addSegment(caseSpec, mp.stepSeg(-0.0040'f32))
-  mp.addSegment(caseSpec, mp.chamferSeg(0.0'f32, -0.0085'f32))
-  mp.addSegment(caseSpec, mp.stepSeg(-(rCase - 0.0062'f32)))
-  art.put(site, "case_lower", machinedTurnedMesh(buildProfile(caseSpec), sides = 64), brassMat)
-
-  # B. True 3D diamond-knurled coin-edge case band wrapping the waist (`y = 0.0055 .. 0.0135m`)!
-  let caseBand = diamondKnurlMesh(radius = rCase + 0.0010'f32, height = 0.0082'f32,
-                                  knurlDepth = 0.00085'f32, pitchCount = 44, rows = 4,
-                                  bevel = 0.0009'f32, bore = rCase - 0.0012'f32)
-  art.put(site, "case_knurl_band", caseBand, brassMat, moveBy(0'f32, 0.0054'f32, 0'f32))
-
-  # C. Stepped upper crystal bezel ring (`y = 0.0150 .. 0.0205m`)
-  var bezSpec = mp.initMouldingSpec(0.0362'f32, 0.0148'f32)
-  mp.addSegment(bezSpec, mp.stepSeg(0.0066'f32))
-  mp.addSegment(bezSpec, mp.ovoloSeg(-0.0020'f32, 0.0036'f32, 8))
-  mp.addSegment(bezSpec, mp.chamferSeg(-0.0036'f32, 0.0018'f32))
-  mp.addSegment(bezSpec, mp.stepSeg(-0.0010'f32))
-  mp.addSegment(bezSpec, mp.chamferSeg(0.0'f32, -0.0054'f32))
-  art.put(site, "upper_bezel", machinedTurnedMesh(buildProfile(bezSpec), sides = 64), brassMat)
-
-  # D. Recessed Movement Mainplate + Intermeshing Involute `spurRim` Gears + Ruby Jewels + Slotted Screws!
-  let plateY = 0.0082'f32
-  art.put(site, "mainplate", cylinderMesh(0.0360'f32, 0.0012'f32, sides = 48), satinBrass,
-          moveBy(0'f32, plateY, 0'f32))
-
-  # Three intermeshing 20-degree involute gears centered around the 6 o'clock open-heart window `(0, 0.012)`!
   let g1Angle = sec * 0.85'f32
   let g2Angle = -g1Angle * (28.0'f32 / 18.0'f32) + 0.14'f32
   let g3Angle = g1Angle * (28.0'f32 / 20.0'f32)
   let modM = 0.00048'f32
-  let gearMain = spurRim(teeth = 28, pitchModule = modM, bore = 0.0022'f32, thickness = 0.0016'f32)
-  let gearPinion = spurRim(teeth = 18, pitchModule = modM, bore = 0.0016'f32, thickness = 0.0018'f32)
-  let gearEscape = spurRim(teeth = 20, pitchModule = modM, bore = 0.0018'f32, thickness = 0.0015'f32)
-
-  # Pitch radii: r1 = 14*m = 0.00672, r2 = 9*m = 0.00432 -> center dist = 0.01104; r1+r3 = 24*m = 0.01152
   let gx1 = -0.0046'f32; let gz1 = 0.0122'f32
   let gx2 = gx1 + 0.01104'f32 * cos(-0.22'f32); let gz2 = gz1 + 0.01104'f32 * sin(-0.22'f32)
   let gx3 = gx1 - 0.01152'f32 * cos(0.75'f32); let gz3 = gz1 + 0.01152'f32 * sin(0.75'f32)
-  art.put(site, "gear_main", gearMain, satinBrass,
-          moveBy(gx1, plateY + 0.0017'f32, gz1) * pitch(radians(float32(PI) * 0.5'f32)) * roll(radians(g1Angle)))
-  art.put(site, "gear_pinion", gearPinion, polSteel,
-          moveBy(gx2, plateY + 0.0018'f32, gz2) * pitch(radians(float32(PI) * 0.5'f32)) * roll(radians(g2Angle)))
-  art.put(site, "gear_escape", gearEscape, satinBrass,
-          moveBy(gx3, plateY + 0.0016'f32, gz3) * pitch(radians(float32(PI) * 0.5'f32)) * roll(radians(g3Angle)))
-
-  # Sculpted arched brass balance cock bridge spanning across the open-heart aperture!
-  let bridgeM = blockMesh(vec3(0.0195'f32, 0.0011'f32, 0.0036'f32), metres(0.00035'f32), 2)
-  art.put(site, "balance_bridge", bridgeM, brassMat,
-          moveBy(0.0012'f32, plateY + 0.0034'f32, 0.0114'f32) * yaw(radians(-0.22'f32)))
-
-  # Translucent crimson ruby chaton bearings on both visible gear hubs + balance bridge!
-  art.addJewelBearing(site.child("ruby_hub1", moveBy(gx1, plateY + 0.0026'f32, gz1)),
-                      radius = 0.0022'f32, goldMat = brassMat, rubyMat = rubyMat, steelMat = polSteel)
-  art.addJewelBearing(site.child("ruby_hub2", moveBy(gx2, plateY + 0.0027'f32, gz2)),
-                      radius = 0.0018'f32, goldMat = brassMat, rubyMat = rubyMat, steelMat = polSteel)
-
-  # Miniature coiled steel hairspring tucked visibly around the balance jewel!
-  let hairSpring = helicalSpringMesh(coilRadius = 0.0044'f32, wireRadius = 0.00032'f32,
-                                     height = 0.0015'f32, turns = 3.5'f32, stepsPerTurn = 16, wireSides = 6)
-  art.put(site, "hairspring", hairSpring, bluedSteel, moveBy(gx1, plateY + 0.0022'f32, gz1))
-
-  # Precision heat-blued slotted watchmaker screws securing the bridge & mainplate!
   let watchScrew = slottedScrewMesh(headRadius = 0.00165'f32, headHeight = 0.00095'f32,
                                     slotWidth = 0.00042'f32, slotDepth = 0.00048'f32, dome = 0.40'f32)
-  for sIdx, sp in [(-0.0072'f32, 0.0132'f32, 0.65'f32), (0.0092'f32, 0.0094'f32, 2.15'f32),
-                   (0.0042'f32, 0.0185'f32, 1.32'f32), (-0.0025'f32, 0.0052'f32, 2.78'f32)]:
-    art.put(site, "mv_screw_" & $sIdx, watchScrew, bluedSteel,
-            moveBy(sp[0], plateY + 0.0038'f32, sp[1]) * yaw(radians(sp[2])))
 
-  # E. Kiln-Fired Ivory Enamel Dial with True Geometric Open-Heart Cutaway & Cairo Numerals!
-  let dialY = 0.0138'f32
-  let dialM = dialDiscWithWindowMesh(radius = 0.0365'f32, thickness = 0.0012'f32,
-                                     cutX = 0.0'f32, cutZ = 0.0120'f32, cutRadius = 0.0114'f32, sides = 64)
-  art.put(site, "enamel_dial", dialM, dialMat, moveBy(0'f32, dialY, 0'f32))
-  # Chamfered brass bezel frame encircling the open-heart cutaway window!
-  art.put(site, "open_heart_ring", torus(0.0115'f32, 0.00075'f32, sides = 40, slices = 10), brassMat,
-          moveBy(0'f32, dialY + 0.0012'f32, 0.0120'f32))
+  propAssembly(art, site):
+    # A–C. Turned brass case body, diamond-knurled waist band & stepped crystal bezel
+    lathe "case_lower", brassMat, start = (0.001, 0.0), sides = 64:
+      step rCase - 0.008; ovolo 0.0065, 0.0042, steps = 8; fillet 0.0022; step 0.0015
+      fillet 0.0078; chamfer -0.0022, 0.0020; step -0.0040; chamfer 0.0, -0.0085
+      step -(rCase - 0.0062)
 
-  # F. Faceted Heat-Blued Steel Breguet Hands set to classic horological 10:09!
-  let hourHand = watchHandMesh(length = 0.0195'f32, tailLength = 0.0055'f32, width = 0.0024'f32, thickness = 0.00055'f32, breguetMoon = true)
-  let minHand = watchHandMesh(length = 0.0295'f32, tailLength = 0.0072'f32, width = 0.0018'f32, thickness = 0.00050'f32, breguetMoon = true)
-  let secHand = watchHandMesh(length = 0.0320'f32, tailLength = 0.0090'f32, width = 0.00072'f32, thickness = 0.00035'f32, breguetMoon = false)
-  art.put(site, "hour_hand", hourHand, bluedSteel, moveBy(0'f32, dialY + 0.0020'f32, 0'f32) * yaw(radians(0.96'f32)))   # ~10 o'clock
-  art.put(site, "min_hand", minHand, bluedSteel, moveBy(0'f32, dialY + 0.0029'f32, 0'f32) * yaw(radians(-0.98'f32)))   # ~10 min
-  art.put(site, "sec_hand", secHand, brassMat, moveBy(0'f32, dialY + 0.0036'f32, 0'f32) * yaw(radians(-2.45'f32 - sec * 0.5'f32)))
-  art.put(site, "center_pinion", cylinderMesh(0.0024'f32, 0.0026'f32, sides = 24), brassMat, moveBy(0'f32, dialY + 0.0028'f32, 0'f32))
-  art.put(site, "center_cap", ball(0.0014'f32, 16, 10), bluedSteel, moveBy(0'f32, dialY + 0.0040'f32, 0'f32) * stretch(1'f32, 0.55'f32, 1'f32))
+    part "case_knurl_band",
+         diamondKnurlMesh(radius = rCase + 0.0010'f32, height = 0.0082'f32,
+                          knurlDepth = 0.00085'f32, pitchCount = 44, rows = 4,
+                          bevel = 0.0009'f32, bore = rCase - 0.0012'f32),
+         brassMat, moveBy(0'f32, 0.0054'f32, 0'f32)
 
-  # G. True Double-Sided Domed Optical Mineral Crystal (`refract = 0.96`, `ior = 1.52`)!
-  let crystal = domedCrystalMesh(radius = 0.0372'f32, edgeHeight = 0.0182'f32,
-                                 domeRise = 0.0052'f32, thickness = 0.0014'f32, sides = 64, rings = 16)
-  art.put(site, "domed_crystal", crystal, crystalMat)
+    lathe "upper_bezel", brassMat, start = (0.0362, 0.0148), sides = 64:
+      step 0.0066; ovolo -0.0020, 0.0036, steps = 8; chamfer -0.0036, 0.0018
+      step -0.0010; chamfer 0.0, -0.0054
 
-  # H. 12 o'clock Winding Stem: Brazed Collar + True 3D V-Threaded Neck + Diamond-Knurled Crown + Bow Ring!
-  let stemSite = site.child("winding_stem", moveBy(0'f32, 0.0102'f32, -(rCase - 0.001'f32)) * pitch(radians(-float32(PI) * 0.5'f32)))
-  art.put(stemSite, "brazed_collar", brazedCollarMesh(0.0044'f32, 0.0048'f32, 0.0038'f32, 32), brassMat)
-  art.put(stemSite, "threaded_neck", threadedShaftMesh(0.0045'f32, 0.0037'f32, 0.0078'f32, turns = 6.5'f32, sides = 36, leadBevel = 0.0008'f32),
-          brassMat, moveBy(0'f32, 0.0036'f32, 0'f32))
-  let crownKnurl = diamondKnurlMesh(radius = 0.0076'f32, height = 0.0062'f32, knurlDepth = 0.00095'f32,
-                                    pitchCount = 26, rows = 4, bevel = 0.0009'f32)
-  art.put(stemSite, "crown_knurl", crownKnurl, brassMat, moveBy(0'f32, 0.0108'f32, 0'f32))
-  art.put(stemSite, "crown_dome", ball(0.0058'f32, 24, 12), brassMat,
-          moveBy(0'f32, 0.0168'f32, 0'f32) * stretch(1'f32, 0.34'f32, 1'f32))
-  # Swinging oval brass bow ring looping around the winding neck (anchor for leather strap!)
-  art.put(stemSite, "bow_ring", torus(0.0112'f32, 0.00145'f32, sides = 36, slices = 10), brassMat,
-          moveBy(0'f32, 0.0150'f32, -0.002'f32) * pitch(radians(float32(PI) * 0.5'f32 + 0.16'f32)) * stretch(1.12'f32, 1.0'f32, 0.92'f32))
+    # Named sub-assembly sockets
+    socket "mainplate", moveBy(0'f32, 0.0082'f32, 0'f32)
+    socket "dial", moveBy(0'f32, 0.0138'f32, 0'f32)
+    socket "winding_stem", moveBy(0'f32, 0.0102'f32, -(rCase - 0.001'f32)) * pitch(radians(-float32(PI) * 0.5'f32))
+    socket "case_hinge", moveBy(-(rCase + 0.0018'f32), 0.0155'f32, 0'f32) * yaw(radians(float32(PI) * 0.5'f32))
 
-  # I. 5-Knuckle Machined Brass Hinge (9 o'clock / -X) + Swung-Open Heavy Engraved Hunter Lid!
-  let hingeSite = site.child("case_hinge", moveBy(-(rCase + 0.0018'f32), 0.0155'f32, 0'f32) * yaw(radians(float32(PI) * 0.5'f32)))
-  art.addKnuckleHinge(hingeSite, length = 0.022'f32, knuckleRadius = 0.0026'f32, knuckles = 5,
-                      pinRadius = 0.0012'f32, brassMat = brassMat, steelMat = bluedSteel)
+    # D. Recessed Movement Mainplate, Involute Gears, Ruby Jewels, Hairspring & Screws
+    at "mainplate":
+      part "plate", cylinderMesh(0.0360'f32, 0.0012'f32, sides = 48), satinBrass
+      part "gear_main", spurRim(teeth = 28, pitchModule = modM, bore = 0.0022'f32, thickness = 0.0016'f32), satinBrass,
+           moveBy(gx1, 0.0017'f32, gz1) * pitch(radians(float32(PI) * 0.5'f32)) * roll(radians(g1Angle))
+      part "gear_pinion", spurRim(teeth = 18, pitchModule = modM, bore = 0.0016'f32, thickness = 0.0018'f32), polSteel,
+           moveBy(gx2, 0.0018'f32, gz2) * pitch(radians(float32(PI) * 0.5'f32)) * roll(radians(g2Angle))
+      part "gear_escape", spurRim(teeth = 20, pitchModule = modM, bore = 0.0018'f32, thickness = 0.0015'f32), satinBrass,
+           moveBy(gx3, 0.0016'f32, gz3) * pitch(radians(float32(PI) * 0.5'f32)) * roll(radians(g3Angle))
+      part "balance_bridge", blockMesh(vec3(0.0195'f32, 0.0011'f32, 0.0036'f32), metres(0.00035'f32), 2), brassMat,
+           moveBy(0.0012'f32, 0.0034'f32, 0.0114'f32) * yaw(radians(-0.22'f32))
+      emit "ruby_hub1", moveBy(gx1, 0.0026'f32, gz1):
+        art.addJewelBearing(mount, radius = 0.0022'f32, goldMat = brassMat, rubyMat = rubyMat, steelMat = polSteel)
+      emit "ruby_hub2", moveBy(gx2, 0.0027'f32, gz2):
+        art.addJewelBearing(mount, radius = 0.0018'f32, goldMat = brassMat, rubyMat = rubyMat, steelMat = polSteel)
+      part "hairspring",
+           helicalSpringMesh(coilRadius = 0.0044'f32, wireRadius = 0.00032'f32,
+                             height = 0.0015'f32, turns = 3.5'f32, stepsPerTurn = 16, wireSides = 6),
+           bluedSteel, moveBy(gx1, 0.0022'f32, gz1)
+      emit:
+        for sIdx, sp in [(-0.0072'f32, 0.0132'f32, 0.65'f32), (0.0092'f32, 0.0094'f32, 2.15'f32),
+                         (0.0042'f32, 0.0185'f32, 1.32'f32), (-0.0025'f32, 0.0052'f32, 2.78'f32)]:
+          art.put(mount, "mv_screw_" & $sIdx, watchScrew, bluedSteel,
+                  moveBy(sp[0], 0.0038'f32, sp[1]) * yaw(radians(sp[2])))
 
-  # Swung-open domed brass hunter lid (opened 108 deg around the 9 o'clock hinge pin!)
-  let lidPivot = site.child("hunter_lid_pivot",
-                            moveBy(-(rCase + 0.0018'f32), 0.0155'f32, 0'f32) * roll(radians(1.88'f32)))
-  let lidCenter = lidPivot.child("lid_body", moveBy(rCase + 0.0018'f32, 0'f32, 0'f32))
-  var lidSpec = mp.initMouldingSpec(0.001'f32, 0.0042'f32)
-  mp.addSegment(lidSpec, mp.stepSeg(0.0365'f32))
-  mp.addSegment(lidSpec, mp.ovoloSeg(0.0062'f32, -0.0042'f32, 10))
-  mp.addSegment(lidSpec, mp.stepSeg(-0.0038'f32))
-  mp.addSegment(lidSpec, mp.filletSeg(0.0026'f32))
-  mp.addSegment(lidSpec, mp.stepSeg(-0.0379'f32))
-  art.put(lidCenter, "lid_shell", machinedTurnedMesh(buildProfile(lidSpec), sides = 64), brassMat)
-  # Cairo-engraved guilloche brass inner lid medallion facing the viewer!
-  let innerDisc = dialDiscWithWindowMesh(radius = 0.0360'f32, thickness = 0.0008'f32, cutRadius = 0.0'f32, sides = 56)
-  art.put(lidCenter, "lid_engraved_medallion", innerDisc, lidInnerMat,
-          moveBy(0'f32, 0.0024'f32, 0'f32) * pitch(radians(float32(PI))))
+    # E–F. Enamel Open-Heart Dial & Heat-Blued Breguet Hands
+    at "dial":
+      part "enamel_dial",
+           dialDiscWithWindowMesh(radius = 0.0365'f32, thickness = 0.0012'f32,
+                                  cutX = 0.0'f32, cutZ = 0.0120'f32, cutRadius = 0.0114'f32, sides = 64),
+           dialMat
+      part "open_heart_ring", torus(0.0115'f32, 0.00075'f32, sides = 40, slices = 10), brassMat,
+           moveBy(0'f32, 0.0012'f32, 0.0120'f32)
+      part "hour_hand", watchHandMesh(length = 0.0195'f32, tailLength = 0.0055'f32, width = 0.0024'f32, thickness = 0.00055'f32, breguetMoon = true),
+           bluedSteel, moveBy(0'f32, 0.0020'f32, 0'f32) * yaw(radians(0.96'f32))
+      part "min_hand", watchHandMesh(length = 0.0295'f32, tailLength = 0.0072'f32, width = 0.0018'f32, thickness = 0.00050'f32, breguetMoon = true),
+           bluedSteel, moveBy(0'f32, 0.0029'f32, 0'f32) * yaw(radians(-0.98'f32))
+      part "sec_hand", watchHandMesh(length = 0.0320'f32, tailLength = 0.0090'f32, width = 0.00072'f32, thickness = 0.00035'f32, breguetMoon = false),
+           brassMat, moveBy(0'f32, 0.0036'f32, 0'f32) * yaw(radians(-2.45'f32 - sec * 0.5'f32))
+      part "center_pinion", cylinderMesh(0.0024'f32, 0.0026'f32, sides = 24), brassMat, moveBy(0'f32, 0.0028'f32, 0'f32)
+      part "center_cap", ball(0.0014'f32, 16, 10), bluedSteel, moveBy(0'f32, 0.0040'f32, 0'f32) * stretch(1'f32, 0.55'f32, 1'f32)
+
+    # G. Double-Sided Domed Optical Mineral Crystal
+    part "domed_crystal",
+         domedCrystalMesh(radius = 0.0372'f32, edgeHeight = 0.0182'f32,
+                          domeRise = 0.0052'f32, thickness = 0.0014'f32, sides = 64, rings = 16),
+         crystalMat
+
+    # H. 12 o'clock Winding Stem Stack: Brazed Collar -> Threaded Neck -> Knurled Crown -> Dome & Bow Ring
+    at "winding_stem":
+      stack "stem":
+        part "brazed_collar", brazedCollarMesh(0.0044'f32, 0.0048'f32, 0.0038'f32, 32), brassMat, advance = 0.0036
+        part "threaded_neck",
+             threadedShaftMesh(0.0045'f32, 0.0037'f32, 0.0078'f32, turns = 6.5'f32, sides = 36, leadBevel = 0.0008'f32),
+             brassMat, advance = 0.0072
+        part "crown_knurl",
+             diamondKnurlMesh(radius = 0.0076'f32, height = 0.0062'f32, knurlDepth = 0.00095'f32,
+                              pitchCount = 26, rows = 4, bevel = 0.0009'f32),
+             brassMat, advance = 0.0060
+        part "crown_dome", ball(0.0058'f32, 24, 12), brassMat, stretch(1'f32, 0.34'f32, 1'f32)
+      part "bow_ring", torus(0.0112'f32, 0.00145'f32, sides = 36, slices = 10), brassMat,
+           moveBy(0'f32, 0.0150'f32, -0.002'f32) * pitch(radians(float32(PI) * 0.5'f32 + 0.16'f32)) * stretch(1.12'f32, 1.0'f32, 0.92'f32)
+
+    # I. 5-Knuckle Machined Brass Hinge & Swung-Open Hunter Lid Pivot (108 deg)
+    at "case_hinge":
+      emit:
+        art.addKnuckleHinge(mount, length = 0.022'f32, knuckleRadius = 0.0026'f32, knuckles = 5,
+                            pinRadius = 0.0012'f32, brassMat = brassMat, steelMat = bluedSteel)
+
+    pivot "hunter_lid", origin = vec3(-(rCase + 0.0018'f32), 0.0155'f32, 0'f32), roll = 1.88:
+      group "lid_body", moveBy(0'f32, 0.0155'f32, 0'f32):
+        lathe "lid_shell", brassMat, start = (0.001, 0.0042), sides = 64:
+          step 0.0365; ovolo 0.0062, -0.0042, steps = 10; step -0.0038; fillet 0.0026; step -0.0379
+        part "lid_engraved_medallion",
+             dialDiscWithWindowMesh(radius = 0.0360'f32, thickness = 0.0008'f32, cutRadius = 0.0'f32, sides = 56),
+             lidInnerMat, moveBy(0'f32, 0.0024'f32, 0'f32) * pitch(radians(float32(PI)))
 
 proc addWatchmakerLoupe*(art: var Sculpture, site: Mount,
                          brassMat, steelMat, lensMat: Finish) =
-  ## Watchmaker's antique brass & optical-glass magnifying loupe (base radius 2.2cm, height 3.1cm):
-  ## - Stepped flared brass eyecup body (`machinedTurnedMesh`)
-  ## - Dense 3D diamond-knurled optical focus barrel (`diamondKnurlMesh`)
-  ## - Exposed 3D helical V-threaded brass retaining ring (`threadedShaftMesh`)
-  ## - Thick double-sided bi-convex crown glass lens (`biConvexLensMesh`) magnifying the walnut desk!
-  var cupSpec = mp.initMouldingSpec(0.0152'f32, 0.0'f32)
-  mp.addSegment(cupSpec, mp.stepSeg(0.0076'f32))
-  mp.addSegment(cupSpec, mp.ovoloSeg(-0.0015'f32, 0.0035'f32, 8))
-  mp.addSegment(cupSpec, mp.cavettoSeg(-0.0038'f32, 0.0125'f32, 10))
-  mp.addSegment(cupSpec, mp.stepSeg(0.0012'f32))
-  mp.addSegment(cupSpec, mp.filletSeg(0.0025'f32))
-  mp.addSegment(cupSpec, mp.stepSeg(-0.0035'f32))
-  mp.addSegment(cupSpec, mp.chamferSeg(0.0'f32, -0.0185'f32))
-  art.put(site, "loupe_eyecup", machinedTurnedMesh(buildProfile(cupSpec), sides = 56), brassMat)
-
-  # Dense 3D diamond-knurled optical lens barrel (`y = 0.0175 .. 0.0275m`)
-  let barrel = diamondKnurlMesh(radius = 0.0192'f32, height = 0.0102'f32, knurlDepth = 0.00095'f32,
-                                pitchCount = 36, rows = 5, bevel = 0.0010'f32, bore = 0.0156'f32)
-  art.put(site, "loupe_knurl_barrel", barrel, brassMat, moveBy(0'f32, 0.0175'f32, 0'f32))
-
-  # Exposed 3D helical V-threaded optical retaining ring (`y = 0.0274 .. 0.0320m`)
+  ## Watchmaker's antique brass & optical-glass magnifying loupe (base radius 2.2cm, height 3.1cm).
   let threadRing = threadedShaftMesh(0.0178'f32, 0.0169'f32, 0.0046'f32, turns = 4.5'f32, sides = 48, leadBevel = 0.0005'f32)
-  # Wait: hollow bore retaining collar + exterior ring using machinedSleeve + thin threaded flange lip!
-  art.put(site, "loupe_top_bezel", machinedSleeveMesh(AssetCraftSpec(flutes: 0), 0.0148'f32, 0.0184'f32, 0.0044'f32, 0.0008'f32, 0.0'f32),
-          brassMat, moveBy(0'f32, 0.0274'f32, 0'f32))
-  # Precision slotted locking screws around the upper flange
-  art.addScrewRing(site.child("loupe_screws", moveBy(0, 0, 0)), ringRadius = 0.0168'f32, yPos = 0.0316'f32,
-                   count = 4, headRadius = 0.0012'f32, headHeight = 0.0007'f32, finish = steelMat, seed = 77'u32)
+  propAssembly(art, site):
+    lathe "loupe_eyecup", brassMat, start = (0.0152, 0.0), sides = 56:
+      step 0.0076; ovolo -0.0015, 0.0035, steps = 8; cavetto -0.0038, 0.0125, steps = 10
+      step 0.0012; fillet 0.0025; step -0.0035; chamfer 0.0, -0.0185
 
-  # Thick double-sided bi-convex optical magnifying lens seated cleanly at `y = 0.0268m`!
-  let lensM = biConvexLensMesh(radius = 0.0152'f32, centerThickness = 0.0068'f32,
-                               edgeThickness = 0.0020'f32, sides = 56, rings = 14)
-  art.put(site, "loupe_glass_lens", lensM, lensMat, moveBy(0'f32, 0.0268'f32, 0'f32))
+    part "loupe_knurl_barrel",
+         diamondKnurlMesh(radius = 0.0192'f32, height = 0.0102'f32, knurlDepth = 0.00095'f32,
+                          pitchCount = 36, rows = 5, bevel = 0.0010'f32, bore = 0.0156'f32),
+         brassMat, moveBy(0'f32, 0.0175'f32, 0'f32)
 
-  # Extra loose brass threaded lens cap ring resting beside the loupe so its 3D V-threads glint!
-  art.put(site, "spare_threaded_plug", threadRing, brassMat,
-          moveBy(0.032'f32, 0.0046'f32, 0.022'f32) * pitch(radians(0.18'f32)))
+    part "loupe_top_bezel",
+         machinedSleeveMesh(AssetCraftSpec(flutes: 0), 0.0148'f32, 0.0184'f32, 0.0044'f32, 0.0008'f32, 0.0'f32),
+         brassMat, moveBy(0'f32, 0.0274'f32, 0'f32)
+
+    emit "loupe_screws":
+      art.addScrewRing(mount, ringRadius = 0.0168'f32, yPos = 0.0316'f32,
+                       count = 4, headRadius = 0.0012'f32, headHeight = 0.0007'f32, finish = steelMat, seed = 77'u32)
+
+    part "loupe_glass_lens",
+         biConvexLensMesh(radius = 0.0152'f32, centerThickness = 0.0068'f32,
+                          edgeThickness = 0.0020'f32, sides = 56, rings = 14),
+         lensMat, moveBy(0'f32, 0.0268'f32, 0'f32)
+
+    part "spare_threaded_plug", threadRing, brassMat,
+         moveBy(0.032'f32, 0.0046'f32, 0.022'f32) * pitch(radians(0.18'f32))
 
 # ---------------------------------------------------------------------------
 # 4. Studio Environment Declaration (`chronometerStudio`)

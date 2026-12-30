@@ -111,13 +111,8 @@ proc loadLines():seq[ActorLine[Seat]] =
     let duration=recordings[i].samples
     let audio=readDelivery(readFile(folder/"voices"/($i & ".wav")),who==Corin,duration)
     var cues:seq[Phone]
-    var levels:seq[float32]
     for p in row["phones"]:cues.add (p[0].getInt,p[1].getStr)
-    cues=cues.fitWords(recordings[i].windows,duration)
-    for x in row["levels"]:levels.add x.getFloat.float32
-    let track=when defined(sculptDevelopment):expressiveSpeech(cues,duration)
-              else:speechTrack(cues,duration)
-    result.add actorLine(who,recordings[i].start,audio,track,levels)
+    result.add actorLine(who,recordings[i].start,audio,cues,recordings[i].windows)
 const boothActing = defined(sculptDevelopment) and defined(quitCameraPlan) and not defined(quitTell)
 when boothActing:
   import ../outskirts/profiles
@@ -187,12 +182,11 @@ proc castAt(art:var Sculpture,t:Tick,frame:Angle,marksOnly=false):EyeMarks =
     let hurt=performance[Action.hurt].float32
     let smile=performance[Action.smile]
     let throat=performance[Action.clearThroat].float32
-    let open=min(1'f32,p.speech.face[partLips]*6)*p.speech.voice
-    let f=p.speech.face.laughing(puff)
+    let reading=p.laughing(puff)
+    let f=reading.speech.face
       .accent(throat,(partLips,0.19'f32),(narrowR,0.4'f32),(narrowL,0.45'f32))
       .accent(press,(downL,0.61'f32),(downR,0.49'f32),(narrowL,0.23'f32))
       .accent(hurt,(innerL,0.54'f32),(innerR,0.46'f32),(narrowR,0.21'f32),(corners,-0.13'f32))
-      .accent(open,(partLips,0.085'f32),(lowerLipDown,0.05'f32))
       .accent(tease,(outerL,0.55'f32),(narrowR,0.26'f32),(corners,0.16'f32))
       .accent(caught,(wideL,0.58'f32),(wideR,0.50'f32),(innerR,0.44'f32),(outerR,0.25'f32))
       .accent(smile,(corners,0.64'f32),(narrowR,0.25'f32),(narrowL,0.22'f32))
@@ -207,10 +201,9 @@ proc castAt(art:var Sculpture,t:Tick,frame:Angle,marksOnly=false):EyeMarks =
       let twist=0.062*sin(s*1.58)
     let change=looks[who].sightAt(sites[who],targets,t,follow=0.75)
     let shift=if who==Tovin:0.025*press-0.016*caught-0.013*hurt else:0.012*tease
-    let delivery=when defined(sculptDevelopment):p else:p.posture
     poses[who]=change.directLook(roles[who],t,f,r,bank=p.bank+side*(0.086*tease-0.073*caught+0.084*smile-0.06*hurt)+sway,
       pitchOffset=p.pitch+0.015*tease-0.048*caught-0.015*smile+0.009*hurt+bob,
-      yawOffset=sway,lean=p.lean+shift,pitchShare=0.16).carrySpeech(delivery,nodShare=0.47).mouthCorners(tease*0.32+smile*0.20,smile*0.28)
+      yawOffset=sway,lean=p.lean+shift,pitchShare=0.16).carrySpeech(reading,nodShare=0.47).mouthCorners(tease*0.32+smile*0.20,smile*0.28)
     stances[who]=p.posture.stance.laughing(puff).bodyAccent(tease,Stance(shoulders:[shoulderPose(0.070,0.032),shoulderPose(0.042,0.016)]))
     stances[who].bank+=sway
     stances[who].turn+=side*(0.085*tease+twist)

@@ -48,10 +48,8 @@ proc loadLines():seq[ActorLine[Seat]] =
     let duration=row["samples"].getInt
     let audio=readDelivery(readFile(scriptDir/"voices"/($i & ".wav")),who==left,duration)
     var cues:seq[Phone]
-    var levels:seq[float32]
     for p in row["phones"]:cues.add (p[0].getInt,p[1].getStr)
-    for x in row["levels"]:levels.add x.getFloat.float32
-    result.add actorLine(who,row["start"].getInt,audio,speechTrack(cues,duration),levels)
+    result.add actorLine(who,row["start"].getInt,audio,speechTrack(cues,duration))
 let plans=block:
   let lines=loadLines()
   var a:array[Seat,ActorPlan]
@@ -80,8 +78,7 @@ proc castAt(art:var Sculpture,t:Tick,frame:Angle) =
       of middle:beat(66.9,67.8,69.6,70.7,s)+ease(72.6,75.2,s)
       of left:beat(13.8,15.0,16.8,18.2,s)+ease(70.8,72.6,s)
       of right:beat(14.5,15.8,17.4,19.0,s)+ease(73.4,75.4,s)
-    let open=min(1'f32,p.speech.face[partLips]*6)*p.speech.voice
-    let f=p.speech.face.accent(open,(partLips,0.085'f32),(lowerLipDown,0.05'f32))
+    let f=p.speech.face
       .accent(tease,(outerL,0.62'f32),(narrowR,0.26'f32),(corners,0.24'f32))
       .accent(caught,(wideL,0.58'f32),(wideR,0.50'f32),(innerR,0.44'f32),(outerR,0.25'f32))
       .accent(smile,(corners,0.64'f32),(narrowR,0.25'f32),(narrowL,0.22'f32))
@@ -91,7 +88,7 @@ proc castAt(art:var Sculpture,t:Tick,frame:Angle) =
     let shift=if who==middle:0.028*beat(41.6,43.0,50.5,53.0,s)-0.030*caught else:0.012*tease
     poses[who]=change.directLook(roles[who],t,f,r,bank=p.bank+side*(0.115*tease-0.115*caught+0.075*smile)+sway,
       pitchOffset=p.pitch+0.040*tease-0.072*caught+0.042*smile+0.013*cos(s*2.48),
-      yawOffset=sway,lean=p.lean+shift).carrySpeech(p.posture).mouthCorners(tease*0.32+smile*0.20,smile*0.28)
+      yawOffset=sway,lean=p.lean+shift).carrySpeech(p).mouthCorners(tease*0.32+smile*0.20,smile*0.28)
     stances[who]=p.posture.stance.bodyAccent(tease,Stance(shoulders:[shoulderPose(0.070,0.032),shoulderPose(0.042,0.016)]))
     stances[who].bank+=sway
     stances[who].turn+=side*(0.085*tease+0.062*sin(s*1.58))

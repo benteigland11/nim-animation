@@ -47,6 +47,11 @@ def atom(x, start, end, speed):
     return dsp.apply_edge_fades(np.stack([z, z]), 6, 38)[0]
 
 
+def dry_chuckle():
+    dry = select(source(2.1).mean(axis=0)[:int(.95*sr)], 92, 11400)
+    return dsp.apply_edge_fades(np.stack([dry,dry]),7,155)[0]
+
+
 def render(work, waltz=False):
     sheet = json.loads((work / "events.json").read_text())
     n = sheet["samples"]
@@ -108,8 +113,8 @@ def render(work, waltz=False):
                   lambda v: min(v,2)**1.4, travel=True)
 
     laugh = Stage(sheet)
-    dry = select(source(2.1).mean(axis=0)[:int(.95*sr)], 92, 11400)
-    dry = dsp.apply_edge_fades(np.stack([dry,dry]),7,155)[0]
+    stem = work / "chuckle.wav"
+    dry = read(stem)[0] if stem.exists() else dry_chuckle()
     laugh.impacts("chuckle",lambda e,i: dry*1.46,
                   reflections=[(.52,.19,.145),(.96,-.22,.081)])
     # Keep the landing cues for review. Mute the whole shoe bus in the
@@ -144,5 +149,9 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
     parser.add_argument("--waltz", action="store_true", help="Mix the continuous take with its chamber score")
+    parser.add_argument("--prepare-chuckle", action="store_true", help="Print the dry mono cue for Nim and the final dub")
     args = parser.parse_args()
-    render(args.work, args.waltz)
+    if args.prepare_chuckle:
+        sf.write(args.work / "chuckle.wav", dry_chuckle(), sr, subtype="PCM_16")
+    else:
+        render(args.work, args.waltz)

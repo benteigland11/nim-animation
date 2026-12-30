@@ -70,10 +70,11 @@ atom('hydraulic_motor_bed',13.12,.12,.69,(.56,.04),.48,.65)
 atom('chain_drive_idle_bed',14.39,.079,.71,(-.31,.32),.58,.65)
 atom('chain_drive_rev',13.41,.17,.94,(.29,.05),.11,.38)
 # Four fingers close in sequence. No collision impact at the apex.
-for i in range(4):
-    atom('ratchet_wrench_'+str(i+1),15.03+.052*i,.15,.96+.07*i,.06*i)
-atom('latch_slam_tight',15.31,.39,.73,.09)
-atom('pneumatic_burst_3',15.45,.22,.81,(0,.59))
+for i, stroke in enumerate(edit['fingers']):
+    atom('ratchet_wrench_'+str(i%4+1),stroke['release'],.15,.96+.07*i,.06*i)
+locked=max(stroke['seat'] for stroke in edit['fingers'])
+atom('latch_slam_tight',locked,.39,.73,.09)
+atom('pneumatic_burst_3',locked+.06,.22,.81,(0,.59))
 put(gt,15.47,.52,begin=4.62,end=8.13,pan=(.05,.29),edge=.29,tail=.55)
 atom('hydraulic_clunk_1',17.49,.53,.74,.18)
 atom('heavy_lock_impact',17.51,.46,.87,.36)

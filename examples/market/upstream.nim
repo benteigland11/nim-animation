@@ -101,6 +101,7 @@ proc audit(folder:string) =
         # both end strips. The separate hand check retains the full margin.
         actor=actorSite.gaps(mesh,camera.eye,padding=0.002)
         for edge in [0'f32,1'f32]:
+          let edge=edge # closures need their own copy
           let endStrip=patch(1,across,proc(u,v:float32):Point[Local]=
             scarf.sheet.pointAt(state,abs(edge-u/along.float32),v))
           actor[1]=min(actor[1],actorSite.gaps(endStrip,camera.eye)[1])

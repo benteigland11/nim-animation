@@ -18,6 +18,7 @@ import ../../cg/universal_transform_acoustics_nim/src/transform_acoustics_lib as
 when defined(gtRace):
   import std/algorithm
   import ./timing
+  from ./transmission import fins
   from sculpt/compose import Tick
   from ./circuit import engineDistance, drive
   from sculpt/landinggear import bottomOutAt
@@ -226,7 +227,7 @@ func buildFordGtPerformance(): DrivePerformance =
     result.appendSegment(1.25, 850.0,  0.07, 1, false, false)
     result.appendSegment(1.48, 800.0,  0.03, 0, false, false)
 
-func addEatonSuperchargerWhine(pcm: var engine_acoustics_lib.StereoPcm, perf: DrivePerformance,
+func addEatonSuperchargerWhine*(pcm: var engine_acoustics_lib.StereoPcm, perf: DrivePerformance,
                                seed: uint64 = 0x5400F04D'u64) =
   ## Physically models the Ford GT's 2.3L Eaton/Lysholm twin-screw supercharger helical rotor whine:
   ## RPM-locked rotor lobe orders + boost-pressure air compression shear + slight mechanical jitter.
@@ -512,7 +513,7 @@ proc buildChoreographySheet(engineDist: seq[tuple[t, load, pan, distM: float64]]
     impacts.addImpact(evBrakeSquat,bottom-cueOffset,1.19,-0.10,2.6)
     for j in [0,2,3,6]:
       let side=if j mod 3==0: -1.0 else:1.0
-      let seat=finStart+finOpen+finHold+finReturn+j.float64*finStagger+side*finOffset
+      let seat=fins.inward[j].seat.float64+side*finOffset
       impacts.addImpact(evLatchLock,seat-cueOffset,0.32,side*0.41,3.8)
     for j in [1,4,7]:
       impacts.addImpact(evLatchLock,grilleSeat+j.float64*grilleStagger-cueOffset,0.28,0,2.3)

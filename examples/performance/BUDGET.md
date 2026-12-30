@@ -1,6 +1,6 @@
 # Building a Budget
 
-A continuous 15 seconds from *The Unasked*, using lines 215 and 218 of [the V3 screenplay](../../story/17_the_unasked_v3_final.fountain). Vale and Corin are at the circulation counter. The news bulletin is off screen. Corin looks up from the drawer as Vale speaks. He turns toward her during a pause. Corin takes a breath during the end of Vale’s line. After she says “Edrin,” he starts to reply, then stops. The camera returns to her for “budget.” The file drawer breaks loose. They look back up.
+A continuous 15 seconds from *The Unasked*, using lines 215 and 218 of the V3 screenplay. Vale and Corin are at the circulation counter. The news bulletin is off screen. Corin looks up from the drawer as Vale speaks. He turns toward her during a pause. Corin takes a breath during the end of Vale’s line. After she says “Edrin,” he starts to reply, then stops. The camera returns to her for “budget.” The file drawer breaks loose. They look back up.
 
 ## Render
 
@@ -136,9 +136,7 @@ At each time sample, supply an array of world positions indexed by Mark. Call `s
 | 264–331 | Screwdriver, release and drawer closing |
 | 332–359 | Both return to eye contact |
 
-To isolate mouth motion, build a second stage with `nim c -d:release -d:performed -d:literalMouth -o:library/control examples/performance/budget.nim`. Render frames 146 through 189 with both binaries at the same settings and use the same sound starting at sample 292000. Only the six mouth controls switch to the previous interpolation during speech.
-
-The delivery test measures the sum of absolute second differences of normalized jaw opening sampled at 200 Hz. The values went from 1.433 to 0.653 for Vale and 1.175 to 0.527 for Corin. All eight bilabial onsets have zero jaw opening in the control signal. These are motion checks. They do not establish intelligibility, perceived realism or visible lip contact at every 24 fps shutter sample.
+Speech uses the same detailed articulation in rehearsals and recorded performances. Run `./sculpt test speech-sync` for recorded pauses and brief closures. Run `./sculpt test delivery` to check jaw motion, both actors’ bilabial onsets and voice timing across cuts. For a visual check, compare the mouths in fixed close-ups against the dry voice waveform.
 
 The drawer has separate close-up hand rigs with measured contact and its own camera coordinates. It shares timing with the room. This does not establish a continuous shoulder-to-hand solve. The short edit omits Corin blowing dust out of the runners. The scene has room tone, reflections and contact sounds, with no score.
 

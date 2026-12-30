@@ -14,7 +14,6 @@
 import std/math
 import ../../src/sculpt/environment
 import ../../src/sculpt/[terrain, asset_craft, craft_materials]
-import ../../cg/modeling_moulding_profile_nim/src/moulding_profile_lib as mp
 export environment, terrain
 
 # ---------------------------------------------------------------------------
@@ -365,36 +364,6 @@ proc addFremenThumperStatic*(art: var Sculpture, parent: Mount, pos: Vec3,
                              steelMat, brassMat: Finish) =
   let spec = fremenThumperCraft()
   let m = parent.child("fremenThumperBase", moveBy(pos[0], pos[1] - 0.025'f32, pos[2]) * roll(radians(-0.07'f32)))
-
-  var bodySpec = mp.initMouldingSpec(0.002'f32, -0.26'f32)
-  mp.addSegment(bodySpec, mp.stepSeg(0.022'f32))
-  mp.addSegment(bodySpec, mp.chamferSeg(0.026'f32, 0.24'f32))
-  mp.addSegment(bodySpec, mp.filletSeg(0.035'f32))
-  mp.addSegment(bodySpec, mp.chamferSeg(0.014'f32, 0.014'f32))
-  mp.addSegment(bodySpec, mp.filletSeg(0.026'f32))
-  mp.addSegment(bodySpec, mp.chamferSeg(-0.016'f32, 0.014'f32))
-  mp.addSegment(bodySpec, mp.filletSeg(0.295'f32))
-  mp.addSegment(bodySpec, mp.chamferSeg(0.024'f32, 0.018'f32))
-  mp.addSegment(bodySpec, mp.filletSeg(0.038'f32))
-  mp.addSegment(bodySpec, mp.chamferSeg(-0.044'f32, 0.016'f32))
-  mp.addSegment(bodySpec, mp.filletSeg(0.325'f32))
-  mp.addSegment(bodySpec, mp.chamferSeg(-0.008'f32, 0.018'f32))
-  mp.addSegment(bodySpec, mp.stepSeg(-0.016'f32))
-  let bodyMesh = machinedTurnedMesh(buildProfile(bodySpec), sides = 48,
-                                    flutes = spec.flutes, fluteDepth = 0.0032'f32,
-                                    fluteStartY = 0.085'f32, fluteEndY = 0.355'f32)
-  art.put(m, "stakeBarrel", bodyMesh, steelMat)
-
-  var anvilSpec = mp.initMouldingSpec(0.044'f32, -0.005'f32)
-  mp.addSegment(anvilSpec, mp.stepSeg(0.048'f32))
-  mp.addSegment(anvilSpec, mp.filletSeg(0.022'f32))
-  mp.addSegment(anvilSpec, mp.chamferSeg(-0.014'f32, 0.018'f32))
-  mp.addSegment(anvilSpec, mp.stepSeg(-0.034'f32))
-  art.put(m, "baseAnvilCollar", machinedTurnedMesh(buildProfile(anvilSpec), sides = 40), brassMat)
-  art.addBoltRing(m.child("baseBolts", moveBy(0, 0, 0)), ringRadius = 0.070'f32, yPos = 0.035'f32,
-                  count = spec.fastenerCount, acrossFlats = 0.013'f32, headHeight = 0.008'f32,
-                  finish = steelMat, seed = spec.seed + 1'u32)
-
   let finPoly = [
     [0.042'f32, -0.09'f32],
     [0.135'f32, -0.10'f32],
@@ -402,87 +371,87 @@ proc addFremenThumperStatic*(art: var Sculpture, parent: Mount, pos: Vec3,
     [0.046'f32,  0.075'f32]
   ]
   let finMesh = extrudeConcaveMesh(finPoly, 0.014'f32, -0.007'f32)
-  for k in 0..<4:
-    let a = float32(k) * float32(PI) * 0.5'f32 + 0.42'f32
-    art.put(m, "anchorFin_" & $k, finMesh, steelMat, yaw(radians(a)))
-
-  art.addLouvreShroud(m.child("sandGuardShroud", moveBy(0'f32, 0.14'f32, 0'f32)),
-                      radius = 0.056'f32, height = 0.165'f32, louvers = 10,
-                      wallThick = 0.0042'f32, finish = steelMat)
-
-  var midSpec = mp.initMouldingSpec(0.036'f32, 0.382'f32)
-  mp.addSegment(midSpec, mp.stepSeg(0.034'f32))
-  mp.addSegment(midSpec, mp.chamferSeg(0.006'f32, 0.010'f32))
-  mp.addSegment(midSpec, mp.filletSeg(0.026'f32))
-  mp.addSegment(midSpec, mp.chamferSeg(-0.008'f32, 0.010'f32))
-  mp.addSegment(midSpec, mp.stepSeg(-0.032'f32))
-  art.put(m, "midShockFlange", machinedTurnedMesh(buildProfile(midSpec), sides = 40), brassMat)
-  art.addBoltRing(m.child("midBolts", moveBy(0, 0, 0)), ringRadius = 0.062'f32, yPos = 0.428'f32,
-                  count = 6, acrossFlats = 0.011'f32, headHeight = 0.007'f32,
-                  finish = steelMat, seed = spec.seed + 9'u32)
-
-  var apexSpec = mp.initMouldingSpec(0.002'f32, 0.742'f32)
-  mp.addSegment(apexSpec, mp.stepSeg(0.034'f32))
-  mp.addSegment(apexSpec, mp.filletSeg(0.020'f32))
-  mp.addSegment(apexSpec, mp.chamferSeg(-0.014'f32, 0.018'f32))
-  mp.addSegment(apexSpec, mp.stepSeg(-0.020'f32))
-  art.put(m, "spindleCap", machinedTurnedMesh(buildProfile(apexSpec), sides = 32), brassMat)
-  art.put(m, "pullRing", torus(0.028'f32, 0.0055'f32, sides = 24, slices = 8), brassMat,
-          moveBy(0'f32, 0.805'f32, 0'f32) * pitch(radians(float32(PI) * 0.5'f32)))
-
-  let boxM = blockMesh(vec3(0.038'f32, 0.135'f32, 0.048'f32), metres(0.005'f32), 2)
-  art.put(m, "triggerBox", boxM, steelMat, moveBy(0.058'f32, 0.32'f32, 0.010'f32))
-  let leverM = blockMesh(vec3(0.014'f32, 0.095'f32, 0.016'f32), metres(0.003'f32), 1)
-  art.put(m, "triggerLever", leverM, brassMat,
-          moveBy(0.088'f32, 0.355'f32, 0.012'f32) * roll(radians(-0.42'f32)))
-  art.put(m, "safetyRing", torus(0.022'f32, 0.0042'f32, sides = 20, slices = 8), brassMat,
-          moveBy(0.082'f32, 0.255'f32, 0.024'f32) * yaw(radians(0.45'f32)))
-
   let tetherCurve: Curve = proc(t: float32): Point[Local] =
     let a = t * float32(PI)
     localPoint(0.072'f32 + 0.038'f32 * sin(a),
                0.255'f32 - 0.215'f32 * t - 0.035'f32 * sin(a),
                0.022'f32 + 0.025'f32 * sin(a))
-  art.put(m, "tetherCable", braidedCableMesh(tetherCurve, cableRadius = 0.0045'f32, twists = 10.0'f32, steps = 28, sides = 8),
-          steelMat)
+
+  propAssembly(art, m):
+    lathe "stakeBarrel", steelMat, start = (0.002, -0.26), sides = 48,
+          flutes = spec.flutes, fluteDepth = 0.0032, fluteStartY = 0.085, fluteEndY = 0.355:
+      step 0.022; chamfer 0.026, 0.24; fillet 0.035; chamfer 0.014, 0.014
+      fillet 0.026; chamfer -0.016, 0.014; fillet 0.295; chamfer 0.024, 0.018
+      fillet 0.038; chamfer -0.044, 0.016; fillet 0.325; chamfer -0.008, 0.018; step -0.016
+
+    lathe "baseAnvilCollar", brassMat, start = (0.044, -0.005), sides = 40:
+      step 0.048; fillet 0.022; chamfer -0.014, 0.018; step -0.034
+
+    emit "baseBolts":
+      art.addBoltRing(mount, ringRadius = 0.070'f32, yPos = 0.035'f32,
+                      count = spec.fastenerCount, acrossFlats = 0.013'f32, headHeight = 0.008'f32,
+                      finish = steelMat, seed = spec.seed + 1'u32)
+
+    ring "anchorFin", count = 4, radius = 0.0, phase = 0.42:
+      part "blade", finMesh, steelMat
+
+    emit "sandGuardShroud", moveBy(0'f32, 0.14'f32, 0'f32):
+      art.addLouvreShroud(mount, radius = 0.056'f32, height = 0.165'f32, louvers = 10,
+                          wallThick = 0.0042'f32, finish = steelMat)
+
+    lathe "midShockFlange", brassMat, start = (0.036, 0.382), sides = 40:
+      step 0.034; chamfer 0.006, 0.010; fillet 0.026; chamfer -0.008, 0.010; step -0.032
+
+    emit "midBolts":
+      art.addBoltRing(mount, ringRadius = 0.062'f32, yPos = 0.428'f32,
+                      count = 6, acrossFlats = 0.011'f32, headHeight = 0.007'f32,
+                      finish = steelMat, seed = spec.seed + 9'u32)
+
+    lathe "spindleCap", brassMat, start = (0.002, 0.742), sides = 32:
+      step 0.034; fillet 0.020; chamfer -0.014, 0.018; step -0.020
+
+    part "pullRing", torus(0.028'f32, 0.0055'f32, sides = 24, slices = 8), brassMat,
+         moveBy(0'f32, 0.805'f32, 0'f32) * pitch(radians(float32(PI) * 0.5'f32))
+    part "triggerBox", blockMesh(vec3(0.038'f32, 0.135'f32, 0.048'f32), metres(0.005'f32), 2), steelMat,
+         moveBy(0.058'f32, 0.32'f32, 0.010'f32)
+    part "triggerLever", blockMesh(vec3(0.014'f32, 0.095'f32, 0.016'f32), metres(0.003'f32), 1), brassMat,
+         moveBy(0.088'f32, 0.355'f32, 0.012'f32) * roll(radians(-0.42'f32))
+    part "safetyRing", torus(0.022'f32, 0.0042'f32, sides = 20, slices = 8), brassMat,
+         moveBy(0.082'f32, 0.255'f32, 0.024'f32) * yaw(radians(0.45'f32))
+    part "tetherCable", braidedCableMesh(tetherCurve, cableRadius = 0.0045'f32, twists = 10.0'f32, steps = 28, sides = 8), steelMat
 
 proc addFremenThumperPiston*(art: var Sculpture, parent: Mount, pos: Vec3,
                              liftM: float32, steelMat, brassMat: Finish) =
   let spec = fremenThumperCraft()
   let m = parent.child("fremenThumperPiston", moveBy(pos[0], pos[1] - 0.025'f32, pos[2]) * roll(radians(-0.07'f32)))
   let y = 0.410'f32 + liftM * 0.78'f32
-
   let springBottomY = y + 0.195'f32
-  let springTopY = 0.742'f32
-  let springH = max(0.032'f32, springTopY - springBottomY)
-  let coilM = helicalSpringMesh(coilRadius = 0.038'f32, wireRadius = 0.0058'f32,
-                                height = springH, turns = float32(spec.springCoils),
-                                stepsPerTurn = 14, wireSides = 8)
-  art.put(m, "recoilSpring", coilM, steelMat, moveBy(0'f32, springBottomY, 0'f32))
-
-  var hamSpec = mp.initMouldingSpec(0.028'f32, 0.000'f32)
-  mp.addSegment(hamSpec, mp.stepSeg(0.044'f32))
-  mp.addSegment(hamSpec, mp.chamferSeg(0.008'f32, 0.012'f32))
-  mp.addSegment(hamSpec, mp.filletSeg(0.034'f32))
-  mp.addSegment(hamSpec, mp.chamferSeg(-0.007'f32, 0.008'f32))
-  mp.addSegment(hamSpec, mp.filletSeg(0.092'f32))
-  mp.addSegment(hamSpec, mp.chamferSeg(0.009'f32, 0.010'f32))
-  mp.addSegment(hamSpec, mp.filletSeg(0.022'f32))
-  mp.addSegment(hamSpec, mp.chamferSeg(-0.018'f32, 0.018'f32))
-  mp.addSegment(hamSpec, mp.stepSeg(-0.035'f32))
-  let hammerMesh = machinedTurnedMesh(buildProfile(hamSpec), sides = 48,
-                                      flutes = spec.flutes, fluteDepth = 0.0036'f32,
-                                      fluteStartY = 0.056'f32, fluteEndY = 0.142'f32)
-  let hSite = m.child("hammerGroup", moveBy(0'f32, y, 0'f32))
-  art.put(hSite, "hammerHead", hammerMesh, steelMat)
-  art.put(hSite, "hammerBrassRim", torus(0.072'f32, 0.0085'f32, sides = 32, slices = 10), brassMat,
-          moveBy(0'f32, 0.168'f32, 0'f32))
-  art.addBoltRing(hSite.child("hammerBolts", moveBy(0, 0, 0)), ringRadius = 0.052'f32, yPos = 0.194'f32,
-                  count = 6, acrossFlats = 0.010'f32, headHeight = 0.006'f32,
-                  finish = brassMat, seed = spec.seed + 17'u32)
+  let springH = max(0.032'f32, 0.742'f32 - springBottomY)
   let lugM = blockMesh(vec3(0.028'f32, 0.044'f32, 0.022'f32), metres(0.004'f32), 1)
-  for sIdx, sgn in [-1.0'f32, 1.0'f32]:
-    art.put(hSite, "strikeLug_" & $sIdx, lugM, brassMat, moveBy(sgn * 0.074'f32, 0.095'f32, 0'f32))
+
+  propAssembly(art, m):
+    part "recoilSpring",
+         helicalSpringMesh(coilRadius = 0.038'f32, wireRadius = 0.0058'f32,
+                           height = springH, turns = float32(spec.springCoils),
+                           stepsPerTurn = 14, wireSides = 8),
+         steelMat, moveBy(0'f32, springBottomY, 0'f32)
+
+    group "hammerGroup", moveBy(0'f32, y, 0'f32):
+      lathe "hammerHead", steelMat, start = (0.028, 0.0), sides = 48,
+            flutes = spec.flutes, fluteDepth = 0.0036, fluteStartY = 0.056, fluteEndY = 0.142:
+        step 0.044; chamfer 0.008, 0.012; fillet 0.034; chamfer -0.007, 0.008
+        fillet 0.092; chamfer 0.009, 0.010; fillet 0.022; chamfer -0.018, 0.018; step -0.035
+
+      part "hammerBrassRim", torus(0.072'f32, 0.0085'f32, sides = 32, slices = 10), brassMat,
+           moveBy(0'f32, 0.168'f32, 0'f32)
+
+      emit "hammerBolts":
+        art.addBoltRing(mount, ringRadius = 0.052'f32, yPos = 0.194'f32,
+                        count = 6, acrossFlats = 0.010'f32, headHeight = 0.006'f32,
+                        finish = brassMat, seed = spec.seed + 17'u32)
+
+      mirrorX "strikeLug", offset = vec3(0.074'f32, 0.095'f32, 0'f32):
+        part "lug", lugM, brassMat
 
 # ---------------------------------------------------------------------------
 # 5. Volumetric Sunlit Crest Spindrift & Billowing Thumper Dust Plumes!

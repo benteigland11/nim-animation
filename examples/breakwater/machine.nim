@@ -1,4 +1,6 @@
 ## Breakwater. Each chain is baked about its bearing, before the ground solve.
+from ../transformers/cast_strength import Machine, physicalModel
+const rescueStrength* = physicalModel(Machine.breakwater)
 import sculpt/rigid
 const
   frameCount* = 252

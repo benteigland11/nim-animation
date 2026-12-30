@@ -12,7 +12,7 @@ The city, college, elevated railway and test stand use the same builders as the 
 
 ## Rebuild
 
-From the source root use Nim 2.2.10, Embree 4, Open Image Denoise 2 with its CPU backend, Bash and FFmpeg with libx264 and ffprobe. Use a fresh directory for each call. Allow about 456 MiB for the 288 raw PPM frames plus the build cache and encoded movies. The test path does not load the denoiser.
+From the source root use Nim 2.4.4, Embree 4, Open Image Denoise 2 with its CPU backend, Bash and FFmpeg with libx264 and ffprobe. Use a fresh directory for each call. Allow about 456 MiB for the 288 raw PPM frames plus the build cache and encoded movies. The test path does not load the denoiser.
 
 ```sh
 bash examples/outskirts/beside.sh test check-walk

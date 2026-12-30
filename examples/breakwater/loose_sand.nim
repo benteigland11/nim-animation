@@ -33,6 +33,8 @@ const
   turnStop* = Tick(int64(toeStrike)+6*2000)
   recovery*:TurnCatch = handBrake.turnCatch(palmStop,toeStrike,turnStop,0.32)
 
+checkHandoff(handCatch,recovery,contactTick(outrigger.release),minEntry=0.8,minCarry=0.30)
+
 func inSand*(take:RigidTake,t:Tick):Deployment =
   let source=mechanismTick(t)
   let f=float32(int64(source))/2000

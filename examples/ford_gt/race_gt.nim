@@ -10,9 +10,15 @@ from ../breakwater/foundry import rx,ry,rz,casework,cowl,fairing,joint,piston
 from sculpt/mech_kit import hydraulicRam
 from sculpt/industrial import stopRecoil
 
+type RunnerDirector* = proc(poses:var seq[Pose],trays:var array[2,Pose],crown:var Pose)
+  ## Take over the solved body after the baked acting. Trays carry the exhausts
+  ## behind each boot. Crown turns the helmet in the torso frame.
+
 proc emitRunner*(art:var Sculpture,site:Mount,take:RigidTake,gp:GroundedRigPlan,
                  t:Tick,glassMat:Finish,raceSec:float32,
-                 roadOverride=false,runMetres=0'f32,steerRad=0'f32,launchRig=true) =
+                 roadOverride=false,runMetres=0'f32,steerRad=0'f32,launchRig=true,
+                 axle=identity[Local,Local](),direct:RunnerDirector=nil,
+                 coat="#8E1811") =
   template wheelRunAt(x:float32):float32 =
     (if roadOverride:runMetres else:rolling(raceSec,x))
   let spec = fordGtSpec()
@@ -94,8 +100,10 @@ proc emitRunner*(art:var Sculpture,site:Mount,take:RigidTake,gp:GroundedRigPlan,
   for name in apexUpperBody:
     let i=apexRig.partIndex(name)
     poses[i]=brace*pirouette*poses[i]
+  var crown=identity[Local,Local]()
+  if direct!=nil:direct(poses,trays,crown)
   var redPaint = leMansRedPaint(stripeHalfWidth=0.158,stripeGap=0.035,roadWear=1)
-  redPaint.base=hexColor("#8E1811")
+  redPaint.base=hexColor(coat)
   let darkTrim = carbonTrimFinish()
   let chromeMat = exhaustChromeFinish()
   let tireMat = tireRubberFinish()
@@ -137,11 +145,12 @@ proc emitRunner*(art:var Sculpture,site:Mount,take:RigidTake,gp:GroundedRigPlan,
                               hoseA, hoseB, bowDir, stockLength = 0.52'f32, radius = 0.014'f32,
                               hoseFinish = hoseMat, fittingFinish = brassMat, ribs = 16)
 
-  template carrierRestMount(partName: string, extraXform: Pose): Mount =
+  template carrierRestMount(partName: string, extraXform: Pose,
+                            base:Pose=identity[Local,Local]()): Mount =
     let idx = apexRig.partIndex(partName)
     let rc = apexRig.parts[idx].center
     trRoot.child(partName & "_body",
-      poses[idx] * extraXform * moveBy(-rc[0], -rc[1], -rc[2]))
+      base * poses[idx] * extraXform * moveBy(-rc[0], -rc[1], -rc[2]))
 
   # Actuator time controls the leg and shoulder hinges.
   let sLeg   = smoothstep(1.15'f32, 1.85'f32, tSec)
@@ -224,7 +233,7 @@ proc emitRunner*(art:var Sculpture,site:Mount,take:RigidTake,gp:GroundedRigPlan,
     let rqShift=moveBy(sgn*(0.127*release+0.13*extend+0.111*crush),0.027*sLeg+0.21*crush,0.366*sLeg+0.22*crush)
     let rwShift=rqShift
     let legRqRest = carrierRestMount(legName, rqShift)
-    let legWheelRest = carrierRestMount(legName, rwShift)
+    let legWheelRest = carrierRestMount(legName, rwShift, axle)
     let tail=tailAt(sgn,raceSec)
     if release>0.92:
       art.piston(legMount,vec3(sgn*0.12,0,0),vec3(sgn*(0.085+0.127*release+0.13*extend+0.111*crush),0.21*crush,-0.285+0.366*sLeg+0.22*crush),0.075)
@@ -290,7 +299,7 @@ proc emitRunner*(art:var Sculpture,site:Mount,take:RigidTake,gp:GroundedRigPlan,
     let armOffset=moveBy(sgn*(0.182*index+0.125*tuck),-0.07*sArm,-0.76*sArm)*
       around(spindle,rx(132*rollOver))
     let armFenderRest=carrierRestMount(armName,armOffset)
-    let armWheelRest=carrierRestMount(armName,armOffset)
+    let armWheelRest=carrierRestMount(armName,armOffset,axle)
     if index>0.88:
       let hub=posePoint(armOffset,spindle)
       art.piston(arm,vec3(sgn*0.09,0,0),hub-vec3(sgn*0.205,0,0),0.098)
@@ -332,7 +341,7 @@ proc emitRunner*(art:var Sculpture,site:Mount,take:RigidTake,gp:GroundedRigPlan,
     if open>0.08:
       art.hydraulicRam(trRoot,"wingLift" & tag,posePoint(poses[apexRig.partIndex(wingName)],vec3(0,0,0.05)),
         posePoint(wingPose,vec3(sgn*0.83,0.42,-0.24)),0.096,0.057,5,true,9,lacquer,chromeMat,brassMat)
-  art.helmet(torsoMount.child("lift",moveBy(0,-0.035,0.025+0.465*(1-phase(raceSec,4.12,4.67)))),tSec+0.32*(1-phase(raceSec,4.62,5.26)),raceSec)
+  art.helmet(torsoMount.child("lift",crown*moveBy(0,-0.035,0.025+0.465*(1-phase(raceSec,4.12,4.67)))),tSec+0.32*(1-phase(raceSec,4.62,5.26)),raceSec)
 
 proc buildRaceScene*(take: RigidTake,
                        glassMat = autoGlassFinish()): ComposedScene =

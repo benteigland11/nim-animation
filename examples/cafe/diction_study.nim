@@ -14,15 +14,10 @@ proc reading(work:string, line:int, amount:float32):tuple[actor:Speaker,plan:Act
   let duration=row["samples"].getInt
   var phones:seq[Phone]
   var words:seq[WordWindow]
-  var levels:seq[float32]
   for p in row["phones"]:phones.add (p[0].getInt,p[1].getStr)
   for w in row["windows"]:words.add (w[0].getInt,w[1].getInt,w[2].getInt,w[3].getInt)
-  for x in row["levels"]:levels.add x.getFloat.float32
-  let fitted=phones.fitWords(words,duration)
-  let track=when defined(sculptDevelopment):expressiveSpeech(fitted,duration,amount)
-            else:speechTrack(fitted,duration)
   let voice=readDelivery(readFile(work/"voices"/($line & ".wav")),who==corin,duration)
-  let cue=actorLine(who,row["start"].getInt,voice,track,levels)
+  let cue=actorLine(who,row["start"].getInt,voice,voice.recordedTrack(phones,words,amount))
   result=(who,actorPlan(who,studyCast[ord(who)].role.identityKey,[cue],mirror=who==corin))
 
 when isMainModule:
@@ -49,8 +44,6 @@ when isMainModule:
   if resident and pipeline:quit "Choose one GPU mode",2
   if (resident or pipeline) and gpu.len==0:quit "GPU mode needs --gpu=MODEL_OR_EGL_INDEX",2
   let amount=paramStr(6).parseFloat.float32
-  when not defined(sculptDevelopment):
-    if amount!=0:quit "Compile with -d:sculptDevelopment for expressive articulation",2
   let (actor,plan)=reading(paramStr(1),paramStr(3).parseInt,amount)
   let dir=paramStr(2)
   createDir(dir)

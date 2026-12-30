@@ -4,7 +4,7 @@ A gust turns a clapper, lifts a silk sail and rings a bronze bell. Three angles 
 
 ## Rebuild
 
-Run from the repository root on Linux with Bash, Nim 2.2.10, Embree 4, Open Image Denoise 2, FFmpeg with libx264, ffprobe and Python 3 with NumPy, SciPy, Pillow, SoundFile, pyloudnorm and pedalboard. The soundtrack uses the workstation's Cartograph Sound Design department in `.cartograph/departments/sound-design`, including its `foley_lib`. A bare checkout needs that department installed to mix sound. The two visual comparisons run without the sound library.
+Run from the repository root on Linux with Bash, Nim 2.4.4, Embree 4, Open Image Denoise 2, FFmpeg with libx264, ffprobe and Python 3 with NumPy, SciPy, Pillow, SoundFile, pyloudnorm and pedalboard. The soundtrack uses the workstation's Cartograph Sound Design department in `.cartograph/departments/sound-design`, including its `foley_lib`. A bare checkout needs that department installed to mix sound. The two visual comparisons run without the sound library.
 
 Use fresh paths. Keep both takes and their frame folders until the edit is complete.
 

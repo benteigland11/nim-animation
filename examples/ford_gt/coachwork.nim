@@ -1,5 +1,6 @@
 ## Race armor. The same pressed dies, bearings and piston stocks as Breakwater.
 import sculpt/[compose,auto_body]
+from ./heatshield import vents
 from ../breakwater/foundry import bar,strip,casework,
   carbon,alloy,joint,brass,nickel,dark,rx,ry,rz,dial,line,stud,piston,beam
 import ./[circuit,pressure,forge,timing]
@@ -37,10 +38,17 @@ proc helmet*(a:var Sculpture,torso:Mount,t,s:float32) =
   let m=collar.child("helm",rz(-4*scan+2.3*sight)*ry(9*scan-4*sight-23+38*lock-9*phase(s,5.99,6.48)+follow)*rx(20-22*lock+6*phase(s,6.05,6.52)+lift+4.1*sight-2.3*cooling(s,0.18)))
   a.skull(m,collar,s,wake,lock)
 
-const
-  shinLocks=pawlBank(5,seconds(4.029),seconds(0.17),seconds(0.59),seconds(0.19),seconds(0.095))
-  ribLocks=pawlBank(4,seconds(3.73),seconds(0.26),seconds(0.92),seconds(0.31),seconds(0.132))
-  cuffLocks=pawlBank(5,seconds(3.51),seconds(0.36),seconds(0.68),seconds(0.27),seconds(0.084))
+import ./transmission
+
+proc lockPins(a:var Sculpture,slat:Mount,pins:ShuttleBank[2],t:Seconds,width,depth:float32) =
+  # Opposed bolts withdraw into the centre of each slat before seating.
+  for k in 0..1:
+    let side=k.float32*2-1
+    let shift=pins.opening(k,t)
+    let bolt=slat.child("lockPin" & $k,moveBy(side*width*(0.33-0.19*shift),-0.006,depth))
+    a.dial(bolt,mill,0,0,0,0.006,0.22*width,ry(90))
+    a.dial(bolt,burnt,0.082*width*side,0,0,0.008,0.05*width,ry(90))
+    a.dial(bolt,iron,-0.08*width*side,0,0,0.007,0.04*width,ry(90))
 
 proc treadBlocks(a:var Sculpture,foot:Mount) =
   for j in 0..6:
@@ -77,10 +85,11 @@ proc greave*(a:var Sculpture,leg,boot:Mount,sgn,k,t:float32) =
   a.casework(m,blade,scaleMail,0,-0.291,0.314,0.21,0.35,0.097,rx(7))
   a.splints(m,true)
   for j in 0..4:
-    let pulse=shinLocks[j].opening(seconds(t-0.058*sgn))
+    let pulse=shinLocks.opening(j,seconds(t-0.058*sgn))
     let vent=m.child("shinLock" & $j,moveBy(0,-0.211-0.05*j.float32,0.386+0.067*pulse)*rx(23+59*pulse))
     a.bar(vent,carbon,0,0,0,0.194,0.029,0.075)
     a.strip(vent,nickel,0,0.014,0.024,0.159,0.008,0.02)
+    a.lockPins(vent,shinPins[j],seconds(t-0.058*sgn),0.194,0.043)
     for d in [-1'f32,1]:
       a.dial(vent,brass,d*0.092,0,0.02,0.012,0.038,ry(90))
   for side in [-1'f32,1]:
@@ -101,6 +110,7 @@ proc greave*(a:var Sculpture,leg,boot:Mount,sgn,k,t:float32) =
     a.bar(pad,joint,0,0,0,0.045,0.136,0.075)
     a.strip(pad,alloy,sgn*0.026,0,0,0.014,0.097,0.042)
     a.dial(pad,brass,sgn*0.029,-0.042,0,0.022,0.019,ry(90))
+    a.vents(pad,moveBy(sgn*0.031,0.019,0)*ry(90*sgn),0.051,0.066,0.012,t,3.98+0.094*j+0.072*sgn,i+6*ord(sgn>0),true)
   a.treadBlocks(foot)
   a.casework(foot,spar,scaleMail,0,0.028,0.205,0.435,0.18,0.475,rx(10))
   a.casework(foot,blade,carbon,0,0.092,0.071,0.314,0.21,0.316,rx(14))
@@ -116,10 +126,11 @@ proc gauntlet*(a:var Sculpture,fore:Mount,sgn,grip,t:float32) =
   a.casework(m,blade,scaleMail,0,-0.039,0.115,0.247,0.441,0.183,rx(9))
   a.splints(m,false)
   for i in 0..4:
-    let swing=cuffLocks[i].opening(seconds(t+sgn*0.078))
+    let swing=cuffLocks.opening(i,seconds(t+sgn*0.078))
     let slat=m.child("cuffLock" & $i,moveBy(0,0.161-i.float32*0.052,0.236-i.float32*0.014+0.047*swing)*rx(26+62*swing))
     a.bar(slat,carbon,0,0,0,0.174-i.float32*0.014,0.029,0.085)
     a.strip(slat,alloy,0,0.008,0.042,0.142-i.float32*0.014,0.01,0.009)
+    a.lockPins(slat,cuffPins[i],seconds(t+sgn*0.078),0.174-i.float32*0.014,0.048)
   a.hub(m.child("knuckle",moveBy(sgn*0.15,0.195,0)*ry(sgn*90)),0.131)
   let fist=m.child("fist",moveBy(0,-0.32,0)*ry(22*sgn))
   a.dial(fist,carbon,0,0.041,0,0.129,0.115,rx(90))
@@ -155,13 +166,23 @@ proc breast*(a:var Sculpture,torso:Mount,k,t:float32) =
     a.beam(half,joint,vec3(s*0.19,0.03,0.20),vec3(s*0.64,0.24,0.21),0.073)
     a.piston(half,vec3(s*0.19,-0.56,0.018),vec3(s*0.545,0.081,0.186),0.051)
     for j in 0..3:
-      let lift=0.18*cooling(t,0.08*j.float32+0.077*s)+ribLocks[3-j].opening(seconds(t-0.084*s))
+      let lift=0.18*cooling(t,0.08*j.float32+0.077*s)+ribLocks.opening(3-j,seconds(t-0.084*s))
       let rib=half.child("rib" & $j,moveBy(s*(0.128+0.022*j.float32+0.16*lift),
         -0.462+0.112*j.float32-0.056*lift,0.212+0.044*j.float32+0.036*lift)*
         rz(s*(18-29*lift))*ry(-s*25*lift))
       a.casework(rib,spar,if j mod 2==0:joint else:carbon,0,0,0,0.296+0.054*j.float32,0.112,0.24)
       a.bar(rib,alloy,0,0.026,0.119,0.242+0.054*j.float32,0.017,0.024)
       a.stud(rib,brass,s*0.089,0,0.133,0.015)
+      a.vents(rib,moveBy(0,0,-0.117)*ry(180),0.226+0.038*j.float32,0.077,0.024,t,3.73+0.137*j.float32+0.102*s,73+j+4*ord(s>0))
+      for k in 0..2:
+        let jolt=scales[3-j].opening(k,seconds(t-0.084*s))
+        let gap=0.078+0.013*j.float32
+        let bleed=cooling(t,0.11*s+0.07*j.float32+0.17*k.float32)
+        let shoe=rib.child("ribScale" & $k,moveBy((k.float32-1)*gap,
+          -0.021,0.13+0.035*jolt+0.013*bleed)*rx(26*jolt+11*bleed))
+        a.casework(shoe,spur,if k==1:scaleMail else:steel,0,0,0,0.92*gap,0.058,0.015)
+        a.strip(shoe,mill,0,0,0.009,0.54*gap,0.006,0.003)
+        a.dial(shoe,burnt,0,0.014,0.009,0.006,0.004)
     a.casework(half,blade,carbon,s*0.42,-0.246,0.131,0.184,0.558,0.253,rz(s*21))
     a.piston(half,vec3(s*0.299,-0.539,0.206),vec3(s*0.567,0.11,0.344),0.037)
     for j in 0..2:

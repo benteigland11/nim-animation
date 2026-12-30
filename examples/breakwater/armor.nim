@@ -1,7 +1,7 @@
 ## The cab, layered face, split fenders and articulated rescue claws.
 import std/math
-import ./deck
-from sculpt/industrial import stampNumber
+import ./deck, ./services
+from sculpt/industrial import stampNumber,strokeWindow
 from ./deployment import socketAt,drives,ankleLock,throwAt,kick
 import ./[rockers,foundry,scales,hardware,gearbox,carriages,fascia,appliance]
 from sculpt/asset_craft import machinedSleeveMesh, AssetCraftSpec
@@ -74,6 +74,7 @@ proc cab(a:var Sculpture,m:Mount,f,screen:float32) =
   a.panel(m,joint,0,-0.647,0.84,2.17,0.677,0.57)
   a.casework(m,cowl,red,0,0.084,0.843,2.46,0.41,0.62)
   a.liftBay(m,screen)
+  a.booster(m,f,screen)
   a.panel(m,carbon,0,-0.768,1.12,1.60,0.271,0.391)
   a.bar(m,joint,0,-0.769,1.318,0.62,0.154,0.08)
   for i in -2..2:a.bar(m,alloy,0.079*i.float32,-0.764,1.362,0.035,0.101,0.018)
@@ -86,10 +87,8 @@ proc cab(a:var Sculpture,m:Mount,f,screen:float32) =
     for j in [-1'f32,1'f32]:
       a.piston(m,vec3(s*0.52+0.32*j,0.41,0.587),
         move.glass.pose.socketAt(j*0.324,0.066,-0.083),0.055)
-    a.panel(shell,dark,0,0,0,0.764,1.009,0.208)
+    a.drawIntake(shell,f,s)
     a.cabGlass(shell,s,f)
-    a.panel(shell,rubber,0,0,0.116,0.729,0.899,0.088)
-    a.panel(shell,glass,0,0,0.176,0.685,0.831,0.028)
     a.bar(shell,carbon,0,-0.318,0.21,0.619,0.032,0.037,rz(s*5))
     a.beam(shell,joint,vec3(0.272*s,-0.435,0.2),vec3(0,-0.31,0.218),0.019)
     a.bar(shell,chalk,0,0.468,0.1,0.708,0.05,0.054)
@@ -104,7 +103,8 @@ proc cab(a:var Sculpture,m:Mount,f,screen:float32) =
         a.piston(shell,vec3(x*0.61,q*0.336,-0.061),wing.socketAt(0,q*0.336,-0.066),0.029)
         a.fasten(pane,0,q*0.448,0.153,0.41)
     let track=shell.child("screen",moveBy(0,0.429,0.236)*rz(180))
-    a.scales(track,shutter,screenPhase(screen,s),joint,alloy,7)
+    a.scales(track,shutter,shutterAt(screen,f,s),joint,alloy,7,
+      vent=max(pulse(f-3*s,154,176,197),chestDraw.reliefAt(f-4,s)))
     let lamp=move.lamp.pose
     let fender=m.child("fender" & $s,lamp)
     let pivot=vec3(s*1.088,-0.161,0.41)
@@ -190,6 +190,7 @@ proc cab(a:var Sculpture,m:Mount,f,screen:float32) =
       a.bar(slat,joint,1.039*s,0.028,0,0.092,0.102,0.238)
       a.dial(slat,alloy,0,0,0,0.083,0.246)
       a.piston(roof,vec3(-0.352*s,-0.181,z),hinge.socketAt(0.73*s,-0.071,0),0.041)
+      a.coolerCore(slat.child("vent",moveBy(s*0.524,-0.094,0)*rx(90)),service,0.672,0.132,0.022,pulse(f-2*i.float32-4*s,84,108,150))
     a.bar(roof,carbon,0,0.131,0.449,1.112,0.098,0.259)
     for j in 0..5:
       let flash=if sin(f*0.69+s*1.52)>0.07:amber else:ember
@@ -213,6 +214,7 @@ proc cab(a:var Sculpture,m:Mount,f,screen:float32) =
       let h= -0.393+0.267*k.float32
       a.bar(step,rubber,0,h+0.082,0.109,0.518,0.167,0.054)
       a.bar(step,bright,0,h,0.147,0.553,0.041,0.159)
+    a.circuit(step.child("pressure",moveBy(0,0.341,0.149)),0.56,s*f*9)
     a.bar(step,amber,0,0.085,0.109,0.122,0.052,0.033)
     a.bar(roof,paint,0.056*s,0.059,0.018,1.242,0.136,1.517)
     a.bar(roof,carbon,0,0.19,0.423,1.182,0.085,0.351)
@@ -225,7 +227,8 @@ proc cab(a:var Sculpture,m:Mount,f,screen:float32) =
     for k in 0..2:
       a.beam(m,alloy,vec3(s*0.73,0.016+k.float32*0.061,1.179),vec3(s*0.978,0.016+k.float32*0.061,1.143),0.013)
     let spine=m.child("collar" & $s,moveBy(0.96*s,0.8,-0.506)*rz(-s*fold*33)*ry(s*15))
-    a.scales(spine,collar,phase(f,107+3*s,139+3*s),wine,ember)
+    a.scales(spine,collar,phase(f,107+3*s,139+3*s)-0.58*pulse(f+5*s,154,167,189),wine,ember,
+      vent=pulse(f-5*s,128,150,194))
     let stack=m.child("exhaust" & $s,moveBy(1.06*s,0.18,-0.803)*rz(s*fold*(-23)))
     for j in 0..1:
       let h=0.78+j.float32*0.15+fold*0.72
@@ -239,7 +242,7 @@ proc cab(a:var Sculpture,m:Mount,f,screen:float32) =
         a.dial(band,if k==0:brass else:carbon,0,0,0,0.111,0.034,rx(90))
         a.dial(band,joint,0,0.011,0,0.113,0.007,rx(90))
 
-proc claw(a:var Sculpture,m:Mount,l:Limb,s,f,open,plant:float32)=
+proc claw(a:var Sculpture,m:Mount,l:Limb,s,f,open,plant:float32,digitOffsets:array[4,float32])=
   let grip=phase(f,136+s*6,145+s*6)-0.78*pulse(f,166,183,216)
   a.panel(m,carbon,0,0,-0.013,0.64,0.615,0.49)
   a.panel(m,red,0,-0.277,-0.005,0.629,0.149,0.451)
@@ -258,7 +261,7 @@ proc claw(a:var Sculpture,m:Mount,l:Limb,s,f,open,plant:float32)=
         a.beam(rail,nickel,vec3(0.048*q,-0.18,0.031),vec3(0.048*q,0.18,0.031),0.008)
   for i,u in l.fingerLoad:
     let finger=m.child("digit" & $i,rx(0))
-    for j,at in digitPose(s,f,open,plant,i,u,l.contactKit):
+    for j,at in digitPose(s,f+digitOffsets[i],open,plant,i,u,l.contactKit):
       let b=finger.child("link" & $j,at)
       a.dial(b,alloy,0,0,0,0.082,0.137,ry(90))
       a.panel(b,if j==0:joint else:carbon,0,0,-0.109,0.129,0.162,0.182)
@@ -280,13 +283,19 @@ proc leg(a:var Sculpture,m:Mount,l:Limb,s,f:float32) =
   a.dial(thigh,joint,0,-0.235,-0.629,0.312,0.943,ry(s*90))
   a.piston(m,vec3(0.75*s,0,0),l.thigh.socket(0,0,0.21),0.255)
   for i in [-1'f32,1'f32]:
-    a.piston(m,l.thigh.socket(i*0.396,0.03,0.459),l.shin.socket(i*0.396,0.045,0.26),0.083)
+    let (top,low)=(l.thigh.socket(i*0.396,0.03,0.459),l.shin.socket(i*0.396,0.045,0.26))
+    if not l.severed:a.piston(m,top,low,0.083)
+    else: # The leg has come off. Each half of the ram stays with its own end.
+      a.piston(m,top,l.thigh.socket(i*0.41,0.12,-0.42),0.083)
+      a.piston(m,low,l.shin.socket(i*0.37,-0.06,0.93),0.06)
     a.piston(m,vec3(0.29*s,0.288,i*0.14),l.thigh.socket(0,-0.264*i,0.294),0.122)
   let plate=thigh.child("hydraulics",moveBy(0,-0.524,0.03)*rx(90))
   for q in [-1'f32,1'f32]:
     a.piston(plate,vec3(q*0.286,-0.53,-0.068),vec3(q*0.29,0.481,-0.028),0.061)
     a.rib(plate,steel,q*0.214,0.073,0.054,0.162,0.575,0.081,rz(9*q))
     a.fasten(plate,q*0.205,0.151,0.103,0.84)
+  a.circuit(plate.child("feed",moveBy(0,0.215,0.132)),0.562,s*(f*8+67*drive.knee.throwAt(f)))
+  a.pumpRotor(plate.child("brake",moveBy(0,-0.14,0.138)),service,0.363,s*(f*3+228*drive.knee.throwAt(f)))
   a.boss(plate.child("knee",moveBy(0,-0.533,-0.019)),1.16,64*drive.knee.throwAt(f),red)
   let k=m.child("shin",l.shin)
   a.casework(k,fairing,joint,0,0,0,0.78,0.805,1.32)
@@ -295,7 +304,10 @@ proc leg(a:var Sculpture,m:Mount,l:Limb,s,f:float32) =
   a.casework(k,fairing,alloy,0,-0.599,-0.148,0.517,0.116,0.815)
   let shank=k.child("shinPlates",moveBy(0,-0.669,-0.611)*rx(90))
   let tuck=if s>0:phase(f,167,184)-ankleLock.throwAt(f) else:0'f32
-  a.scales(shank,greave,drive.shin.throwAt(f)-0.49*tuck,red,alloy,6)
+  a.scales(shank,greave,drive.shin.throwAt(f)-0.49*tuck,red,alloy,6,
+    vent=max(pulse(f-3*s,115,130,155),pulse(f+6*s,185,200,223)))
+  for q in [-1'f32,1]:
+    a.circuit(shank.child("feed" & $q,moveBy(q*0.379,0.436,0.034)*rz(-90*q)),0.381,s*(f*9+q*76))
   for q in [-1'f32,1'f32]:
     a.beam(shank,joint,vec3(q*0.374,-0.02,-0.065),vec3(q*0.432,0.893,-0.088),0.051)
     for j in 0..3:
@@ -329,7 +341,8 @@ proc leg(a:var Sculpture,m:Mount,l:Limb,s,f:float32) =
     a.casework(slot,cowl,carbon,0,0.175,0,0.715,0.091,1.022)
     let vent=slot.child("cooling",moveBy(0,0.231,0.553)*rx(-90))
     let delay=i.float32*7+2*s
-    a.scales(vent,radiator,phase(f,57+delay,94+delay)-0.65*phase(f,148,184),steel,alloy)
+    a.scales(vent,radiator,phase(f,57+delay,94+delay)-0.65*phase(f,148,184),steel,alloy,
+      vent=pulse(f-delay,82,118,155))
     a.bar(slot,chalk,s*0.382,0.028,0,0.042,0.114,0.794)
   let boot=m.child("boot",l.foot)
   a.panel(boot,rubber,0,-0.29,-0.55,soleSize[0],soleSize[1],soleSize[2])
@@ -359,7 +372,21 @@ proc leg(a:var Sculpture,m:Mount,l:Limb,s,f:float32) =
     a.bar(boot,tail,j.float32*0.36,0.122,-0.649,0.18,0.072,0.019)
     a.beam(boot,joint,vec3(j.float32*0.372,0.193,-0.326),vec3(j.float32*0.372,0.139,0.064),0.122)
 
-proc arm(a:var Sculpture,m:Mount,l:Limb,s,f,open,plant,clawFrame:float32)=
+func mantlePhase(side:RigSide,f:float32):float32 =
+  let s=side.signOf
+  let deploy=0.64*phase(f,71+s*4,116+s*4)+0.36*drives[side].mantle.throwAt(f)
+  deploy-0.39*shoulderRelief.reliefAt(f,s)-0.54*pulse(f-5*s,187,200,226)
+
+# A leaf still closing in the opposite direction cancels the visible
+# impact on its carrier. Hold the leading leaf through the rebound.
+static:
+  for side in RigSide:
+    let seat=drives[side].mantle.strokeWindow.seat*24
+    for offset in -1..1:
+      doAssert mantle.foldAt(mantlePhase(side,seat+offset.float32))[0].progress==1,
+        $side & " mantle lead plate must seat before the shoulder strikes"
+
+proc arm(a:var Sculpture,m:Mount,l:Limb,s,f,open,plant,clawFrame:float32,digitOffsets:array[4,float32])=
   let side=if s<0:port else:starboard
   let drive=drives[side]
   let upper=m.child("upper",l.arm)
@@ -373,13 +400,16 @@ proc arm(a:var Sculpture,m:Mount,l:Limb,s,f,open,plant,clawFrame:float32)=
   let bearing=upper.child("trunnion",moveBy(0.411*s,0.102,0.387)*ry(90*s))
   a.dial(bearing,wine,0,0,-0.028,0.319,0.124)
   a.line(bearing,alloy,0,0,0.036,0.294)
+  a.pumpRotor(bearing.child("swing",moveBy(0,0,0.159)),service,0.499,s*(f*5+103*open-24*plant))
+  a.circuit(upper.child("lift",moveBy(s*0.049,-0.341,0.426)*rx(90)*rz(180)),0.534,s*(f*6+289*open))
   a.boss(bearing,1.20,103*open-24*plant,brass)
   # Pack the shoulder leaves above the fender until its slide clears.
   let stow=1-phase(f,70-s*4,82-s*4)
   # The mantle kicks against the trunnion without pulling the arm.
   let flare=phase(f,125,139)-drive.mantle.throwAt(f)-0.55*drive.mantle.kick(f)
   let shoulder=upper.child("mantle",moveBy(0,-0.526+0.435*stow,0.839)*rx(90+19*flare)*rz(180))
-  a.scales(shoulder,mantle,0.64*phase(f,71+s*4,116+s*4)+0.36*drive.mantle.throwAt(f)-0.32*pulse(f,187,200,226),red,ember,5)
+  a.scales(shoulder,mantle,mantlePhase(side,f),
+    red,ember,5,vent=max(shoulderRelief.reliefAt(f-8,s),pulse(f+4*s,199,215,235)))
   for j in [-1'f32,1'f32]:
     a.damper(m,l.arm.socket(j*0.298,-0.334,0.287),l.fore.socket(j*0.276,-0.319,0.309),0.96)
     a.lineSet(m,l.arm.socket(j*0.401,-0.17,0.29),l.fore.socket(j*0.416,-0.28,0.046),0.92)
@@ -406,16 +436,20 @@ proc arm(a:var Sculpture,m:Mount,l:Limb,s,f,open,plant,clawFrame:float32)=
   a.casework(plate,cowl,carbon,0,0,0,1.04,0.54,0.097)
   let cover=a.wristDrive(plate,f,s)
   let stock=cover.child("vanes",moveBy(-0.49,0,0.024)*rz(-90))
-  a.scales(stock,bracer,phase(f,62+s*3,99+s*3)-0.68*drive.sleeve.throwAt(f)+0.32*pulse(f,170,197,221),alloy,brass)
+  let sleeve=phase(f,62+s*3,99+s*3)-0.68*drive.sleeve.throwAt(f)
+  a.scales(stock,bracer,sleeve-0.46*pulse(f-3*s,99,112,127)+0.61*pulse(f+4*s,170,197,221),
+    alloy,brass,vent=wristRelief.reliefAt(f,s))
   let wrist=b.child("wrist",moveBy(0,-0.517+0.131*(1-phase(f,66,77)),-0.324)*rx(90))
-  a.boss(wrist,1.005,97*phase(f,95,167)-41*pulse(f,164,188,211),brass)
+  a.pumpRotor(wrist.child("drive",moveBy(0,0,0.024)),service,0.38,s*(97*phase(f,95,167)+180*plant+f*3))
+  a.circuit(b.child("gripFeed",moveBy(0,-0.555,0.232)*rx(90)),0.481,s*(f*8+166*plant))
+  a.dial(wrist,steel,0,0,-0.015,0.207,0.073)
   for q in [-1'f32,1'f32]:
     let flap=b.child("blade" & $q,moveBy(0.372*q,-0.464+0.126*(1-phase(f,66,77)),-0.184)*rx(90)*
       ry(q*(6+30*phase(f,86,146)))*rz(q*(2+14*phase(f,72,119))))
     a.rib(flap,steel,0,0,0,0.203,0.871,0.11)
     a.rib(flap,red,0,0,0.068,0.142,0.668,0.055)
     a.fasten(flap,0,0.121,0.092)
-  a.claw(m.child("claw",l.fist),l,s,clawFrame,open,plant)
+  a.claw(m.child("claw",l.fist),l,s,clawFrame,open,plant,digitOffsets)
 
 
 # Retract the stub axle onto the frame rail. The arm has its own drive.
@@ -432,7 +466,8 @@ proc axleDrive(a:var Sculpture,b:Mount,cab,w:Pose,s:float32) =
   for q in [-1'f32,1'f32]:
     a.piston(carrier,root+vec3(0,0.166*q,0),w.socket(-s*0.195,0.203*q,0),0.059)
 
-proc dress*(a:var Sculpture,p:Deployment,f,screen:float32,starboardClawFrame= -1'f32)=
+proc dress*(a:var Sculpture,p:Deployment,f,screen:float32,starboardClawFrame= -1'f32,
+            starboardOffsets=default(array[4,float32]))=
   let base=root().child("rescue",p.body)
   a.rescueDeck(base,f)
   a.casework(base,cowl,carbon,0,0,0,1.755,0.92,1.124)
@@ -443,6 +478,8 @@ proc dress*(a:var Sculpture,p:Deployment,f,screen:float32,starboardClawFrame= -1
   a.cab(chest,f,screen)
   a.outriggers(chest,f)
   a.thorax(base,p,f)
+  for s in [-1'f32,1]:
+    a.circuit(chest.child("feed" & $s,moveBy(s*0.464,-0.675,1.313)),0.752,s*(screen*8+210*p.lift))
   a.helmet(base.child("pilot",p.helmet),f)
   a.piston(base.child("neck",rx(0)),p.cab.socket(0,-0.53,-0.415),p.helmet.socket(0,-0.46,0),0.223)
   a.beam(base,carbon,vec3(0,-0.18,0),p.cab.socket(0,-0.77,0.08),0.215)
@@ -466,7 +503,8 @@ proc dress*(a:var Sculpture,p:Deployment,f,screen:float32,starboardClawFrame= -1
     a.bodywork(b,side,l,f)
     a.leg(b,l,s,f)
     a.arm(b,l,s,f,p.open,(if side==starboard:p.brace.engaged else:0),
-      (if side==starboard and starboardClawFrame>=0:starboardClawFrame else:f))
+      (if side==starboard and starboardClawFrame>=0:starboardClawFrame else:f),
+      (if side==starboard:starboardOffsets else:default(array[4,float32])))
     a.piston(b,vec3(s*0.57,-0.26,0.298),p.cab.socket(s*0.68,-0.54,0.379),0.129)
     a.piston(b.child("shoulderDrive",rx(0)),p.cab.socket(s*1.055,0.225,-0.12),l.arm.socket(0,0,0.51),0.243)
     for j,w in l.wheels:
@@ -481,11 +519,11 @@ proc dress*(a:var Sculpture,p:Deployment,f,screen:float32,starboardClawFrame= -1
       let windup=wheelPhase(f,s,j)
       let hubcap=hub.child("iris",ry(90*s)*moveBy(0,0,0.242+0.033*windup)*rz(s*windup*43))
       a.dial(hubcap,carbon,0,0,-0.028,0.285+0.132*windup,0.052)
-      a.scales(hubcap,shield,windup,if j==0:carbon else:joint,if j==0:alloy else:brass)
+      a.scales(hubcap,shield,windup,if j==0:carbon else:joint,if j==0:alloy else:brass,
+        vent=wheelPhase(f-9,s,j)-wheelPhase(f-43,s,j))
       a.line(hubcap,red,0,0,0.016,0.147+0.021*windup)
-      a.dial(hubcap,carbon,0,0,0.033,0.117,0.077)
-      a.line(hubcap,enamel(vec3(0.04,0.11,0.14),0.31,0.19,glow=vec3(0.08,0.18,0.22)*windup),0,0,0.074,0.087)
-      a.stud(hubcap,nickel,0,0,0.074,0.042)
+      a.dial(hubcap,carbon,0,0,0.018,0.117,0.044)
+      a.pumpRotor(hubcap.child("reducer",moveBy(0,0,0.044)),service,0.225,s*(windup*137+spin*30))
       let wheelFace=hub.child("wheelFace",pitch(radians(spin))*ry(90*s)*moveBy(0,0,0.301-0.126*windup))
       a.dial(wheelFace,joint,0,0,0,0.356,0.054)
       a.line(wheelFace,alloy,0,0,0.03,0.343)

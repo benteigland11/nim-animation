@@ -60,7 +60,7 @@ This is an art-directed, forward-only load model. The hull cannot steer away or 
 
 ## Reproduce
 
-From the archive root with Nim 2.2.10, a C compiler, Linux x86-64, Embree 4 (`libembree4.so.4`), Bash and FFmpeg with libx264 and ffprobe, use fresh output directories.
+From the archive root with Nim 2.4.4, a C compiler, Linux x86-64, Embree 4 (`libembree4.so.4`), Bash and FFmpeg with libx264 and ffprobe, use fresh output directories.
 
 ```sh
 bash tests/sculpt/check.sh

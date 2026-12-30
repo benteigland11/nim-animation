@@ -1,6 +1,8 @@
 ## IRONCLAD — Heavy-Weight Tracked Armored Crawler / Crane Walker (`Transformer #2`).
 ## Proves the declarative Transformer Compiler (`rigidAssembly` + `groundedRig` +
 ## `vehicleShell` + `morphPlan` + `cladPoseTable` + `sceneStage`) in ~212 lines.
+from ../transformers/cast_strength import Machine, physicalModel
+const crawlerStrength* = physicalModel(Machine.ironclad)
 import std/[math, strutils]
 import sculpt/[grounded_rig, morph_plan, scene_stage]
 

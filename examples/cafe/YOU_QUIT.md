@@ -206,7 +206,7 @@ below it. The GPU still refits the chosen tree across poses. Use a fresh
 output with `--uncertainty` for the ranges above and `1758 1770` for the
 three-person wide shot. Confirm `gpuPipeline/transport-v5` in the manifest.
 
-These [per-frame measurements](../../evidence/cafe-sah.csv) use GPU1
+These per-frame measurements use GPU1
 (RX 7900 XT), the film camera, 2304×960 delivery and the same 2× sensor.
 Times sum logged frames including the opening build, excluding player
 compilation and encoding. The close-up comparison uses saved v4 timings.
@@ -272,7 +272,7 @@ Keep `--ray-query` for café delivery. For a diagnostic run, substitute
 share the same tile budget, lens, random stream and material programs.
 See the [pass definitions](../sculpt/AUTHORING.md#vulkan-ray-queries).
 
-The [paired frame measurements](../../evidence/cafe-wavefront.csv) cover
+The paired frame measurements cover
 the same 178 film frames on GPU1, one RX 7900 XT, with 12 workers and one
 shot at a time. Times sum frame logs, including startup and writing PPMs.
 Player compilation and video encoding are separate. GPU tracing includes
@@ -315,7 +315,7 @@ Use `--compact-rays` in place of `--ray-query` for the experimental
 `gpuPipeline/wavefront-v2` player. Its snapshot lives under
 `compact-rays/.work`. Keep `--ray-query` for delivery.
 
-The [three-way GPU1 comparison](../../evidence/cafe-compact-rays.csv)
+The three-way GPU1 comparison
 replays one frozen film scene on one RX 7900 XT. Each player uses
 12 workers, the 4608×1920 sensor, a four-sample cap, temporal sampling,
 HIP denoising and 2304×960 output. Run each range in a fresh process
@@ -346,7 +346,7 @@ and indirect lookups. These measurements cover this scene and device.
 #### Shader cache and denoising
 
 New Vulkan builds use the [shader cache and HIP memory policy](../sculpt/AUTHORING.md#shader-cache-and-denoising)
-automatically. The [per-frame results](../../evidence/cafe-shader-cache.csv)
+automatically. The per-frame results
 compare two passes over the same 178 frames on GPU1, one RX 7900 XT.
 Each range ran in a separate process with 12 workers, the v2 film camera,
 4608×1920 sensor, temporal sampling and 2304×960 delivery. The control
@@ -383,7 +383,7 @@ common PPM SHA-256 for each frame.
 
 Fresh Vulkan builds enable shaderc performance optimization on the
 SPIR-V generated from Sculpt shaders. No new scene flags are needed.
-The [GPU1 benchmark](../../evidence/cafe-ray-profile.csv) compares a
+The GPU1 benchmark compares a
 frozen v2 player with packed frame export against the optimized build
 using the same film camera, 2× sensor and temporal sampling. Both ran
 serially on one RX 7900 XT with 12 workers. The optimized player ran
@@ -418,7 +418,7 @@ bytes before readback. See [frame export](../sculpt/AUTHORING.md#keep-denoising-
 for the opt-in flag on individual exposures. Existing frozen players retain
 their writer. The tracer, sample budget and file format are unchanged.
 
-The [paired GPU1 timings](../../evidence/cafe-packed-film.csv) cover the
+The paired GPU1 timings cover the
 three ranges above with one RX 7900 XT, 12 workers and the v2 tracer.
 Each pass rendered the table, Corin and Tovin in sequence. The packed
 player went first on the table and Tovin in pass one. Pass two reversed
@@ -458,7 +458,7 @@ ROCR_VISIBLE_DEVICES=1 SCULPT_GPU="7900 XT" SHOT_JOBS=1 \
   bash examples/cafe/quit.sh /tmp/you-quit --gpu-deform 1758 1782
 ```
 
-The [paired GPU1 timings](../../evidence/cafe-deformation.csv) compare the
+The paired GPU1 timings compare the
 frozen v2 player with the deformation study, including the CPU face
 and coat caches. Each pair ran serially on one RX 7900 XT with 12 workers.
 For the first pass, v3 ran first on Tovin and the table, v2 first on
@@ -497,7 +497,7 @@ beyond strand placement.
 
 #### Shared buffers and tile scheduling
 
-The [178-frame GPU1 comparison](../../evidence/cafe-ray-queue.csv)
+The 178-frame GPU1 comparison
 uses the RX 7900 XT, 12 workers, one render job and the same film camera.
 For each range the v2 player ran immediately before the frozen v1 player.
 Totals sum the frame log, including the first build and final write.
@@ -528,7 +528,7 @@ slightly. Inspect the encoded edit separately before delivery.
 
 #### Original Vulkan comparison
 
-These [v1 GPU1 frame timings](../../evidence/cafe-ray-query.csv) include
+These v1 GPU1 frame timings include
 the opening frame and exclude player compilation and encoding. The first
 three comparisons use saved OpenGL v5 runs. The last pair ran back to
 back on the same RX 7900 XT and repeats the first twelve wide frames.
@@ -870,7 +870,7 @@ The original camera edit ran on one RX 7900 XT with four colour samples per sens
 | **Native total** | **72 frames** | **170.70 s** | **114.51 s** | **32.9%** |
 | Hero, Tovin | 121–126 | 36.29 s | 33.57 s | 7.5% |
 
-All 78 before/after PPM pairs matched byte for byte. Hero traces four times as many sensor pixels, with about five seconds per frame spent tracing on this card. A repeat of the six Hero frames took 35.23 s. Treat the small Hero gain as variable under load. See the [timings](../../evidence/cafe-overlap.csv) and [100% crops](../../evidence/cafe-overlap.png).
+All 78 before/after PPM pairs matched byte for byte. Hero traces four times as many sensor pixels, with about five seconds per frame spent tracing on this card. A repeat of the six Hero frames took 35.23 s. Treat the small Hero gain as variable under load. See the timings and 100% crops.
 
 A separate test kept the eyebrow index enabled and changed only `SCULPT_OVERLAP`. The same player rendered frames 0–11 and 121–132 in 58.87 s with overlap off and 48.25 s with it on. All 24 matched the original pixels. This comparison covers a shorter range, so its 18.0% saving cannot be added to the table percentages.
 
@@ -893,9 +893,9 @@ GPU1 (RX 7900 XT) ran the same ranges and settings as above. The control already
 | **Native total** | **114.04 s** | **72.83 s** | **74.71 s** |
 | Hero, Tovin 121–126 | 33.45 s | 18.37 s | 18.59 s |
 
-All 78 uncompressed frames matched the control byte for byte after the traversal change. Median GPU tracing time after the first frame fell by 49–52% across the five ranges. Total elapsed time fell by 36.1% at native and 45.1% for Hero. See [per-shot timings and exact matches](../../evidence/cafe-traversal.csv). With the refit, only the 24 table and 12 Vale frames changed. Using the same per-shot estimate as above gives **about 27 minutes** for the native edit with fitted glasses. This projects from the samples and excludes audio and encoding.
+All 78 uncompressed frames matched the control byte for byte after the traversal change. Median GPU tracing time after the first frame fell by 49–52% across the five ranges. Total elapsed time fell by 36.1% at native and 45.1% for Hero. See per-shot timings and exact matches. With the refit, only the 24 table and 12 Vale frames changed. Using the same per-shot estimate as above gives **about 27 minutes** for the native edit with fitted glasses. This projects from the samples and excludes audio and encoding.
 
-Fit once with `fitSpectacles(role)` and call `art.wearSpectacles(headMount, fit)` on each pose. The [players](../outskirts/players.nim) bind the frames to each actor’s neutral mesh. The pads sit on the nose, the rims clear the brow and cheeks, and the arms pass over the ears. A paired CPU/GPU material lets light through the lenses according to ray angle. The glasses follow the head rigidly. Check [front and profile views](../../evidence/vale-eyewear.png) and [café crops through a blink](../../evidence/cafe-glasses.png). Run `./sculpt test glasses` for contact and clearance checks. Use a new take to avoid mixing the costumes or their temporal history.
+Fit once with `fitSpectacles(role)` and call `art.wearSpectacles(headMount, fit)` on each pose. The [players](../outskirts/players.nim) bind the frames to each actor’s neutral mesh. The pads sit on the nose, the rims clear the brow and cheeks, and the arms pass over the ears. A paired CPU/GPU material lets light through the lenses according to ray angle. The glasses follow the head rigidly. Check front and profile views and café crops through a blink. Run `./sculpt test glasses` for contact and clearance checks. Use a new take to avoid mixing the costumes or their temporal history.
 
 #### Ray workgroups
 
@@ -914,7 +914,7 @@ Both sides of this comparison use the fitted glasses and the original camera edi
 | **Native total** | **73.78 s** | **55.60 s** | **56.13 s** | — |
 | Hero 121–126 | 18.45 s | 14.51 s | 13.51 s | 2,442 → 1,623 ms |
 
-All 78 PPMs from each new run matched the fitted reference byte for byte. The [timing log](../../evidence/cafe-workgroups.csv) includes the SHA-256 of each range’s PPM files concatenated in frame order. See the [100% crops](../../evidence/cafe-workgroups.png). Native wall time fell by 24–25%. The original 1,983-frame edit projects to **19.0–19.2 minutes** with the same per-shot calculation, excluding compilation, audio and encoding. This is an estimate on one card under varying workstation load.
+All 78 PPMs from each new run matched the fitted reference byte for byte. The timing log includes the SHA-256 of each range’s PPM files concatenated in frame order. See the 100% crops. Native wall time fell by 24–25%. The original 1,983-frame edit projects to **19.0–19.2 minutes** with the same per-shot calculation, excluding compilation, audio and encoding. This is an estimate on one card under varying workstation load.
 
 On the wide shot, host work during tracing took 472–517 ms per warm frame, compared with 480–483 ms for the GPU. These intervals overlap. Check both when profiling ensemble scenes. On the close-ups, GPU tracing still takes longer.
 
@@ -933,7 +933,7 @@ This comparison reruns the 4×8 player above on GPU1 (RX 7900 XT) with the same 
 | **Native total** | **52.88 s** | **49.11 s** | **49.38 s** | |
 | Hero 121–126 | 13.38 s | 13.04 s | 13.05 s | 20.59 → 5.06 MB |
 
-A third run after adding an early check for invalid face layouts took **49.28 s native** and **13.05 s Hero**. All three runs matched all 78 control frames byte for byte, including the [100% crops](../../evidence/cafe-workgroups.png). See [timings, geometry counters and frame hashes](../../evidence/cafe-persistence.csv). The older player predates the new geometry counters, so those cells are blank. On the table shot, 668,164 primitives avoided full reconstruction per warm frame. Of those, 615,144 needed only a camera-facing update. Median host work during tracing fell from 461 to 396–399 ms. GPU tracing stayed near 479–480 ms.
+A third run after adding an early check for invalid face layouts took **49.28 s native** and **13.05 s Hero**. All three runs matched all 78 control frames byte for byte, including the 100% crops. See timings, geometry counters and frame hashes. The older player predates the new geometry counters, so those cells are blank. On the table shot, 668,164 primitives avoided full reconstruction per warm frame. Of those, 615,144 needed only a camera-facing update. Median host work during tracing fell from 461 to 396–399 ms. GPU tracing stayed near 479–480 ms.
 
 Native elapsed time fell 6.6–7.1% across these four short ranges. They include four cold starts. Applying the earlier per-shot calculation to the 1,983-frame edit gives about **17.6 minutes** versus 18.5 for this control, excluding compilation, audio and encoding. The full edit was not timed. The six Hero frames saved about 2.5%, with GPU tracing still taking about 1.6 seconds per warm frame.
 
@@ -954,13 +954,13 @@ The [native delivery mode](../sculpt/AUTHORING.md#faster-delivery-for-dialogue) 
 
 Run `./sculpt show word-timing` and `./sculpt test word-timing`. The [score](quit_score.py) derives the start of each take from the preceding PCM length, pause and overlap. The grouped timestamps are local to each recording in centiseconds. Each group gives one onset per word, then a single release. Split a group when the speaker pauses. Match the words to the script, check weak consonants against the audio and keep breaths out of the spoken intervals.
 
-`fitWords` takes ordered `Phone` events and a sequence of `WordWindow` tuples. Both clocks use local 48 kHz samples. Each tuple maps a half-open rehearsal interval to the corresponding recorded interval. Silence between recorded words becomes a rest even if the scratch reading ran them together. Feed the result to `speechTrack` and use measured levels with `actorLine`. Only the shape timing comes from eSpeak. The voices heard in the film come from the stereo WAV. Phone placement within a word is an estimate.
+Use ordered `Phone` events and `WordWindow` tuples on the local 48 kHz clock. Each window maps a rehearsal word to its recorded interval. The actor plan derives pauses, sound changes and effort from the final isolated WAV. Keep the stereo dub at the same start sample.
 
 For the long admission, `hearOut(8)` keeps the listeners from trying to interject. The two chuckles use the same pulses on cheeks, lips and shoulders. Use `pitch` on the compiled player to inspect frame, seat, downward pitch in degrees and mouth aperture. Check frames 1416–1443 for a closed mouth, followed by a new attack on frame 1445.
 
 ## Compare expressive speech
 
-Use `./sculpt show diction` and `./sculpt test diction`. This experiment lives in the development channel. Preview and production use `speechTrack`. New `--native`, `--pipeline` and `--hero` builds use `expressiveSpeech` and individual teeth. Frozen players retain their original behavior. To see the difference on the same recordings, give the study the existing prepared work directory and a **new** output directory.
+Preview and production share expressive speech. Run `./sculpt test speech-sync` for acoustic timing and `./sculpt test diction` for articulation. To compare detail settings with timing held fixed, give the study its prepared work directory and a fresh output directory.
 
 ```sh
 bash examples/cafe/diction.sh /tmp/you-quit/.work /tmp/mouth-study
@@ -968,17 +968,16 @@ bash examples/cafe/diction.sh /tmp/you-quit/.work /tmp/mouth-study
 
 Open `/tmp/mouth-study/Mouth-study.mp4`. The two sides share the actor, camera, light, clock and voice. The head is held still to isolate articulation. Listen for the open-to-rounded transition in Tovin's “how,” Corin's change from “you” to “quit,” and Vale's lip contacts in “backup plan.” The study joins three excerpts at 24 fps, cutting the 48 kHz mix at the same frame boundaries. To encode already rendered frames, append `--encode`.
 
-In a development shot, pass the fitted phones straight into the new track. Compile with `-d:sculptDevelopment`.
+Build the recording once and pass the original phone sequence and word windows.
 
 ```nim
-import sculpt/development
+import sculpt/production
 
-let fitted = phones.fitWords(windows, duration)
-let track = expressiveSpeech(fitted, duration, amount=0.75)
-let line = actorLine(who, start, voice, track, levels)
+let voice = readDelivery(readFile(path), expectedSamples = duration)
+let line = actorLine(who, start, voice, phones, windows)
 ```
 
-The amount runs from 0 (original) to 1 (full, the default). Use `actorPlan` and `playAt` as usual. The additional motion is applied during delivery. A raw `articulate` call still returns the original timing guide. Full strength holds each M, B or P contact for at least 42 ms around its cue, covering the nearest 24 fps sample. The phonemes within each word still use estimated timing.
+Use `actorPlan` and `playAt` as usual. `carrySpeech(performance)` transfers tongue and posture together. A bounded search adjusts internal phones in 10 ms steps. The nearest 24 fps frame includes a seal for M, B and P. Phonemes with similar acoustics can still be ambiguous.
 
 ### Match effort to the voice
 

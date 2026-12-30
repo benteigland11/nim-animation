@@ -27,7 +27,8 @@ proc measure(model:Sculpture,frame:int) =
     if base<0:continue
     let name=group[base+1..^1]
     var family=""
-    for token in ["catch","vane","shinLock","cuffLock","rib","iris","dog","shutter","fin","petal","spine","clutch","damper","cheek","crest","brow","jaw","guard","chevron","pauldron","gill","truss","turbine","sprocket","plunger"]:
+    for token in ["catch","vane","shinLock","cuffLock","rib","iris","dog","shutter","fin","petal","spine","clutch","damper","cheek","crest","brow","jaw","guard","chevron","pauldron","gill","truss","turbine","sprocket","plunger",
+        "quill","flightTip","meter","keeper","pawl","scute","lockPin","ribScale","slider"]:
       if name.startsWith(token) and name.len>token.len and name[token.len].isDigit:
         family=token
         break
@@ -108,6 +109,10 @@ for frame in 0..<shotFrames:
     let id=p.id.string
     let tire=id.endsWith("/tire")
     let sole="/sabot/" in id
+    # Measure the entire planted shoe including the damper housings.
+    # Its internal cooling slides have their own movement contract.
+    # They still participate in floor, silhouette and crossing checks.
+    let planted=sole and "/bypass/cassette/slider" notin id
     var low=100'f32
     for v in p.mesh.vertices:
       let world=apply(p.toWorld,v).rawVec3
@@ -120,7 +125,7 @@ for frame in 0..<shotFrames:
           tightest=frame
       low=min(low,world[1])
       highY=max(highY,world[1])
-      if s>=stop and sole:soles.add world
+      if s>=stop and planted:soles.add world
     if low<floor:floor=low;part=id
     if id.endsWith("/bearing/contact") and abs(low)<0.0005:inc rollers
     if tire and abs(low)<0.0005:inc contacts
@@ -166,13 +171,17 @@ var count:CountTable[string]
 for key,motion in tracks:
   if motion.travel>0.008:count.inc motion.family
   else:echo "Small stroke ",key," ",motion.travel
-echo "Moving mounted assemblies (>8 mm relative to parent) ", count
+var movingTotal=0
+for n in count.values:movingTotal+=n
+echo "Moving mounted assemblies (>8 mm relative to parent) ", movingTotal," ",count
 for (label,expected) in [("catch",24),("vane",12),("shinLock",10),("cuffLock",10),
                          ("rib",8),("iris",12),("fascia",2),("bumper",2),("glass",2),
                          ("dog",24),("fin",14),("cheek",8),("clutch",12),("spine",12),
                          ("damper",12),("shutter",16),("petal",40),("gill",12),("pauldron",16),
                          ("truss",20),("brow",2),("crest",2),("chevron",2),("guard",2),
-                         ("jaw",8),("turbine",18),("sprocket",4),("plunger",2)]:
+                         ("jaw",8),("turbine",18),("sprocket",4),("plunger",2),
+                         ("quill",42),("flightTip",42),("meter",32),("keeper",40),("pawl",80),
+                         ("scute",36),("lockPin",40),("ribScale",24),("slider",1848)]:
   doAssert count[label]==expected, label
 
 echo "Launch stroke ",stroke," m, release ",circuit.drive.releaseSpeed," m/s, descent ",circuit.drive.impactSpeed,
@@ -187,7 +196,7 @@ for i in 60..<shotFrames:
   if i mod 6==0 or i in [69,159,163]:
     echo "frame ",i," moving ",r.active," slow ",r.slow," fast ",r.quick
 echo "Peak simultaneous ",peak," at ",peakFrame," mixed speeds on ",mixed," of 240 intervals"
-doAssert mixed>40 and peak>=40
+doAssert mixed>=141 and peak>=154 and movingTotal>=2492
 
 # A camera move or a rigid upper-body sway must not pass this check.
 var minimum=high(int)

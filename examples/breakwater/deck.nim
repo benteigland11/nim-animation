@@ -1,7 +1,8 @@
 ## The roof becomes a pair of overlapping shoulder guards. The tailgate
 ## rides up around the heel of each guard and locks over its exposed rails.
 import std/math
-import sculpt/tambour
+import sculpt/[tambour,mechanical_rhythm]
+from ./powerclock import story
 from sculpt/industrial import stampNumber
 import ./[foundry,appliance,deployment]
 
@@ -10,17 +11,30 @@ const
   gate* = stackGuide(7,2.51,0.147,0.008)
   cabLine=1.94'f32
   aft= -3.976'f32
-  tailDraw* = ram(39,54)
-  railSeats* = [ram(48,60),ram(51,64),ram(50,61),ram(47,57)]
+  # The top catches take up the load while the lower slats zip shut.
+  gateSlides = [ram(39,54),ram(40,45),ram(43,52),ram(45,48),ram(40,53),ram(49,54)]
+  tailDraw* = gateSlides[^1]
+  # Lift just the seam whose slide is about to start. The forward
+  # section breaks free first, then the fitted ladder sections follow.
+  railLifts = [ram(42,48),ram(48,52),ram(41,49),ram(39,42)]
+  railSeats* = [ram(48,63),ram(52,58),ram(49,65),ram(43,51)]
   packSeat* = ram(86,110)
   # Side thrust, sweep in degrees, and encoder marks for the shoulder catches.
   # The tip leads. The scales beneath it lock from the waist up.
-  stations = [(0.02'f32,10'f32,62,79),(0.13'f32,18'f32,66,84),
-    (0.29'f32,29'f32,61,89),(0.41'f32,28'f32,64,93),(0.45'f32,25'f32,58,76)]
-  ribLocks* = block:
-    var locks:array[gate.count,typeof(tailDraw)]
-    for i in 0..<gate.count:locks[i]=ram(52+4*i,69+4*i)
-    locks
+  stations = [(0.02'f32,10'f32,66,73),(0.13'f32,18'f32,66,88),
+    (0.29'f32,29'f32,70,80),(0.41'f32,28'f32,64,93),(0.45'f32,25'f32,58,70)]
+  # The edge catches snap over while the loaded inner rails are
+  # still extending. Actual seating times also drive the foley.
+  edges* = [ram(65,70),ram(63,82),ram(69,73),ram(66,90),ram(58,65)]
+  ribLocks* = [ram(67,83),ram(74,80),ram(72,92),ram(80,84),
+               ram(76,97),ram(90,95),ram(88,100)]
+
+checkRhythm(rhythm(),railLifts,railSeats)
+checkRhythm(rhythm(minRatio=4,requirePass=true),gateSlides,edges,ribLocks)
+checkInterlock(railLifts,railSeats)
+# Keep something working through the hand plant, including the slow press.
+checkActivity(story.plan,39,story.rise.frame,0,
+  @gateSlides & @railSeats & @edges & @ribLocks)
 
 type DeckPose* = object
   rack*:Pose
@@ -31,44 +45,57 @@ type DeckPose* = object
 func deckAt*(side:RigSide,f:float32):DeckPose =
   let s=side.signOf
   let t=boomFrame(f,side)
-  let split=phase(t,39,46)
-  let swing=phase(t,55,72)
-  let lower=phase(t,60,78)
+  let swing=phase(t,57,76)
+  let lower=phase(t,59,81)
   let dock=packSeat.throwAt(t)
   let lift=phase(t,37,56)
-  let pull=pulse(t,49,61,72)
+  let pull=phase(t,53,68)-phase(t,91,110)
   let x=s*(1.102+0.214*phase(t,46,63))
-  let y=cabLine+0.339*lift-2.446*lower-0.668*dock
-  let z=aft-0.788*pull-0.60*lower+1.12*dock
-  result.rack=moveBy(x,y,z)*rx(-89*swing+23*phase(t,81,107))
-  var travel:array[bed.count-1,float32]
+  let y=cabLine+0.339*lift-2.446*lower-0.668*dock+0.54*pulse(t,70,80,96)
+  let z=aft-0.669*pull+0.52*dock
+  result.rack=moveBy(x,y,z)*rx(-73*swing+7*phase(t,86,107))
+  var split,travel:array[bed.count-1,float32]
   for i,r in railSeats:
+    split[i]=railLifts[i].throwAt(t)
     # The run stops short of a full stack. Rake back the rails and
     # spread the exposed edges as the chassis rises under the shoulder.
-    travel[i]=r.throwAt(t)*0.788-[0.214'f32,0.259,0.229,0.277][i]*
+    travel[i]=r.throwAt(t)*0.89-0.102*phase(t,67,83)-[0.214'f32,0.259,0.229,0.277][i]*
       phase(t,68+i.float32*3,92+i.float32*4)
   for i,station in stations:
     let (reach,angle,start,stop)=station
     let u=ram(start,stop).throwAt(t)
     result.trays[i]=result.rack*rx(-90)*bed.fanAt(i,split,travel,
       s*reach*u,radians(-s*angle*u*Turn/360))*rx(90)
-    let extend=phase(t,float32(start-3),float32(stop-6))
+    let extend=edges[i].throwAt(t)
     result.spurs[i]=result.trays[i]*moveBy(s*(0.14+0.03*i.float32)*extend,0,
       [0.19'f32,0.24,0.28,0.28,0.23][i]*extend)
-  # The shutter clears the heel before rolling onto the outer face.
-  let turn=phase(t,51,69)
-  let cap=phase(t,60,80)
-  let nest=phase(t,59,97)
-  let post=result.rack*moveBy(0,-0.057+2.21*phase(t,43,59)-1.32*nest+0.77*pulse(t,53,70,103),
-    -0.089-1.02*pulse(t,39,54,72)+0.64*cap)*rx(-90*turn-49*nest)*ry(180)
+  # Roll a compressed tailgate around the heel. Use the short rail
+  # behind the ladder until the inside edge can clear the last rung.
+  let turn=phase(t,54,73)
+  let cap=phase(t,87,105)
+  let nest=phase(t,63,82)
+  let heel=0.89*phase(t,47,70)+0.07*pulse(t,56,68,80)-0.26*pulse(t,69,82,96)
+  let recess=0.86*pulse(t,48,74,101)+0.34*pulse(t,68,82,94)
+  let post=result.rack*moveBy(0,heel-0.057,0.64*cap-0.089-recess)*
+    rx(-90*turn-49*nest)*ry(180)
   var tuck:array[gate.count-1,float32]
   for j in 0..<tuck.len:
-    tuck[j]=0.72*tailDraw.throwAt(t)-0.682*ribLocks[j+1].throwAt(t)
+    tuck[j]=0.96*gateSlides[j].throwAt(t)-0.922*ribLocks[j+1].throwAt(t)
   for i in 0..<gate.count:
     let u=ribLocks[i].throwAt(t)
     let sweep=45-4.5*i.float32
     result.shutters[i]=post*gate.fanAt(i,phase(t,33,39),tuck,
       s*(0.42-0.106*i.float32)*u,radians(s*sweep*u*Turn/360))
+
+# This covers the actual sockets in chassis space. The dressed test still
+# checks panel corners, cargo and sand contact against the solved take.
+static:
+  for half in 64..228:
+    let f=half.float32/2
+    for side in RigSide:
+      let pose=deckAt(side,f)
+      let reach=length(pose.shutters[0].translationPart-pose.rack.translationPart)
+      doAssert reach<1.5,"Tailgate root " & $reach & " m from hinge at source frame " & $f
 
 let
   yellow=enamel(vec3(0.94,0.63,0.025),0.07,0.31)

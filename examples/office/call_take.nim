@@ -7,8 +7,16 @@ type GateTake* = object
   scene*:Morning
   first*,past*,reverse*:int
 
+const voices=currentSourcePath().parentDir / "../../evidence/office/gate-voices"
+
+proc gateVoices*():bool =
+  ## The recorded exchange stays out of the repository. Check before `gateTake`.
+  fileExists(voices/"reading.json")
+
 proc gateTake*(profile=actorProfile(61,Temperament.stern)):GateTake =
-  let folder=currentSourcePath().parentDir / "../../evidence/office/gate-voices"
+  let folder=voices
+  if not gateVoices():
+    raise newException(IOError,"The phone call needs its recorded voices in "&folder)
   let score=parseFile(folder/"reading.json")
   let silent=morning(valeProfile=profile)
   result.first=(int(int64(silent.beatAt("lift")))-int(approachLead*48000)+1999) div 2000
@@ -25,15 +33,10 @@ proc gateTake*(profile=actorProfile(61,Temperament.stern)):GateTake =
     if i==3:result.reverse=start div 2000
     var cues:seq[Phone]
     var spans:seq[WordWindow]
-    var levels:seq[float32]
     for p in row["phones"]:cues.add (p[0].getInt,p[1].getStr)
     for w in row["windows"]:spans.add (w[0].getInt,w[1].getInt,w[2].getInt,w[3].getInt)
-    for v in row["levels"]:levels.add v.getFloat.float32
     let voice=readDelivery(readFile(folder/($i & ".wav")),who==Corin,count)
-    let phones=cues.fitWords(spans,count)
-    let track=when defined(sculptDevelopment):expressiveSpeech(phones,count)
-              else:speechTrack(phones,count)
-    lines.add actorLine(who,start,voice,track,levels)
+    lines.add actorLine(who,start,voice,cues,spans)
   result.scene=morning(valeProfile=profile,lines=lines,
     lookOutside=(result.past*2000-arrival)/48000,
     phoneReverse=(result.reverse*2000-arrival)/48000)

@@ -1,7 +1,7 @@
 ## Lighting-only changes on the original office takes. All dimensions in metres.
 import std/math
 import sculpt/cinema
-import ./window, ./basin
+import ./office, ./basin
 when isMainModule:
   import std/[os,strutils]
   import sculpt/denoise

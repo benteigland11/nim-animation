@@ -4,7 +4,7 @@
 
 ## Try the edit
 
-From the checkout or extracted archive root on Linux with Nim 2.2.10, Embree 4 (libembree4.so.4), FFmpeg with libx264, ffprobe and Bash, choose fresh output directories.
+From the checkout or extracted archive root on Linux with Nim 2.4.4, Embree 4 (libembree4.so.4), FFmpeg with libx264, ffprobe and Bash, choose fresh output directories.
 
 ```sh
 WIDTH=1280 SPP=5 WORKERS=22 bash examples/sculpt/shoot.sh examples/sculpt/answer.nim /tmp/answer-wide 168

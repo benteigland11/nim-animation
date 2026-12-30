@@ -7,6 +7,52 @@ up. After scanning the yard, the machine takes one step.
 
 For the long-term shot, build order and acceptance checks, see [The continuous take](HORIZON.md).
 
+## Mechanical density
+
+Run `./sculpt show power-pack`. The [rescue equipment](services.nim)
+builds one set of tools outside the exposure callback. A valve bank converts
+shaft rotation to staggered linear strokes. Each pump rotor turns inside a
+fixed casting. The cooling cartridges ride the existing [folding leaves](scales.nim).
+Each cartridge has six sliding racks. Pass a local stroke to
+`a.coolerCore(mount, service, width, height, depth, vent=stroke)`.
+Zero closes the face. One telescopes three rows per side into separate
+depth lanes, opening a central passage. The fixed frame and each moving
+rack batch separately by finish. Fins on the same rack move together.
+
+Give the stroke its own timing so the mechanism can work while its carrier
+is stationary. The [drive schedules](banks.nim) stagger wrist and shoulder
+relief through the hand plant and lift. After the stride, the chest shutters
+reopen in sequence. Six sliding dust shields on each side retract to reveal
+counter-rotating impellers. The shield return and the [lock sounds](rehearse.nim)
+use the same seat time. Run `./sculpt test fold-bank` with the pinned baker to
+measure all 1,524 racks against their own housings across the shot.
+
+The standard build uses eight ports, 21 fins and ten vanes. Add
+`-d:breakwaterMacro` to the player build for 13 ports, 44 fins and 16 vanes.
+Both variants retain the same shot, clock, mounts and sound cues. At the
+standing pose they contain 35,168 and 57,054 modeled pieces respectively.
+The renderer receives 13,384 and 13,704 pieces after grouping rigid stock by
+finish. Parts that move relative to each other always keep separate mounts.
+The high-detail build carries 34,036 solids on those 1,524 racks, including
+the two moving brass edges of each cartridge.
+
+From the repository root, point `BREAKWATER_TAKE` to a baked rescue truck
+take. Compare the same pose with and without batching. The CPU measurement
+covers dressing only. It excludes the solver, setup and GPU.
+
+```bash
+./sculpt test power-pack
+./sculpt test fold-bank
+./sculpt test armor-clearance
+./sculpt test sliding-deck
+for density in '' -d:breakwaterMacro; do
+  for count in '' -d:powerIndividual; do
+    nim c -r -d:release -d:sculptDevelopment --threads:on $density $count \
+      -o:build/power-study examples/breakwater/power_study.nim "$BREAKWATER_TAKE"
+  done
+done
+```
+
 ## Direct the action
 
 For the desert film, start with the [uncut wide master](#stay-in-the-wide-shot).
@@ -174,18 +220,22 @@ a second, independently sliding pressed blade. The seven rear shutter
 leaves turn their chevrons inward. The faceted spars on their reverse
 faces lock into opposing diagonals along the spine.
 
-Use `./sculpt show sliding-deck`. Give a bank of five trays four strokes,
-one per gap. `cascadeAt` accumulates travel along the guide. Stop short
-of full retraction to leave an exposed edge on each tray. Use `fanAt`
-to add lateral offset along the header and rotate in the plane of the
-leaf. Both motions wait for full separation. Size the lane for the
-entire payload, including handles on one face and reinforcement on the
+Use `./sculpt show sliding-deck`. Pass four lifts and four slides to
+`bed.fanAt(i, lifts, slides, offset, angle)` for five trays. A slide can
+start as soon as its own gap is open. The other trays ride along until
+their lifts fire. Lateral offset and rotation wait for all gaps to open.
+Retract the boom first, shorten the deck before the main swing, then
+roll the compressed chevrons around the heel once the ladder clears.
+Stop short of full retraction to leave an exposed edge on each tray.
+Size the lane for the entire payload, including handles on one face and reinforcement on the
 other. Use a constant array of stops for the ribs, shared with the
 [foley pass](rehearse.nim).
 
 Run `BREAKWATER_TAKE="$out/take.json" ./sculpt test sliding-deck`.
-The fixture checks the loaded trays, outer blades and shutters against
-each other every half source frame from 32 to 114. The take adds both
+The fixture limits rear overhang, height and tailgate reach in chassis space
+so a clear but exaggerated swing fails too. It checks the loaded trays,
+outer blades and shutters against each other every half source frame
+from 32 to 114. The take adds both
 assemblies against the dressed vehicle every half edit frame. It also
 projects their mounted vertices through the `crane` and `aft` lenses at
 the 7:3 delivery aspect to catch clipped tips during the overtake. Check
@@ -400,6 +450,70 @@ crossings serve as collision controls. The test also bounds hub travel,
 checks clearance against the solid cab and keel and verifies that the
 full hub transform stays seated through the step. A positive separation
 bound only covers the sampled times.
+
+## Vary the speed of individual parts
+
+Watch the roof as the cab starts to rise. The second rail starts after
+the first and seats before it. The third and fourth outer blades take
+four and twenty-four source frames respectively, while the whole rack
+keeps turning. The [deck](deck.nim) shares those stops with the
+[sound pass](rehearse.nim). Measure each stroke relative to its mount.
+Changing just the start time leaves the speed of each stroke unchanged.
+
+For repeated hinges, use `./sculpt show fold-bank`. Give the bank one
+parent phase, then compile a relative effort for each leaf in mount order.
+
+```nim
+import sculpt/[folding,socketrail]
+const vents = foldBank(3, vec3(0.7,0.1,0.024),87,14,gap=0.006).drivenBy(
+  driveBank(0,1,0.75,[4'f32,1,3]))
+let leaves = vents.foldAt(0.5)
+```
+
+Here the first leaf is still moving when the second hits its stop.
+The weights are proportional to travel divided by speed. The overlap
+sets how early each follower can start. Use a normalized 0–1 schedule
+and sample the same leaf progress for lock sounds, since the last leaf
+in the array can finish early. Reversing the phase retraces the same path.
+See [the fitted banks](banks.nim) and `./sculpt test fold-bank` for checks
+on active duration, travel and spacing.
+
+### Catch timing regressions at compile time
+
+Run `./sculpt show mechanical-rhythm` and `./sculpt test mechanical-rhythm`.
+Import `sculpt/mechanical_rhythm` and check the same constants that drive
+the poses and foley. The checks run in the Nim VM during ordinary builds.
+
+```nim
+checkRhythm(rhythm(minRatio=4,requirePass=true),gateSlides,edges,ribLocks)
+checkInterlock(railLifts,railSeats)
+checkActivity(story.plan,39,story.rise.frame,0,
+  @gateSlides & @railSeats & @edges & @ribLocks)
+```
+
+- `checkRhythm` grades each named bank separately. It accepts powered
+  folds, arrays of rams, actuator cascades and both directions of a shuttle.
+  The default longest stroke takes at least twice the shortest. At most
+  half the starts or stops can cluster in any 2.5% of the bank span.
+  One slow outlier cannot hide identical followers. By default, at most
+  two thirds of strokes may be within 2.5% of the same duration
+  (`maxSimilar` and `clusterWidth`). Interior gaps may occupy at most
+  10% of the span. Tune `minRatio`,
+  `maxCluster`, `clusterWidth` and `maxGap` for the mechanism. With
+  `requirePass`, a follower must start later and seat earlier, by more
+  than the cluster width on both ends. Leave intentional unison alone.
+- `checkInterlock` pairs each lift with its slide. The slide may start
+  on the lift's seat. Other lifts can still be running.
+- `checkActivity` samples source-clock rams on the edit's frame boundaries,
+  including both endpoints. The fourth argument allows a number of
+  consecutive unchanged frame intervals. Choose the intended action
+  range and include just the mechanisms meant to carry it. A camera move
+  or an advancing auxiliary clock cannot mask a held source.
+
+These are local travel times. A longer stroke can also cover more distance.
+The checks cannot tell how big the motion looks through the lens. Breakwater
+also samples its hinge reach and braking handoff at compile time. Keep the
+dressed clearance tests and review the shot for occlusion and physical weight.
 
 ## Drive into a hard stop
 
@@ -817,7 +931,12 @@ The body then follows the shoe as the trailing leg folds underneath.
 Declare `turnCatch(brake, start, toe, seat, carry)` on the edit clock.
 Start at hand lock and choose a toe strike at or after the end of road
 travel. Here 32% of the angular speed at hand lock survives to toe strike.
-The foot absorbs it over six frames. The timing and carry are directed.
+The foot absorbs it over six frames. The contact clock calls
+`checkHandoff(handCatch,recovery,contactTick(outrigger.release),minEntry=0.8,minCarry=0.30)`.
+This checks that the hand takes at least 80% of approach speed into the
+slide, locks while the chassis is moving, and stays down until toe strike.
+The toe must receive at least 30% of the yaw rate at hand lock.
+The timing and carry are directed.
 The model integrates the angular speed to preserve a continuous heading.
 
 Apply `turnAt` to the same skid sample that drives the hand. Rotate the

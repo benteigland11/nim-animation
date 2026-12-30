@@ -33,7 +33,7 @@ These mechanisms are art directed. The shutters and gears have prescribed ratios
 
 ## Run with the earlier engine
 
-Use Linux x86-64 with Nim 2.2.10, a C compiler, Embree 4 (`libembree4.so.4`), Bash and FFmpeg with libx264 and ffprobe. From a folder containing both archives, extract only the earlier engine and dependencies. Leave all previous examples out.
+Use Linux x86-64 with Nim 2.4.4, a C compiler, Embree 4 (`libembree4.so.4`), Bash and FFmpeg with libx264 and ffprobe. From a folder containing both archives, extract only the earlier engine and dependencies. Leave all previous examples out.
 
 ```sh
 mkdir meridian-test

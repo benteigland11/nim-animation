@@ -16,6 +16,8 @@
 ## - Supports both discrete GPU Vulkan + persistent BVH + HIP OIDN (`renderGpuStills`
 ##   under `-d:sculptDevelopment -d:animWithGl`) and multi-threaded CPU `.cinematic`
 ##   OIDN + `opticalPrint` fallback.
+from ../transformers/cast_strength import Machine, physicalModel
+const gtStrength* = physicalModel(Machine.apex)
 import std/strutils
 import sculpt/compose
 import sculpt/auto_body

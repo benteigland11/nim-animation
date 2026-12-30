@@ -66,6 +66,7 @@ let alternate = tovinRell.withHair(cropped,29500)
 
 For a runtime design, use `hairPlan(taperCut, tightCoils, profile=barberProfile(guardMm=2, crownMm=28, frontMm=35))`. The macro and constructor share validation. Use a guard between 0.5 and 18 mm. Crown and front lengths must each be at least the guard length, up to 95 and 118 mm respectively. Layering, edge softness and individual growth vary the actual lengths.
 
+* Set `flow=curtains` with `part center` and `texture looseWaves` for a softer split fringe. A long front (104 mm), low fade and 17 mm guard keep a little weight over the ears.
 * Raise `fade` from 0 to 1 to carry the short guard higher. The transition follows the head around the ears and down the back.
 * Choose `parted`, `sweptBack` or `brushedForward` for the main flow. A signed `whorl` from −1 to 1 changes crown rotation. Zero removes the rotation.
 * `grey` sets the overall fraction of silver hair. `templeGrey` in 0 to 1 adds local silver to the remaining hair at the temples.

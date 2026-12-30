@@ -13,13 +13,30 @@ A 30-second widescreen chase at 24 fps. [Coverage](coverage.nim) supplies the ca
 
 ## Hold the miss
 
-The unbroken side view, grab and moving pickup last 9.25 seconds. The edit borrows 18 frames after the cab settles and 30 frames from the pursuit. In [stunt](stunt.nim), a constant `speedRamp` turns 14–16 seconds of the earlier shot into 14–18 seconds on screen with a 0.75-second ease at each end. The existing flight already plays at 61.7% speed. The new middle plays at about 23.7% of real time. The apex is at frame 384 and the wheels land at 468.
+The unbroken side view, grab and moving pickup last 9.25 seconds. The edit borrows 18 frames after the cab settles and 30 frames from the pursuit. In [the action score](sequence.nim), a `ramp` turns 14–16 seconds of the earlier shot into 14–18 seconds on screen with a 0.75-second ease at each end. The existing flight already plays at 61.7% speed. The new middle plays at about 23.7% of real time. The apex is at frame 384 and the wheels land at 468.
 
-Use `stuntTick` to sample the original clock from a shutter tick for both vehicles, the camera and loose paper. Use `editTick` for the opposite direction when scheduling cuts, wake releases and the moving engine listener. [Mix](mix.py) reads the inverse from [Profile](profile.nim) to space the finger clicks without stretching their attacks. Run `./sculpt test speed-ramp` before changing either duration. Rebuild the profile, audio and film together.
+Run `./sculpt show ramp-score` and `./sculpt test ramp-score`. Change only `MISS_FRAMES` to lengthen the miss. At 120 frames the edit lasts 31 seconds, the apex moves to 396, the landing to 492 and the pursuit cut to 668. To rehearse without a film render, use the same inputs as the rebuild below.
+
+```sh
+work=$(mktemp -d)
+nim c -d:release --threads:on -d:sculptDevelopment -d:missFrames=120 -o:"$work/profile" examples/crossing/profile.nim
+"$work/profile" build/crossing/breakwater.json "$work/edit.json" > "$work/profile.csv"
+cat "$work/edit.json"
+```
+
+The [camera](coverage.nim), vehicles and loose paper share `timeline.actionAt`. Wake releases use `timeline.screenSeconds` and the [moving listener](motors.nim) uses `timeline.actionCue`. [Profile](profile.nim) writes the shot ranges and duration to `edit.json` and the sampled clocks to `profile.csv`. The [external mix](mix.py) interpolates this strictly advancing table for the finger clicks. Use the engine's tick inverse for holds or sample-exact events. Rebuild picture and sound together with `MISS_FRAMES=120 bash examples/crossing/render.sh build/crossing build/crossing-long`.
+
+## Rehearse the grab and landing
+
+Run `./sculpt test drive-bank`, `./sculpt test suspension` and `./sculpt test pass-wake`. [Stunt](stunt.nim) uses all three controls. Keep the camera and the edit unchanged when comparing a retake.
+
+* Change the `fist` deadline, overlap or relative effort of any finger. The same four strokes drive twelve links, the ratchet releases and the final latch in [the mix](mix.py). `edit.json` contains the release and seat pairs in source seconds. Check frames 386–409 for the curl. The hand still needs an authored target and clearance inspection.
+* Tune `trackSprings` and `rescueSprings` independently. The chassis filters longitudinal and lateral acceleration over four periods. The GT gets its vertical displacement from the vault solver, with a travel stop. The wheel branch cancels body motion. The `inspect` command samples the four tire meshes and splitter at 15 road poses, including landing and rebound. Check frames 468–474. This is a response to a prescribed path on level ground. Steering and tire slip remain separate.
+* `streetDebris` samples the GT, truck, sliding palm and post-cut escape into separate trails. Six patches place 179 handbills. Each takes one kick from the strongest nearby segment of its assigned trail. Patch coordinates stay fixed if you change the drive. Inspect the brake at frames 170–192, the elevated pass at 384, the exit at 490 and the pursuit at 690. The model does not resolve contact between airborne paper and other props.
 
 ## Dress the intersection
 
-[The curb kit](curb.nim) is included in [avenue](avenue.nim) so the arcade, cars, street trees, kiosks and canopies join the static batches by finish. The hotel sign marks the west corner. The east side keeps a corridor open for the lens. Inspect frames 148–194 for the brake, 384 for clearance above the hand, 436–468 for the lens path and 644–719 for the traffic signals. Keep the main lanes clear. The background cars are parked. Handbills at the brake and along the flight path lift on the physical clock and settle independently.
+Run `./sculpt show finish-batch` and `./sculpt test finish-batch`. The `batchSet` block supplies the `box` and `mountShape` builders. [The curb kit](curb.nim) is included in [avenue](avenue.nim) so the arcade, cars, street trees, kiosks and canopies join the static batches by finish. The hotel sign marks the west corner. The east side keeps a corridor open for the lens. Inspect frames 148–194 for the brake, 384 for clearance above the hand, 436–468 for the lens path and 644–719 for the traffic signals. Keep the main lanes clear. The background cars are parked. Handbills at the brake and along the flight path lift on the physical clock and settle independently.
 
 ## Light the avenue
 

@@ -1,0 +1,184 @@
+{
+  "cues": [
+    {
+      "id": "bw_slam_roar",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Rraaagh!",
+      "raw": "voices/raw/bw_slam_roar_91c5a11b59f0.wav",
+      "processed": "voices/processed/bw_slam_roar.wav",
+      "duration_s": 2.8274
+    },
+    {
+      "id": "bw_swing_grunt",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Hraagh!",
+      "raw": "voices/raw/bw_swing_grunt_c7740e2c9f0a.wav",
+      "processed": "voices/processed/bw_swing_grunt.wav",
+      "duration_s": 0.468
+    },
+    {
+      "id": "bw_stand_still",
+      "who": "bw",
+      "kind": "comment",
+      "profile": "titan",
+      "text": "Stand still!",
+      "raw": "voices/raw/bw_stand_still_d5c06aa9ff4e.wav",
+      "processed": "voices/processed/bw_stand_still.wav",
+      "duration_s": 1.9994
+    },
+    {
+      "id": "bw_impact_groan",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Uughh!",
+      "raw": "voices/raw/bw_impact_groan_84be182330e0.wav",
+      "processed": "voices/processed/bw_impact_groan.wav",
+      "duration_s": 0.697
+    },
+    {
+      "id": "bw_recoil_1",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Ghhk!",
+      "raw": "voices/raw/bw_recoil_1_2c9ef0f6e624.wav",
+      "processed": "voices/processed/bw_recoil_1.wav",
+      "duration_s": 0.9426
+    },
+    {
+      "id": "bw_recoil_2",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Aargh!",
+      "raw": "voices/raw/bw_recoil_2_9fa4cf69702e.wav",
+      "processed": "voices/processed/bw_recoil_2.wav",
+      "duration_s": 0.4583
+    },
+    {
+      "id": "bw_gotcha",
+      "who": "bw",
+      "kind": "comment",
+      "profile": "titan",
+      "text": "Gotcha!",
+      "raw": "voices/raw/bw_gotcha_0cee4bf080ef.wav",
+      "processed": "voices/processed/bw_gotcha.wav",
+      "duration_s": 1.9245
+    },
+    {
+      "id": "bw_throw_roar",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Rraaaaghh!",
+      "raw": "voices/raw/bw_throw_roar_cf5125e46f1c.wav",
+      "processed": "voices/processed/bw_throw_roar.wav",
+      "duration_s": 3.6075
+    },
+    {
+      "id": "bw_knee_agony",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Gaaaaargh!",
+      "raw": "voices/raw/bw_knee_agony_80a8e6502fa3.wav",
+      "processed": "voices/processed/bw_knee_agony.wav",
+      "duration_s": 3.1918
+    },
+    {
+      "id": "bw_down_groan",
+      "who": "bw",
+      "kind": "grunt",
+      "profile": "titan",
+      "text": "Uuuugh...",
+      "raw": "voices/raw/bw_down_groan_01ab406f7424.wav",
+      "processed": "voices/processed/bw_down_groan.wav",
+      "duration_s": 2.0854
+    },
+    {
+      "id": "gt_too_slow",
+      "who": "gt",
+      "kind": "comment",
+      "profile": "scrapper",
+      "text": "Too slow, big guy.",
+      "raw": "voices/raw/gt_too_slow_315c0a1339c9.wav",
+      "processed": "voices/processed/gt_too_slow.wav",
+      "duration_s": 1.9528
+    },
+    {
+      "id": "gt_leap_grunt",
+      "who": "gt",
+      "kind": "grunt",
+      "profile": "scrapper",
+      "text": "Hup!",
+      "raw": "voices/raw/gt_leap_grunt_6025e7e5d01f.wav",
+      "processed": "voices/processed/gt_leap_grunt.wav",
+      "duration_s": 0.1875
+    },
+    {
+      "id": "gt_hit_1",
+      "who": "gt",
+      "kind": "grunt",
+      "profile": "scrapper",
+      "text": "Hah!",
+      "raw": "voices/raw/gt_hit_1_6f142448bc80.wav",
+      "processed": "voices/processed/gt_hit_1.wav",
+      "duration_s": 0.3481
+    },
+    {
+      "id": "gt_hit_2",
+      "who": "gt",
+      "kind": "grunt",
+      "profile": "scrapper",
+      "text": "Hgh!",
+      "raw": "voices/raw/gt_hit_2_5062c26d19c5.wav",
+      "processed": "voices/processed/gt_hit_2.wav",
+      "duration_s": 0.3094
+    },
+    {
+      "id": "gt_hit_3",
+      "who": "gt",
+      "kind": "grunt",
+      "profile": "scrapper",
+      "text": "Raagh!",
+      "raw": "voices/raw/gt_hit_3_c0b4886f1557.wav",
+      "processed": "voices/processed/gt_hit_3.wav",
+      "duration_s": 0.5928
+    },
+    {
+      "id": "gt_thrown_oof",
+      "who": "gt",
+      "kind": "grunt",
+      "profile": "scrapper",
+      "text": "Ghh\u2014oof!",
+      "raw": "voices/raw/gt_thrown_oof_8598e52394cc.wav",
+      "processed": "voices/processed/gt_thrown_oof.wav",
+      "duration_s": 0.7507
+    },
+    {
+      "id": "gt_my_turn",
+      "who": "gt",
+      "kind": "comment",
+      "profile": "car_grille",
+      "text": "My turn.",
+      "raw": "voices/raw/gt_my_turn_26a422e41e5b.wav",
+      "processed": "voices/processed/gt_my_turn.wav",
+      "duration_s": 1.4476
+    },
+    {
+      "id": "gt_stay_down",
+      "who": "gt",
+      "kind": "comment",
+      "profile": "scrapper",
+      "text": "Stay down.",
+      "raw": "voices/raw/gt_stay_down_0af6fae062e5.wav",
+      "processed": "voices/processed/gt_stay_down.wav",
+      "duration_s": 1.3125
+    }
+  ]
+}

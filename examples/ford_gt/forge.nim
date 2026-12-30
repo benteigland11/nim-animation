@@ -1,5 +1,6 @@
 ## Stamped alloy, blackened castings and edge-worn red outer skins.
 import std/math
+from ./heatshield import vents
 import sculpt/[compose,auto_body,industrial]
 from ../breakwater/foundry import bar,strip,dial,line,stud,beam,part,casework,
   carbon,joint,alloy,nickel,dark,rx,ry,rz
@@ -103,6 +104,7 @@ proc skull*(a:var Sculpture,m,collar:Mount,t,wake,lock:float32) =
     a.casework(fin,spur,steel,s*0.008,0.017,0.041,0.043,0.24,0.057)
     a.casework(fin,spar,recess,s*0.004,0.041,0.067,0.015,0.151,0.014)
     a.socket(fin,0,-0.05,0.063,0.014)
+    a.vents(fin,moveBy(s*0.004,0.055,0.074),0.027,0.134,0.009,t,4.58+0.092*s,56+ord(s>0),true)
     a.gearFace(q.child("temple",moveBy(s*0.207,0.02,0.012)*ry(s*80)*rz(s*0.82*pumpDegrees(t))),0.094,16)
     a.casework(q,spur,iron,s*0.181,-0.046,0.087,0.097,0.225,0.149,rz(-s*21))
     a.casework(q,spur,scaleMail,s*0.175,-0.065,0.159,0.049,0.198,0.065,ry(s*17)*rz(-s*24))
@@ -130,6 +132,7 @@ proc skull*(a:var Sculpture,m,collar:Mount,t,wake,lock:float32) =
       a.casework(cheek,spur,if j==0:mill else:steel,0,0,0,0.111-0.009*u,0.043,0.049)
       a.strip(cheek,alloy,0,0.011,0.019,0.065-0.008*u,0.006,0.008)
       a.socket(cheek,s*0.027,0,0.019,0.006)
+      a.vents(cheek,moveBy(-s*0.009,0,0.025)*rz(s*90),0.028,0.042,0.006,t,4.35+delay,48+j+4*ord(s>0))
     a.beam(q,burnt,vec3(s*0.169,0.008,0.135),vec3(s*0.097,-0.161,0.195),0.014)
     a.beam(q,mill,vec3(s*0.098,-0.16,0.193),vec3(s*0.055,-0.19,0.211),0.011)
     for j in 0..2:
@@ -158,6 +161,7 @@ proc shoulder*(a:var Sculpture,site:Mount,s,t:float32) =
       a.casework(plate,spur,if i==1:steel else:scaleMail,0,0.017,0.027,0.14,0.248,0.057,rz(-s*side*9))
       a.casework(plate,spar,mill,-s*side*0.038,0.015,0.049,0.018,0.164,0.017,rz(-s*side*6))
       a.socket(plate,s*side*0.021,0.072,0.051,0.013)
+      a.vents(plate,moveBy(s*side*0.013,-0.026,0.055)*rz(-s*side*9),0.074,0.124,0.016,t,2.86+0.139*j+0.087*s+0.052*side,24+i+4*ord(side>0)+8*ord(s>0),true)
       a.beam(m,steel,p,posePoint(mount,vec3(s*side*0.054,0.032,-0.016)),0.022)
   let p=fordGtFenderPoint(s,0.59,0.59)
   let open=phase(t,3.09,3.92)
@@ -189,6 +193,7 @@ proc lockChin*(a:var Sculpture,site:Mount,t:float32) =
       a.casework(slat,wedge,steel,0,0,0,0.034,0.195,0.029)
       a.strip(slat,carbon,0,0,0.013,0.015,0.142,0.008)
       a.stud(slat,burnt,0,0.071,0.017,0.009)
+      a.vents(slat,moveBy(0,-0.009,0.017),0.024,0.117,0.008,t,3.79+0.111*f+0.08*s,60+j+4*ord(s>0),true)
     let fog=m.child("bezel" & $s,moveBy(s*0.625,0.268,2.09+0.148*deploy)*ry(s*32))
     a.line(fog,steel,0,0,0,0.083)
     a.line(fog,burnt,0,0,0,0.069)
@@ -212,6 +217,7 @@ proc radiatorBack*(a:var Sculpture,tub:Mount,t:float32) =
       a.socket(q,k*0.138,0.203,0.105,0.014)
     let fan=q.child("rotor",moveBy(0,0.04,0.084)*rz(s*(286*rise+1.35*pumpDegrees(t))))
     a.gearFace(fan,0.144,18)
+    a.vents(q,moveBy(0,-0.186,0.082),0.353,0.105,0.021,t,3.83+0.18*s,71+ord(s>0),true)
 
 proc sleeve*(a:var Sculpture,m:Mount,root,tip:Vec3,s,t:float32) =
   ## Open truss about the shoulder's telescoping piston. The band and its
@@ -229,6 +235,7 @@ proc sleeve*(a:var Sculpture,m:Mount,root,tip:Vec3,s,t:float32) =
     a.casework(r,blade,recess,0,0.019,0.018,0.051,0.232,0.019)
     a.bar(r,mill,0,0.013,0.029,0.012,0.174,0.009)
     a.socket(r,0,-0.102,0.021,0.011)
+    a.vents(r,moveBy(0,0.022,0.031),0.044,0.158,0.012,t,3.13+0.078*j+0.091*s,i+10*ord(s>0))
     if i mod 2==0:
       let strut=f.child("track" & $i,ry(36*j+18))
       a.beam(strut,steel,vec3(0,0.47,0.155),vec3(0,0.912,0.11),0.018)

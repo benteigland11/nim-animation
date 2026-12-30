@@ -74,13 +74,13 @@ dualSurface alpineParkaDual:
   let refG = 0.545 * (0.96 + 0.06 * weave)
   let refB = 0.195 * (0.96 + 0.06 * weave)
 
-  # Torso vs sleeve separation (`ax < 0.175` = torso, `ax >= 0.175` = sleeves)
-  let isTorso = 1.0 - ease(0.165, 0.195, ax)
+  # Torso vs sleeve separation (`ax < 0.155` = torso, `ax >= 0.165` = sleeves)
+  let isTorso = 1.0 - ease(0.148, 0.168, ax)
   let isSleeve = 1.0 - isTorso
 
-  # Dark Cordura upper shoulder yoke (`vy > -0.24`) and lower storm skirt (`vy < -0.62`)
-  let shoulderYoke = ease(-0.245, -0.220, vy) * isTorso
-  let hemApron = (1.0 - ease(-0.625, -0.595, vy)) * isTorso
+  # Dark Cordura upper shoulder yoke (`vy > -0.24`) and lower storm skirt (`vy < -0.63`) strictly on torso
+  let shoulderYoke = ease(-0.242, -0.218, vy) * isTorso
+  let hemApron = (1.0 - ease(-0.640, -0.610, vy)) * isTorso
   # Dark Cordura zipper placket down center front (`vz > 0.05, ax < 0.022`)
   let frontZip = (1.0 - ease(0.018, 0.026, ax)) * ease(0.03, 0.07, vz) * isTorso
   let corduraMask = clamp(shoulderYoke + hemApron + frontZip, 0.0, 1.0)
@@ -992,10 +992,6 @@ proc verifyCrewPerformance*(perf: CrewPerformance): CrewMetrics =
       if palmDist > maxPalmErr:
         maxPalmErr = palmDist
         worstPalmSec = tSec
-      let solvedWristW = apply(w.placement, Point[Local](hands.wrist[1])).rawVec3
-      let wristGap = length(solvedWristW - perf.wristLockedWorld)
-      if f == 72:
-        stderr.writeLine("[CREW F72] solvedWristL=" & $solvedWristW & " targetWristL=" & $perf.wristLockedWorld & " gapM=" & $wristGap)
 
   let hipDrop = standHipY - minHipY
   let ok = (maxBootErr < 0.005'f32) and (hipDrop >= 0.35'f32) and (maxPalmErr < 0.020'f32)

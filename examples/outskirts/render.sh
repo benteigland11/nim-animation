@@ -30,7 +30,7 @@ if [[ ! $width =~ ^[1-9][0-9]*$ ]] || ((width % 24)); then
   echo 'Use a positive width divisible by 24 for 2.40:1 video.' >&2
   exit 2
 fi
-compile examples/outskirts/window.nim
+compile examples/outskirts/office.nim
 "$out/run" "$out/frames" 0 "$count" "$width" "${SPP:-16}" "$workers"
 ffmpeg -v error -framerate 24 -i "$out/frames/%04d.ppm" -frames:v "$count" \
   -c:v libx264 -preset slow -threads 12 -crf 14 -pix_fmt yuv420p -movflags +faststart "$out/$name.mp4"

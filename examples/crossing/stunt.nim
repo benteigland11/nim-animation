@@ -1,5 +1,5 @@
 import std/[math,strutils]
-import sculpt/[compose,pursuit,auto_body,landinggear]
+import sculpt/[compose,pursuit,auto_body,landinggear,socketrail,suspension]
 import ./sequence
 export sequence
 import ../breakwater/[blocking,powerclock,armor,loose_sand]
@@ -8,10 +8,13 @@ from ../ford_gt/circuit import rigTime
 export race_gt, pursuit
 
 const
+  # Heavy inner digit leads. The two short drives race it to their locks.
+  fist* = driveBank(15.03,15.39,0.55,[1.15'f32,0.74,1.04,0.83])
+  trackSprings = suspension(2.45,0.46,2.7,4.6,0.087,0.41)
+  rescueSprings = suspension(1.32,0.39,3.9,6.1,0.14)
   rate = 0.617'f32
   arc* = vaultDrive(1450,0.065,5*rate,0,5400000,125000)
   actionPace* = not defined(streetPace)
-  speed = if actionPace:35.5'f32 else:24.0'f32
   gtScale = 1.19'f32
   apexZ = -0.55'f32
   lane = 2.0'f32
@@ -39,17 +42,24 @@ func timeSkip*(s:float32):float32 =
   if s>=lateCut:later else:0'f32
 func realTime*(s:float32):float32 =
   slow.driveAt(s,1).distance-slow.driveAt(15,1).distance+timeSkip(s)
+func racingLoad(t:float32):DriveState = racing.driveAt(t,entry)
 func racingAt*(s:float32):DriveState =
   let t=realTime(s)
-  result=racing.driveAt(t,entry)
+  result=racingLoad(t)
   result.distance-=racing.driveAt(0,entry).distance
 func gtPoint*(s:float32):Vec3 =
   let r=racingAt(s)
   let t=realTime(s)+2.5*rate
   let y=if t<0:arc.thrustAt(t+0.065).height
         elif t<5*rate:arc.flightAt(t)
-        else: -arc.compressionAt(t-5*rate)
+        else:0'f32
   vec3(lane-r.offset,0.535*gtScale+y,apexZ-r.distance)
+
+func gtRide*(s:float32):RideSample =
+  let t=realTime(s)
+  let sinceTouch=t-2.5*rate
+  let grounded=if sinceTouch>=0:1'f32 else:1-phase(t,-2.1,-1.62)
+  trackSprings.rideAt(t,racingLoad,arc.compressionAt(sinceTouch)/gtScale,grounded)
 
 proc sportsCar*(a:var Sculpture,gt:RigidTake,gp:GroundedRigPlan,s:float32) =
   let r=racingAt(s)
@@ -61,12 +71,12 @@ proc sportsCar*(a:var Sculpture,gt:RigidTake,gp:GroundedRigPlan,s:float32) =
   let pivot=0.535+1.05*phase(beat,2.63,3.49)
   let roll=phase(u,0.13,0.53)-phase(u,0.54,0.88)
   let spin=0.34*u+0.66*phase(u,0.024,0.972)
-  let compression=pulse(s,17.46,17.57,17.84)
+  let ride=gtRide(s)
   let road=shift(ct)*ry(180)*yaw(radians(r.heading))*stretch(gtScale,gtScale,gtScale)
-  let car=road*ry(36*roll-18*tuck)*rz(26*roll-0.31*r.sideAccel)*
-    rx(360*spin+3.2*compression-0.14*r.accel)*moveBy(0,-pivot,0)
+  let car=road*ry(36*roll-18*tuck)*rz(26*roll)*
+    rx(360*spin)*moveBy(0,-pivot,0)*ride.body
   a.emitRunner(root().child("apex",car),gt,gp,rigTime(beat),autoGlassFinish(),beat,true,
-    r.distance/gtScale,r.steeringAngle(2.71),launchRig=s<15)
+    r.distance/gtScale,r.steeringAngle(2.71),launchRig=s<15,axle=ride.axle)
 
 func leadIn*(s:float32):DriveState =
   let t=min(s,7.04'f32)
@@ -74,14 +84,16 @@ func leadIn*(s:float32):DriveState =
   result.distance-=runIn.driveAt(7.04,extraSpeed).distance
   if s<3.5:result.distance+=10.8*(s-3.5)
 
-func escapeAt*(s:float32):DriveState =
-  let t=s-launchAt+timeSkip(s)
+func escapeLoad(clock:float32):DriveState =
+  let t=clock-launchAt
   result=getaway.driveAt(t)
   # Follow the next block in a parallel lane once the cab has closed.
   let lane=[roadChange(1.4,4.9,0,2.1),roadChange(later+3.2,3.9,0,-2.7)].driveAt(t,0)
   result.offset=lane.offset
   result.sideSpeed=lane.sideSpeed
   result.sideAccel=lane.sideAccel
+
+func escapeAt*(s:float32):DriveState = escapeLoad(s+timeSkip(s))
 
 func engineFrame*(s:float32):float32 =
   if s<10.5:max(0'f32,(s-3.5)*24)
@@ -155,6 +167,14 @@ func poseTruck*(take:ContactTake,s:float32):tuple[pose:Deployment,f,aux:float32]
       limb.foot=knee*limb.foot*rx(9*step)
       for j in 1..2:limb.wheels[j]=knee*limb.wheels[j]
       p.sides[side]=limb
+  # Stop applying road loads as the arm takes over. Use the skipped
+  # physical time on exit so there is no impulse at the pursuit cut.
+  if s<7.1 or s>launchAt:
+    let springs=if s<7.1:rescueSprings.rideAt(s,leadIn,coupling=1-phase(s,5.94,7.1))
+                else:rescueSprings.rideAt(s+timeSkip(s),escapeLoad,coupling=1-phase(f,45,76))
+    p.body=p.body*springs.body
+    for side in RigSide:
+      for w in p.sides[side].wheels.mitems:w=springs.axle*w
   let grab=phase(s,11.95,14.81)*(1-phase(s,15.48,17.69))
   let followHand=phase(s,14.36,15.97)
   let watch=phase(s,11.45,14.96)*(1-phase(s,15.38,17.35))
@@ -173,8 +193,12 @@ func poseTruck*(take:ContactTake,s:float32):tuple[pose:Deployment,f,aux:float32]
 
 proc truck*(a:var Sculpture,take:ContactTake,s:float32) =
   let (p,f,aux)=take.poseTruck(s)
-  let finger=lerp(f,183+33*phase(s,15.03,15.39),phase(s,12.3,14.5)*(1-phase(s,16.6,18.1)))
-  a.dress(p,f,aux,finger)
+  let weight=phase(s,12.3,14.5)*(1-phase(s,16.6,18.1))
+  let digits=fist.cascadeAt(seconds(s),183,216)
+  let thumb=lerp(f,183+33*phase(s,fist[0].release,fist[^1].seat),weight)
+  var offsets:array[4,float32]
+  for i,value in digits:offsets[i]=lerp(f,value,weight)-thumb
+  a.dress(p,f,aux,thumb,offsets)
 
 import sculpt/sandwake
 func smoke*():string =
@@ -192,7 +216,7 @@ func smoke*():string =
   wake.dustGlsl(0.00188).replace("1.11,.711,.346","0.68,.74,.83").replace("1.23,1.01,.78","0.69,.79,.91")
 
 from ../breakwater/foundry import strip
-from sculpt/motion import variation,draw
+import sculpt/passwake
 proc scrape*(art:var Sculpture,s:float32) =
   if s<7.12 or s>8.09:return
   let sparks=root().child("skate",rx(0))
@@ -215,25 +239,32 @@ proc scrape*(art:var Sculpture,s:float32) =
 let handbill=patch(4,2,proc(u,v:float32):Point[Local]=
   localPoint((u-0.5)*0.168,0.009*sin(u*6.28+v*2.5),(0.5-v)*0.235))
 let printPaper=enamel(hexColor("#bbb09a"),0,0.84)
-proc slipstream*(a:var Sculpture,s:float32) =
+type StreetDebris* = WakeScatter
+func streetDebris*(take:ContactTake):StreetDebris =
+  # Keep the skip out of the sweep. Match each patch to its nearby pass.
+  var gt,truck,palm,exit:WakeTrail
+  for i in 0..480:
+    let s=i.float32/24
+    gt.tracePass(realTime(s),gtPoint(s))
+    if s>=3.5 and s<=7.75:
+      let p=take.poseTruck(s).pose
+      truck.tracePass(realTime(s),p.body.translationPart)
+      if s>=7:palm.tracePass(realTime(s),p.pos(p.sides[starboard].fist))
+  for i in 0..84:
+    let s=lateCut+i.float32/24
+    exit.tracePass(realTime(s),take.poseTruck(s).pose.body.translationPart)
+  template paper(trail:WakeTrail,firstIndex:int,patch:untyped) =
+    result.scatterStrip(trail,patch,7489,firstIndex,0.023,0.66,1.28)
+  paper(gt,0,wakePatch(45,450,615,4,1.6,4.1,6,46))
+  paper(truck,45,wakePatch(25,-68,-7,0,2.6,4.7,6.3,28))
+  paper(palm,70,wakePatch(16,-1.7,2.7,3.5,0.7,2.3,3.6,9))
+  paper(gt,86,wakePatch(28,49,104,2,1.8,3.6,5.6,38))
+  paper(gt,114,wakePatch(33,-108,-52,2,1.6,4.2,6.1,38))
+  paper(exit,147,wakePatch(32,-1012,-902,0,2.9,5.1,7.4,32))
+
+proc slipstream*(a:var Sculpture,items:StreetDebris,s:float32) =
   let t=realTime(s)
-  if s<3.5 or s>=lateCut:return
-  for i in 0..47:
-    let seed=variation(7489,i)
-    let side=if i mod 2==0:1'f32 else: -1'f32
-    let brake=i<18
-    let z=if brake:seed.draw(0,-1.7,2.7) else:seed.draw(0,-64,48)
-    let mark=if brake:realTime(7.08)+seed.draw(1,0,0.25) else: -z/speed+seed.draw(1,0.04,0.25)
-    let span=seed.draw(2,1.33,3.34)
-    let u=clamp((t-mark)/span,0'f32,1'f32)
-    let gust=4*u*(1-u)
-    let wind=1-(1-u)*(1-u)
-    let flap=seed.draw(3,0,6.28)+u*seed.draw(4,15,38)
-    let outboard=seed.draw(5,3.6,5.1)+seed.draw(6,1.46,3.23)*wind+gust*0.25*sin(flap)
-    let y=0.022+gust*(seed.draw(7,0.52,1.83)+0.13*cos(flap))
-    let dz=if brake:wind*3.7 else: -wind*seed.draw(8,3,8)
-    let size=seed.draw(9,0.4,1.05)
-    let paper=moveBy(side*outboard,y,z+dz)*yaw(radians(flap*0.63))*
-      pitch(radians(gust*1.43*sin(flap)))*roll(radians(gust*1.16*cos(flap*0.6)))*
-      stretch(size,size,size)
+  for i,bill in items:
+    let size=bill.size
+    let paper=bill.item.tumbleAt(t)*stretch(size,size,size)
     a.put(root(),"handbill" & $i,handbill,printPaper,paper)

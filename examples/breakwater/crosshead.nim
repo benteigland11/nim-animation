@@ -47,7 +47,7 @@ proc crosshead*(a:var Sculpture,m:Mount,f:float32) =
   a.bar(m,seal,0,0.053,0.001,1.37,0.813,0.035)
   for i in -33..33:
     a.strip(m,parker,i.float32*0.019,0.063,0.023,0.006,0.769,0.016)
-  a.scales(m.child("cooler",moveBy(0,-0.299,0.033)),cooler,phase(f,69,107),joint,steel)
+  a.scales(m.child("cooler",moveBy(0,-0.299,0.033)),cooler,phase(f,69,107),joint,steel,vent=pulse(f,93,124,161))
   for q in [-0.309'f32,0.441]:
     a.bar(m,casing,0,q,0.048,1.34,0.057,0.082)
     for k in -5..5:a.fasten(m,k.float32*0.118,q,0.089,0.54)

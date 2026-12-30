@@ -1,11 +1,13 @@
 import sculpt/[compose,clearance,contacts]
-import sculpt/[rounddance,finalrender,casting]
+import sculpt/[rounddance,finalrender,casting,facelight]
 import ./[eden,womenswear,invitation,meadowtake]
 from world/basin_world import addOliveBronzeTree
 import std/[os,strutils,json]
 
 
-const steps=roundDance(1.44,0.86,10'f32/24,18,13,6)
+let summer=getEnv("DUET")=="waltz" and getEnv("MEADOW_SUMMER")=="1"
+let steps=roundDance(1.44,0.86,10'f32/24,18,13,6,sustained=summer)
+let daylight=summer or (getEnv("DUET")=="waltz" and getEnv("MEADOW_DAYLIGHT")=="1")
 # Same contact material and actor mass for the field and the floor study.
 const footing=driveSettings(mass=60).withGroundReaction(friction=0.70)
 # Eden's face has a dense freckle field. Carry more pigment variation
@@ -15,17 +17,26 @@ proc castEden(last:Tick,partner:bool):Fitting =
   const sample=Woman.miraSen
   var form=forms[sample]
   form.style.grade=form.style.grade.withBustResponse(responses[sample])
-  let actor=walkingModel(edenReed(EdenCut.sleek,parseInt(getEnv("HAIRS","16500"))).withFaceDetail(2),form,vec3(0.51,0.279,0.192),
+  var actor=walkingModel(edenReed(EdenCut.sleek,parseInt(getEnv("HAIRS","16500"))).withFaceDetail(2),form,vec3(0.51,0.279,0.192),
     bodyProgram=(if getEnv("CONTROL_SKIN")=="1":nil else:edenBody))
+  if daylight and getEnv("CONTROL_SKIN")!="1":
+    const sunSkin=DermisProfile(pigment:1.35,vessels:1.12,relief:1.09,oil:0.84,depth:1.11)
+    actor=actor.withSkinProfile(sunSkin)
   let style=form.style
+  let phrase=steps
+  let flowing=summer
   func motion(t:Tick):WalkBeat=
-    result=steps.danceBeat(style,t)
+    result=phrase.danceBeat(style,t)
     if partner:
       # Gather the inside arm just before passing the open hand. Her step
       # and support stay on the solo path. The wrist trails the elbow.
       let s=t.int64.float32/48000
-      result.stance.arms[1].outward-=0.32*beat(4.04,4.48,4.57,4.75,s)
-      result.stance.arms[1].carry-=0.36*beat(4.10,4.52,4.60,4.75,s)
+      if flowing:
+        result.stance.arms[1].outward-=0.31*beat(3.92,4.43,4.54,5.03,s)
+        result.stance.arms[1].carry-=0.35*beat(3.99,4.50,4.59,5.13,s)
+      else:
+        result.stance.arms[1].outward-=0.32*beat(4.04,4.48,4.57,4.75,s)
+        result.stance.arms[1].carry-=0.36*beat(4.10,4.52,4.60,4.75,s)
   func look(t:Tick,w:WalkBeat):ActingPose =
     let s=t.int64.float32/48000
     let rise=ease(3,4.2,s)-ease(4.25,5.15,s)+ease(5,6.6,s)-ease(6.8,8.2,s)
@@ -36,6 +47,22 @@ proc castEden(last:Tick,partner:bool):Fitting =
   stderr.writeLine "Preparing the dance"
   let control=getEnv("CONTROL_STEPS")=="1"
   let dance=actor.performModel(motion,last,look,if control:DriveSettings() else:footing)
+  if getEnv("DANCE_TRACE")!="":
+    # Rehearse in world space after the motors and ground response. Keep
+    # the two wrists separate so a fast release can't hide in an average.
+    let trace=open(getEnv("DANCE_TRACE"),fmWrite)
+    trace.writeLine "frame,hip_x,hip_y,hip_z,right_x,right_y,right_z,left_x,left_y,left_z"
+    for n in 0..<240:
+      let t=Tick(n*2000)
+      let beat=dance.human.motion(t)
+      let bones=dance.human.body.bonesAt(t)
+      trace.write n
+      for joint in [beat.gait.pelvis,bones.arm[0][2],bones.arm[1][2]]:
+        let p=apply(beat.placement,Point[Local](joint)).rawVec3
+        trace.write ",",p[0],",",p[1],",",p[2]
+      trace.writeLine ""
+    trace.close()
+    if paramCount()==0:quit(0)
   if not control and getEnv("FORCE_TRACE")!="":
     let trace=open(getEnv("FORCE_TRACE"),fmWrite)
     defer:trace.close()
@@ -213,6 +240,15 @@ let roots=block:
         rest.add max(0'f32,a[1]-hill(a[0],a[2]))
     heights.add rest
   heights
+func gustAt(v:Vec3,seconds:float32):float32 =
+  0.12*sin(2.8*v[0]+v[2]-2.75*seconds)+0.09*sin(v[0]-2.6*v[2]-4*seconds)
+
+proc prairieAir(t:Tick,at:Point[World]):Vec3 =
+  # Grass bends about its resting lean. At head height the same ripples
+  # modulate the prevailing wind in metres per second.
+  let speed=1.72'f32+7.6'f32*gustAt(at.rawVec3,t.int64.float32/48000)
+  vec3(speed,0,0.305*speed)
+
 proc ripple(art:var Sculpture,t:Tick) =
   let seconds=t.int64.float32/48000
   for n,p in field.pieces:
@@ -222,7 +258,7 @@ proc ripple(art:var Sculpture,t:Tick) =
     m[]=p.mesh[]
     for i,pt in p.mesh.vertices:
       let v=pt.rawVec3
-      let gust=0.12*sin(2.8*v[0]+v[2]-2.75*seconds)+0.09*sin(v[0]-2.6*v[2]-4*seconds)
+      let gust=gustAt(v,seconds)
       let h=roots[n][i]
       m.vertices[i]=Point[Local](v+vec3(h*h*gust*2,0,h*h*gust*0.61))
     art.pieces[^1].mesh=m
@@ -250,13 +286,13 @@ proc mark(t:Tick):Point[World]=
 func finalEye(t:Tick):Point[World]=
   let s=t.int64.float32/48000-5.25
   pt(0.37-0.46*s+3.36*ease(2.0,4.92,s),0.79+0.18*sin(1.52*s)+1.36*ease(2.4,5,s),5.37-0.51*s+0.38*s*s)
-func finalMark(t:Tick):Point[World]=
+proc finalMark(t:Tick):Point[World]=
   let s=t.int64.float32/48000
   let c=steps.centreAt(t)
   let back=ease(7.2,10,s)
   pt(c[0]*(0.91-0.64*back),1.04+1.41*back,c[2]*(0.92-0.8*back))
 
-let guest=if duet:watchDance(steps,sec(10.1),quiet) else:nil
+let guest=if duet:watchDance(steps,sec(10.1),quiet,daylight,summer) else:nil
 func watchEye(t:Tick):Point[World]=
   let u=t.int64.float32/48000-1.75
   treeMark(-1.07+0.19*u,1.02,1.43-0.08*u)
@@ -274,9 +310,10 @@ func awayEye(t:Tick):Point[World]=
   pt(-4.08-0.79*u,1.25+0.86*u,4.75+0.93*u)
 
 proc placeCast(art:var Sculpture,t:Tick) =
+  let wind:HairWindField=if daylight:prairieAir else:nil
   for (name,model) in [("eden",edenFit),("guest",guest)]:
     if model==nil:continue
-    art.addModel(root().child(name,model.walk.human.motion(t).placement),model,t)
+    art.addModel(root().child(name,model.walk.human.motion(t).placement),model,t,wind)
 
 if getEnv("CHECK_PASS")=="1":
   if guest==nil or edenFit==nil:quit "Expected DUET=1 with both actors"
@@ -304,7 +341,7 @@ if getEnv("CHECK_PASS")=="1":
   doAssert failures==0
   quit(0)
 
-template dressPrairie(ex,ctx:untyped) =
+proc landscapeAt(ex:var Exposure,t:Tick) =
   ex.light.illuminate(sunlight(Direction[World](sunDir),vec3(8.8,5.72,2.93),degrees(1.45)),sky,1)
   ex.light.film=fmAgXPunchy
   ex.light.exposure=1.15
@@ -315,24 +352,59 @@ template dressPrairie(ex,ctx:untyped) =
     ex.art.put(root(),"floor",blockMesh(vec3(80,0.1,80)),
       enamel(vec3(0.21,0.24,0.255),0,0.89),moveBy(0,-0.05,0))
   else:
-    ex.art.ripple(ctx.tick)
+    ex.art.ripple(t)
+    if summer:
+      ex.art.addOliveBronzeTree(root().child("oak",stretch(1.42,1,1.34)),481,0.70,t,limbs=16,spreading=true)
+      return
     let first=ex.art.pieces.len
-    ex.art.addOliveBronzeTree(root().child("oak",stretch(1.42,1,1.34)),481,0.70,ctx.tick,limbs=59,closeBark=true)
+    ex.art.addOliveBronzeTree(root().child("oak",stretch(1.42,1,1.34)),481,0.70,t,limbs=59,closeBark=true)
     for i in first..<ex.art.pieces.len:
       if "/spray" in ex.art.pieces[i].id.string:
         let v=variation(208,i).draw(0)
         let size=0.49+0.24*v
         ex.art.pieces[i].toWorld=compose(ex.art.pieces[i].toWorld,stretch(size,size,size))
         ex.art.pieces[i].finish=enamel(vec3(0.039,0.127,0.021)+vec3(0.15,0.21,0.014)*v,0,0.79).backlit(0.36)
-  if not landscape:ex.art.placeCast(ctx.tick)
+const waltzLens=27.8'f32
+proc facesAt(t:Tick):array[2,FaceMark] =
+  [edenFit.walk.faceMark(t),guest.walk.faceMark(t)]
+
+proc daylightPlan():FaceLighting =
+  # Meter the offer once. Neither the passing dancer nor a shutter seek
+  # should cause the fill to follow a head or flicker.
+  proc view(t:Tick):Exposure =
+    let eye=waltzEye(t)
+    let aim=waltzMark(t)
+    result=composeShot(t,eye,aim)
+    result.photograph(lens(waltzLens,18,2.65),metres(length((aim-eye).rawVec3)))
+  const at=Tick(104*2000)
+  var probe=view(at)
+  probe.landscapeAt(at)
+  var views:seq[Camera]
+  for i in 0..240:views.add view(Tick(i*2000)).art.camera
+  result=probe.planFaceLight(facesAt(at),key=0.50,ratio=3.6,lenses=views)
+  stderr.writeLine "Daylight readings ",result.before," lamps ",result.lamps.len
+
+let fill=if daylight and not landscape:daylightPlan() else:FaceLighting()
+template dressPrairie(ex,ctx:untyped) =
+  ex.landscapeAt(ctx.tick)
+  if not landscape:
+    ex.art.placeCast(ctx.tick)
+    if daylight:ex.addFaceLight(fill,facesAt(ctx.tick))
 if quiet and getEnv("MEADOW_SOUND")!="":
   writeFile(getEnv("MEADOW_SOUND"),$edenFit.meadowSound(waltz))
   if paramCount()==0:quit(0)
 
-let scene=if waltz:
+# A fixed audition lens for the seated role. It never enters the moving edit.
+let scene=if waltz and getEnv("STUDY")=="guest":
+  composeScene("Meadow Waltz portrait"):
+    cameras:
+      cut "Under the oak",at=sec(0),eye=treeMark(0.51,1.105,1.44),aim=treeMark(0.035,0.861,0.035),mm=66,fstop=5.6
+    layer:
+      dressPrairie(ex,ctx)
+elif waltz:
   composeScene("Meadow Waltz"):
     cameras:
-      cut "Around the oak",at=sec(0),eye=waltzEye,aim=waltzMark,mm=27.8,fstop=2.65
+      cut "Around the oak",at=sec(0),eye=waltzEye,aim=waltzMark,mm=waltzLens,fstop=2.65
     layer:
       dressPrairie(ex,ctx)
 elif quiet:
@@ -369,11 +441,22 @@ let width=getEnv("WIDTH","1600").parseInt
 let height=width*9 div 20
 let samples=getEnv("SPP","4").parseInt
 let dir=paramStr(1)
-let movie=scene.stage.compileEdit()
+var movie=scene.stage.compileEdit()
+if waltz and getEnv("MEADOW_PREROLL")!="":
+  # Start a recovery pass in a separate directory, before the first
+  # missing frame. Only the filter history changes, never the clock or lens.
+  let first=getEnv("MEADOW_PREROLL").parseInt
+  if first<=0 or first>=240 or paramStr(2).parseInt!=first:
+    quit "Start the recovery pass at the requested preroll frame"
+  let at=Tick(first*2000)
+  let view=movie.compositionAt(at)
+  movie=edit(view,cut(Beat(name:"preroll",tick:at),view))
 let preset=take(width div 2,samples,8,height=height div 2).finalRender
 when defined(animWithGl):
   let device=getEnv("SCULPT_GPU","7900 XTX")
-  if getEnv("FILM")=="1":
+  if getEnv("FILM")=="preview":
+    movie.renderGpuFinal(dir,paramStr(2).parseInt,paramStr(3).parseInt,device,preset.nativeDelivery(samples),resume=true)
+  elif getEnv("FILM")=="1":
     movie.renderGpuFinal(dir,paramStr(2).parseInt,paramStr(3).parseInt,device,preset,uncertainty=true,resume=true)
   else:
     var frames:seq[int]

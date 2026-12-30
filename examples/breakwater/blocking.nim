@@ -39,6 +39,7 @@ type
     thigh*,shin*,foot*,arm*,fore*,fist*:Pose
     wheels*:array[3,Pose]
     contactKit*:bool
+    severed*:bool ## Off at the knee. The rams there come apart instead of stretching.
     fingerLoad*:array[4,float32]
     toeLoad*:array[5,float32]
   Deployment* = object
@@ -104,7 +105,7 @@ func shoulderOffset*(f:float32,side:RigSide):Vec3 =
 
 # Short slides at the cab rails. The near hub can enter the space behind
 # the cab as soon as the hand goes down. The far one waits for the door.
-func stop(frame,value:float32):motion.Cue[float32] =
+func stop(frame,value:float32):TrackCue[float32] =
   cue(seconds(frame/24),value)
 
 const

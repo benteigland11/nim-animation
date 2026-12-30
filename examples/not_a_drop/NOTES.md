@@ -14,7 +14,7 @@
 5. **Shot 5 (9.80–12.50 s, frames 236–299) s5_opposite_setdown:** 25 mm distinct low-angle opposite-side (+X) wide shot with full headroom. Unobstructed view of STRIDER-20 kneeling smoothly to set the 3 crates gently onto the wet concrete (10.0–11.65 s) while Sal watches calmly on the left.
 
 ## GPU Benchmark & Render Commands
-- **GPU path verified:** Compile with -d:animWithGl and call renderGpuMovie(..., hip = false, resident = true, pipeline = false). Note: hip = true / pipeline = true fails on this workstation because OIDN HIP plugin is absent, causing silent CPU fallback; setting hip = false, pipeline = false runs Vulkan ray queries directly on the RX 7900 XTX (~8–12 ms GPU trace, ~380–705 ms/frame total with CPU OIDN at 640x360 @ 4 spp).
+- **GPU path verified:** Compile with -d:animWithGl and call renderGpuMovie(..., hip = false, resident = true, pipeline = false). The system OIDN package has no HIP module, so this film denoised on the CPU. For new work, put `build/oidn-2.5.1.x86_64.linux/lib` first in `LD_LIBRARY_PATH` and use `pipeline = true`, which is about 3.5 times faster at the same quality. This film's own settings traced with Vulkan ray queries (~8–12 ms GPU trace, ~380–705 ms/frame total with CPU OIDN at 640x360 @ 4 spp).
 - **Measured Stage 2 full preview:** 300 frames (12.5 s @ 24 fps, 640x360, 4 spp) rendered in 6 min 44 s (~1.34 s/frame amortized including 35-frame pre-roll history).
 - Compile:
   nim c --threads:on --hints:off -d:release -d:sculptDevelopment -d:animWithGl --path:src --path:. --nimcache:build/not_a_drop/gpu_cache -o:build/not_a_drop/not_a_drop_gpu examples/not_a_drop/not_a_drop.nim

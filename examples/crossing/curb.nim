@@ -4,8 +4,6 @@
 let globe=ball(1,8,5)
 let spray=patch(2,1,proc(u,v:float32):Point[Local]=localPoint(u-0.5,0.29*sin(u*3.142)-0.25*v,0.5-v))
 let trunk=revolve(@[(0.56'f32,-0.5'f32),(0.38'f32,0.5'f32)],7)
-let tyre=revolve(@[(0.01'f32,-0.48'f32),(0.86'f32,-0.48'f32),(1'f32,-0.36'f32),
-                   (1'f32,0.36'f32),(0.86'f32,0.48'f32),(0.01'f32,0.48'f32)],16)
 let unitBox=blockMesh()
 
 proc elm(x,z:float32,seed:int) =
@@ -36,46 +34,21 @@ proc elm(x,z:float32,seed:int) =
       let site=endPt*moveBy(dr*cos(da),dy,dr*sin(da))*yaw(radians(da))*roll(radians(p.draw(3,-1,1)))
       mountShape(if j mod 4==0:leaf else:tone,spray,site,0.37,0.25,0.36)
 
-# Loft the sill, beltline and glasshouse from one transverse section family.
-proc coach(sections:openArray[array[4,float32]]):Mesh =
-  var ring:seq[seq[Point[Local]]]
-  for row in sections:
-    let (z,w,y,b)=(row[0],row[1],row[2],row[3])
-    ring.add @[localPoint(w,b,z),localPoint(w,y-0.07,z),localPoint(w*0.88,y,z),
-      localPoint(0,y+0.031,z),localPoint(-w*0.88,y,z),localPoint(-w,y-0.07,z),
-      localPoint(-w,b,z),localPoint(0,b-0.02,z)]
-  loft(ring)
-let lower=coach([[-2.34'f32,0.68,0.71,0.29],[-2.14'f32,0.88,0.81,0.21],
-  [-1.24'f32,0.91,0.91,0.19],[1.64'f32,0.905,0.97,0.19],[2.25'f32,0.84,0.9,0.28]])
-let glazing=coach([[-1.29'f32,0.838,0.99,0.83],[-0.45'f32,0.687,1.45,0.86],
-  [0.78'f32,0.68,1.46,0.88],[1.61'f32,0.83,1.01,0.89]])
-let roof=blockMesh(vec3(1.34,0.093,1.43),metres(0.041),1)
 proc sedan(x,z,heading:float32,paint:Stock) =
-  let car=moveBy(x,0,z)*yaw(radians(heading))
-  template trim(k:Stock,u,y,v,w,h,d:float32) =
-    mountShape(k,unitBox,car*moveBy(u,y,v),w,h,d)
-  mountShape(paint,lower,car,1,1,1)
-  mountShape(window,glazing,car,1,1,1)
-  mountShape(paint,roof,car*moveBy(0,1.467,0.16),1,1,1)
-  trim(paint,0,0.536,2.25,1.67,0.534,0.044)
-  trim(paint,0,0.512,-2.34,1.37,0.409,0.05)
-  trim(black,0,0.49,-2.38,0.74,0.193,0.025)
-  trim(snow,0,0.58,2.28,0.41,0.16,0.04)
-  trim(iron,0,0.35,2.27,1.63,0.065,0.048)
-  if paint==cab:
-    trim(black,0,1.55,0.12,0.71,0.13,0.34)
-    trim(ivory,0,1.643,0.12,0.62,0.106,0.33)
-  for side in [-1'f32,1]:
-    trim(stop,side*0.628,0.765,2.27,0.397,0.127,0.05)
-    trim(snow,side*0.545,0.65,-2.365,0.31,0.1,0.05)
-    trim(paint,side*0.904,1.012,-0.73,0.22,0.121,0.16)
-    trim(rim,side*0.914,0.79,0.44,0.022,0.04,0.175)
-    trim(iron,side*0.9,0.888,0.14,0.024,0.033,2.57)
-    trim(black,side*0.702,1.174,0.184,0.045,0.547,0.121)
-    for v in [-1.47'f32,1.43]:
-      let wheel=car*moveBy(side*0.88,0.33,v)*roll(radians(1.570796))
-      mountShape(rubber,tyre,wheel,0.33,0.214,0.33)
-      mountShape(rim,tyre,wheel,0.198,0.232,0.198)
+  # Nobody parks on the part of the road that is about to break.
+  if x>cut[0][0] and x<cut[1][0] and z>cut[0][1] and z<cut[1][1]:return
+  sedanParts(moveBy(x,0,z)*yaw(radians(heading)),paint==cab,unitBox,proc(trim:SedanTrim,shape:Mesh,at:Pose,w,h,d:float32) =
+    let stock=case trim
+      of SedanTrim.body:paint
+      of SedanTrim.glass:window
+      of SedanTrim.black:black
+      of SedanTrim.iron:iron
+      of SedanTrim.white:snow
+      of SedanTrim.tail:stop
+      of SedanTrim.rubber:rubber
+      of SedanTrim.rim:rim
+      of SedanTrim.ivory:ivory
+    mountShape(stock,shape,at,w,h,d))
 
 proc canopy(x,z,angle:float32,colour:Stock) =
   let axis=moveBy(x,3.38,z)*yaw(radians(angle))
@@ -99,7 +72,7 @@ proc kiosk(x,z:float32,skin:Stock) =
 
 # A limestone arcade on either side of the cross street, viewed over the
 # shoulder during the vault. Recessed shop bays, pilasters and a blade sign.
-proc corner(side:float32) =
+proc corner(side:float32,parked=true) =
   let z=side*28
   box(stone,-31,12,z,27,24,24)
   box(marine,-17.46,12,z,0.35,23.9,23.91)
@@ -142,11 +115,12 @@ proc corner(side:float32) =
           if (bits and (16 shr column))!=0:
             box(bulb,-15.82+(2-column).float32*0.238,13.67-g.float32*1.89-row.float32*0.206,u-0.294,0.24,0.21,0.088)
   elm(-12.22,z+side*6.2,if side>0:601 else:613)
-  sedan(-9.36,z+side*0.28,0,if side>0:cab else:pearl)
-  sedan(-9.39,z+side*7,0,if side>0:navy else:cab)
+  if parked:
+    sedan(-9.36,z+side*0.28,0,if side>0:cab else:pearl)
+    sedan(-9.39,z+side*7,0,if side>0:navy else:cab)
   for j in 0..2:
     let x= -24.3-j.float32*7.5
-    sedan(x,side*10.71,side*1.570796,[pearl,navy,cab][j])
+    if parked:sedan(x,side*10.71,side*1.570796,[pearl,navy,cab][j])
     elm(x,side*14.47,809+int(side)*4+j)
 
 # Move the eye along the lane without placing paint under the hand plant.

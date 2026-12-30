@@ -149,6 +149,10 @@ when defined(performed):
         score.atMark("secondBuilding")-4*frameTicks)
     phrases[ord(who)].deliver(tick-start)
 
+when not defined(performed) and not defined(proceduralVoices):
+  const rehearsals=[dialogue[professor].track.phrase(word(professor,"press"),understated),
+                    dialogue[archivist].track.phrase(word(archivist,"budget"),emphatic)]
+
 func poseAt*(score:StageScore,who:Role,tick:int):ActingPose =
   let w=score.sampleAt(who,tick)
   when not defined(performed):
@@ -159,21 +163,16 @@ func poseAt*(score:StageScore,who:Role,tick:int):ActingPose =
   elif defined(performed):
     let sample=score.deliveryAt(who,tick)
     result.face=sample.face
-    when defined(literalMouth):
-      # Matched ablation. Retain head, eyelids, sound, breath and effort.
-      let origin=score.atMark(if who==professor:"firstLine" else:"reply")
-      let local=tick-origin
-      if local in 0..<dialogue[who].track.duration:
-        let raw=dialogue[who].track.articulate(local).shareAperture()
-        for m in [partLips,seal,roundLips,corners,upperLipUp,lowerLipDown]:
-          result.face[m]=raw[m]
     result.voice=sample.voice
     result.air=sample.inhale
     result.emphasis=sample.emphasis
     result.breath=0.71*sample.breath
     result.nod=sample.dip*0.62+0.18*w[nod]
   else:
-    result.face=dialogue[who].track.articulate(tick-offset)
+    # Rehearsals use the same articulation as the recorded take.
+    let local=tick-offset
+    if local in 0..<dialogue[who].track.duration:
+      result.face=rehearsals[ord(who)].deliver(local).face
   result.glance=w[glance]
   when not defined(performed):
     result.nod=w[nod]

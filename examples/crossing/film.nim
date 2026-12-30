@@ -19,6 +19,7 @@ proc mark(view:CityView,eye:bool):PointTrack =
 
 proc make():Edit =
   let lookDev=avenueDay()
+  let litter=rig.streetDebris()
   let movie=composeScene("Crossing"):
     look lookDev
     layer:
@@ -31,7 +32,7 @@ proc make():Edit =
       ex.art.camera.farM=820
       ex.art.placeSet(street)
       ex.art.scrape(s)
-      ex.art.slipstream(s)
+      ex.art.slipstream(litter,s)
       if shot!=sprint:ex.art.truck(rig,s)
       if shot in {sprint,challenge,flyover}:ex.art.sportsCar(gt,gp,s)
   for span in timeline.shotRanges:
@@ -41,7 +42,33 @@ proc make():Edit =
       mm=shot.frameAt(start,rig).mm,gateMm=24,stop=6.3)
   movie.compileEdit()
 
+proc inspectRide() =
+  # Include the dressed tire meshes and splitter, not just the axle frames.
+  for i in [0,40,80,270,288,420,421,422,423,424,426,432,444,457,466]:
+    let s=i.float32/24
+    var a:Sculpture
+    a.sportsCar(gt,gp,s)
+    var tires=0
+    var low=99'f32
+    var high= -99'f32
+    var lip=99'f32
+    for p in a.pieces:
+      let id=p.id.string
+      let wheel=id.endsWith("/spin/tire")
+      if not wheel and not id.endsWith("/front_splitter"):continue
+      var y=99'f32
+      for v in p.mesh.vertices:y=min(y,p.toWorld.apply(v).rawVec3[1])
+      if wheel:
+        inc tires
+        low=min(low,y)
+        high=max(high,y)
+      else:lip=min(lip,y)
+    doAssert tires==4 and low>= -0.001 and high<0.001
+    doAssert lip>0 and lip<1
+    echo "road ",s," tires ",tires," range ",low," ",high," splitter ",lip
+
 proc inspect() =
+  inspectRide()
   var n=0
   for i in 2*(chase.launch.frame-12)..2*(chase.miss.frame+12):
     let s=timeline.sourceSeconds(Tick(int64(timeline.actionTick(i)) div 2))

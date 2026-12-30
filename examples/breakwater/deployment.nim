@@ -70,15 +70,15 @@ func ribPivot*(cab:Pose,side:RigSide,index:int):Vec3 =
   let (base,seat)=cab.ribRail(side)
   base+(seat-base)*(0.15+0.21*index.float32)
 
-func key(frame:int,value:float32):motion.Cue[float32] =
+func key(frame:int,value:float32):TrackCue[float32] =
   cue(seconds(frame.float32/24),value,smoother)
 
 const
   # The outer sleeve clears the arm before the outrigger rolls forward.
   # Each stage runs to its own end stop. Tip, fan and pitch keep
   # separate schedules so the whole boom never eases as one piece.
-  telescope* = [ram(56,62),ram(69,85),ram(90,95)]
-  raiseBoom* = [ram(55,71),ram(78,84),ram(92,101)]
+  telescope* = [ram(47,56),ram(51,66),ram(90,95)]
+  raiseBoom* = [ram(61,75),ram(78,84),ram(92,101)]
   nozzle* = ram(96,110)
   dropBoom* = ram(112,119)
   hoist=track(key(101,0),key(113,-19),key(124,-7),key(138,-12))

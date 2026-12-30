@@ -25,11 +25,6 @@ const
   foldEnd* = 72/24
 
   # Vent return and shutter locks. Both the drive and foley use these seats.
-  finStart* = 2.69
-  finOpen* = 0.42
-  finHold* = 0.54
-  finReturn* = 0.19
-  finStagger* = 0.093
   finOffset* = 0.061
   grilleSeat* = 5.91
   grilleStagger* = 0.064

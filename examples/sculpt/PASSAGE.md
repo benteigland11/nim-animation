@@ -33,7 +33,7 @@ These measurements describe this scene. The regression tests use a separate smal
 
 ## Rebuild
 
-From the archive root on Linux with Nim 2.2.10, a C compiler, Embree 4 (libembree4.so.4), FFmpeg with libx264, ffprobe and Bash, choose a fresh output directory.
+From the archive root on Linux with Nim 2.4.4, a C compiler, Embree 4 (libembree4.so.4), FFmpeg with libx264, ffprobe and Bash, choose a fresh output directory.
 
 ```sh
 WIDTH=1280 SPP=3 SLICES=2 WORKERS=22 bash examples/sculpt/shoot.sh examples/sculpt/passage.nim /tmp/passage 168

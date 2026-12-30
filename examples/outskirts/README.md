@@ -52,7 +52,7 @@ Five shots from the Act 1 screenplay, seen from the ridge, the lecture room, and
 
 ## Rebuild the cut
 
-From the source root use Nim 2.2.10, Embree 4, Bash, FFmpeg with libx264, ffprobe, Cairo 2 ABI (`libcairo.so.2`) and Liberation Serif, Sans and Mono. The font environment affects letter spacing and pixel comparisons. The complete 1152 × 480, 24 fps run keeps about 1.14 GiB of raw PPM frames. Use a new directory each time.
+From the source root use Nim 2.4.4, Embree 4, Bash, FFmpeg with libx264, ffprobe, Cairo 2 ABI (`libcairo.so.2`) and Liberation Serif, Sans and Mono. The font environment affects letter spacing and pixel comparisons. The complete 1152 × 480, 24 fps run keeps about 1.14 GiB of raw PPM frames. Use a new directory each time.
 
 ```sh
 bash examples/outskirts/act1.sh test insert-checks
@@ -80,7 +80,7 @@ These are silent environment inserts for scenes 3 and 42 in the Stage 3 blueprin
 
 ## Render
 
-Run from the source root with Nim 2.2.10, Embree 4 (`libembree4.so.4` on Linux), Bash and FFmpeg with libx264 and ffprobe. Use a new directory per command. The two video renders retain about 456 MiB of raw PPMs combined.
+Run from the source root with Nim 2.4.4, Embree 4 (`libembree4.so.4` on Linux), Bash and FFmpeg with libx264 and ffprobe. Use a new directory per command. The two video renders retain about 456 MiB of raw PPMs combined.
 
 ```sh
 bash examples/outskirts/render.sh test checks
@@ -99,7 +99,7 @@ SCULPT_CODA=0 discovery/run review 121 122 1152 16 8 passes
 
 ## Direct the next shot
 
-- [window.nim](window.nim) controls blocking, the focus marks, lighting, and camera. The 41 mm morning lens pulls focus from the desk to 720 m. The 46 mm dusk lens stays close. Both take the engine clock, in ticks at 48 kHz.
+- [office.nim](office.nim) controls blocking, the focus marks, lighting, and camera. The 41 mm morning lens pulls focus from the desk to 720 m. The 46 mm dusk lens stays close. Both take the engine clock, in ticks at 48 kHz. The first version of these two shots was lost when [window.nim](window.nim) became a portrait. This one is rebuilt from the notes here, so framing and light differ from the earlier clips and from the measurements below.
 - [study.nim](study.nim) owns both states of the room. The desktop is at y = 0 and the window is at z = 0. Positions are in metres. The clay speckle and glaze follow the cup’s local coordinates through the flip. The mark in the wood stays in world space. Drafts use abstract pen strokes.
 - [basin.nim](basin.nim) builds the city, train, atmosphere, and celebration. Tower construction and launch positions use the same variation seeds. The single volume grid switches from steam to distant plumes once the desk leaves frame. A wider shot showing both would need multiple volumes.
 - [canopy.nim](canopy.nim) builds branches and leaves. [proof.nim](proof.nim) isolates the same cleared desk with finite emitters in a tighter composition to judge contact, bounce, clay and glaze. The exterior is omitted in this study.

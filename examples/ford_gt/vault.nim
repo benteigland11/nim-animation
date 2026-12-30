@@ -1,5 +1,6 @@
 ## Rolling thrust brace and articulated aerial performance.
 import std/math
+from ./heatshield import vents
 import sculpt/[compose,landinggear,socketrail]
 import ./[timing,circuit,pressure]
 from sculpt/mech_kit import hydraulicRam
@@ -87,4 +88,5 @@ proc ribBank*(a:var Sculpture,base:Mount,s,t:float32) =
       ry(s*(76*(1-v)-36*release))*rz(s*(17+18*release)))
     a.casework(vane,fairing,if i mod 3==0:lacquer else:joint,s*0.129,0,0,0.315,0.084,0.087)
     a.bar(vane,nickel,s*0.128,0.029,0.041,0.23,0.009,0.009)
+    a.vents(vane,moveBy(s*0.134,0,-0.043)*ry(180),0.242,0.064,0.016,t,3.09+leaf*0.074+0.087*s,83+i+6*ord(s>0),true)
     a.dial(vane,brass,0,0,0.046,0.023,0.015)

@@ -3,9 +3,10 @@ import std/math
 import sculpt/[compose,auto_body]
 from ../breakwater/foundry import bar, strip, carbon, rx, ry, rz
 import ./timing
+from ./apex_gt import gtStrength
 import sculpt/landinggear
 const
-  drive* = vaultDrive(1450,(launch-thrust)*replayRate,airSeconds,1.05,163000,13000)
+  drive* = vaultDrive(gtStrength.kg.float32,(launch-thrust)*replayRate,airSeconds,1.05,163000,13000)
   stroke* = drive.rise
 
 
@@ -200,6 +201,7 @@ proc scrape*(a:var Sculpture,s:float32) =
     a.strip(sparks,hot,pad[0]+sign*(0.16+age*(2.9+x*4.5)*v),y,pad[2]-0.04+age*(3+6*z),
       0.008,0.007,0.096*v,ry(sign*(59+x*28))*rx(39*age-14))
   for side in [-1'f32,1]:
+    let side=side # closures need their own copy
     let onset=if side<0:touch else:catchToe
     let last=min(s,stop)
     if last<=onset+0.001:continue

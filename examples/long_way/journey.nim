@@ -24,10 +24,8 @@ proc loadLines():seq[ActorLine[Speaker]] =
     let duration=row["samples"].getInt
     let audio=readDelivery(readFile(scriptDir/"voices"/($i & ".wav")),who==her,duration)
     var cues:seq[Phone]
-    var levels:seq[float32]
     for p in row["phones"]:cues.add (p[0].getInt,p[1].getStr)
-    for x in row["levels"]:levels.add x.getFloat.float32
-    result.add actorLine(who,row["start"].getInt,audio,speechTrack(cues,duration),levels)
+    result.add actorLine(who,row["start"].getInt,audio,speechTrack(cues,duration))
 
 let parts=loadLines()
 let plans=[actorPlan(her,castList[corinDace].role.identityKey,parts,mirror=true),
@@ -72,8 +70,7 @@ func act(plan:ActorPlan,who:Speaker,role:Performer,t:Tick):tuple[note:ActingPose
     let tender=beat(12.3,14.11,14.83,16.52,s)+ease(17.6,19.29,s)
     let doubt=beat(6.03,6.67,7.35,8.27,s)
   # Keep the relaxed smile between lines, then give vowels room to open.
-  let open=min(1'f32,p.speech.face[partLips]*5.9'f32)*p.speech.voice
-  let f=p.speech.face.accent(open,(partLips,0.083'f32),(lowerLipDown,0.043'f32))
+  let f=p.speech.face
     .accent(tease,(outerL,0.60'f32),(narrowR,0.29'f32),(corners,0.32'f32))
     .accent(doubt,(wideL,0.65'f32),(wideR,0.53'f32),(browR,0.41'f32))
     .accent(remember,(narrowL,0.16'f32),(corners,0.31'f32))
@@ -83,7 +80,7 @@ func act(plan:ActorPlan,who:Speaker,role:Performer,t:Tick):tuple[note:ActingPose
   result.note=gaze[who.ord].sightAt(root(),targets,t,follow=0.64).directLook(role,t,f,r,
     bank=p.bank+sign*(0.124*tease-0.14*doubt+0.096*tender)+sway,
     pitchOffset=p.pitch+0.04*tease-0.077*doubt+0.034*tender+0.018*cos(s*2.7),
-    yawOffset=sign*(0.063+0.052*tease)+sway,lean=p.lean).carrySpeech(p.posture)
+    yawOffset=sign*(0.063+0.052*tease)+sway,lean=p.lean).carrySpeech(p)
   result.note=result.note.mouthCorners(tease*0.36+tender*0.14,tease*0.07+tender*0.26)
   result.stance=p.posture.stance
   result.stance.turn+=sign*(0.245+0.09*tender+0.06*sin(1.94*s))

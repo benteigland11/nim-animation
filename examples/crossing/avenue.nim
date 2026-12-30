@@ -2,6 +2,7 @@
 import std/math
 import sculpt/[compose,surface,finishbatch]
 from sculpt/motion import variation,draw
+import ./sedan
 
 
 type Stock=enum black,iron,stone,ivory,brass,cement,glass,marine,bronze,lit,bulb,asphalt,amber,snow,stop,green,sign,leafDark,leaf,tip,soil,window,navy,pearl,cab,rubber,rim,art
@@ -69,11 +70,20 @@ let finish:array[Stock,Finish]=[
   enamel(hexColor("#ed9c18"),0.19,0.24,coat=0.58),
   enamel(hexColor("#141414"),0.01,0.76),enamel(hexColor("#a6abb1"),0.69,0.29),
   enamel(hexColor("#db5029"),0.11,0.38)]
-proc city*():Sculpture =
+let roadTop*:Finish=finish[asphalt]
+proc city*(cut:array[2,array[2,float32]]=[[0'f32,0],[0'f32,0]],parked=true):Sculpture =
+  ## `parked=false` leaves the kerbs empty, for a film that brings its own cars.
+  ## Cut leaves a hole in the asphalt from low x, z to high x, z for a road that breaks.
   batchSet(finish,"district",box,mountShape):
     include curb
-    box(asphalt,0,-0.12,0,940,0.24,2780)
-    for side in [-1'f32,1]:corner(side)
+    let (lo,hi)=(cut[0],cut[1])
+    if hi[0]>lo[0] and hi[1]>lo[1]:
+      box(asphalt,0,-0.12,(lo[1]-1390)/2,940,0.24,lo[1]+1390)
+      box(asphalt,0,-0.12,(hi[1]+1390)/2,940,0.24,1390-hi[1])
+      box(asphalt,(lo[0]-470)/2,-0.12,(lo[1]+hi[1])/2,lo[0]+470,0.24,hi[1]-lo[1])
+      box(asphalt,(hi[0]+470)/2,-0.12,(lo[1]+hi[1])/2,470-hi[0],0.24,hi[1]-lo[1])
+    else:box(asphalt,0,-0.12,0,940,0.24,2780)
+    for side in [-1'f32,1]:corner(side,parked)
     for k in -15..10:
       let c=k.float32*84+42
       for side in [-1'f32,1]:
@@ -142,7 +152,7 @@ proc city*():Sculpture =
             let u=mid+j*depth*0.276
             if not (side>0 and c> -100 and c<0):
               elm(side*12.04,u,id*10+int(j))
-            if (side<0 or c< -185 or c>210) and not (k== -11 and side<0 and j<0):
+            if parked and (side<0 or c< -185 or c>210) and not (k== -11 and side<0 and j<0):
               let body=[navy,pearl,navy,cab,pearl,bronze][(id+int(j)+6) mod 6]
               sedan(side*9.42,u-j*1.05,(if side>0:PI.float32 else:0'f32),body)
               if not near and (id+int(j)) mod 3!=0:

@@ -4,7 +4,10 @@ import sculpt/compose
 import ./[coverage,stunt]
 import ../breakwater/[machine,loose_sand,blocking]
 let take=machine.machine.readRigid(paramStr(1)).onSand()
-if paramCount()>1:writeFile(paramStr(2),pretty(timeline.actionManifest))
+if paramCount()>1:
+  var edit=timeline.actionManifest
+  edit["fingers"] = %fist
+  writeFile(paramStr(2),pretty(edit))
 const
   firstFly=chase.sightline.frame
   pastFly=chase.landing.frame
