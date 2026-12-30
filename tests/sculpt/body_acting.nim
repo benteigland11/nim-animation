@@ -14,6 +14,7 @@ proc rest(profile:ActorProfile,mood=Emotion.neutral):StagePlan[Person,ObjectId,C
     mark:stageMark(vec3(0,0,0),0))
   directScene(Person,ObjectId,Camera):
     castAt reader,mark,profile
+    holdsStill reader # Only the authored acting. `idle_life` covers waiting.
     resting book,vec3(2,1,0)
     cutTo master
     reader.feels feeling(mood,0.8),2'f32

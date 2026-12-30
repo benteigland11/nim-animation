@@ -116,3 +116,16 @@ block assembly:
       doAssert height(shut.piece(id))<height(open.piece(id))
       doAssert open.piece("tear" & $i).mesh.vertices!=shut.piece("tear" & $i).mesh.vertices
     echo "PASS ",who," matched binocular meter, gaze, tapered lashes and closing inner corners"
+
+# The GPU gets a translation of the eye shader. A vector constant would vanish
+# from it and send every shot with a person back to the CPU.
+from sculpt/hit_program import hitBody
+func vectorConst(x:float32):Vec3 {.raises:[].} =
+  const tint=vec3(1,0.5,0.25)
+  tint*x
+func vectorLet(x:float32):Vec3 {.raises:[].} =
+  let tint=vec3(1,0.5,0.25)
+  tint*x
+doAssert not compiles(hitBody(vectorConst))
+doAssert hitBody(vectorLet).len>0 and hitBody(shadeEye).len>0
+echo "PASS the eye shader translates for the GPU"

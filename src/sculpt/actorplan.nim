@@ -63,6 +63,7 @@ func actorProfile*(identity:uint32,temperament=Temperament.settled,
   ActorProfile(identity:identity,temperament:temperament,mobility:mobility,expressivity:expressivity)
 
 func temperamentOf*(profile:ActorProfile):Temperament = profile.temperament
+func mobilityOf*(profile:ActorProfile):float32 = profile.mobility
 
 func withTemperament*(profile:ActorProfile,temperament:Temperament):ActorProfile =
   ## Rehearse another bearing on a copy, retaining identity and traits.
@@ -284,6 +285,11 @@ func register(eyes:var EyeBeat,t,strength,rise:float32) =
 func bodyTraits*(plan:ActorPlan):tuple[identity:uint32,temperament:Temperament,mobility,side:float32] =
   ## Physical acting shares the cast profile and the mirrored reading.
   (plan.profile.identity,plan.profile.temperament,plan.profile.mobility,plan.side)
+
+func speakingAt*(plan:ActorPlan,tick:int):bool =
+  ## Whether the actor's own line is being said.
+  for p in plan.parts:
+    if p.own and tick>=p.start and tick<p.stop:return true
 
 func emotionLevels*(plan:ActorPlan,s:float32):array[Emotion,float32] =
   # Overlapping windows crossfade. Duplicate cues cannot double a muscle.

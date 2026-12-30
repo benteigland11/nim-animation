@@ -20,11 +20,11 @@
 import std/[algorithm, macros, math, os, strutils, tables]
 import ./[api, forms, studio, cinema, director, effects, environment,
           volumes, caustics, entropy, optical_print, foley, rigid,
-          room_dsl, spatial_grammar, prop_affordance, realism]
+          room_dsl, spatial_grammar, prop_affordance, realism, facelight]
 from ./buildings import lampsLit
 import ../output/api as writer
 
-export forms, volumes, caustics, entropy, optical_print, foley, rigid,
+export facelight, forms, volumes, caustics, entropy, optical_print, foley, rigid,
        room_dsl, spatial_grammar
 export api except Vec3f
 export studio except Vec3f
@@ -117,6 +117,9 @@ type
     vfxBursts*: seq[VfxBurstCue]
     pristine*: bool  ## Render plain finishes exactly as authored.
     keepPlain*: seq[string]  ## Path prefixes that stay plain in a livened scene.
+    faces*: proc(t: Tick): seq[FaceMark] {.closure.} ## Heads to light. `composeScene` fills this in.
+    faceLight*: float32  ## 1 lights faces the room leaves dark, 0 never does. See `facelight`.
+    faceLamps: Table[string, FaceLighting]
     steady: Table[string, Steady]
     hasRoom: bool
     windowSide: WallSide
@@ -211,6 +214,7 @@ proc initSceneStage*(): SceneStage =
     printGrade: printStock(),
     usePrintGrade: false,
     pristine: defined(sculptPristine),
+    faceLight: 1'f32,
   )
 
 proc withClimate*(stage: SceneStage, c: EnvClimate,
@@ -665,6 +669,22 @@ proc steadyPieces(stage: SceneStage, shot: StageShot, authored: Composition,
   result = steadyOver(authored, shot.startTick, past)
   stage.steady[key] = result
 
+proc lightCast(stage: SceneStage, shot: StageShot, authored: Composition, steady: Steady,
+               past, t: Tick, ex: var Exposure) =
+  ## Lamps are set once for each shot, from a moment early in it.
+  if stage.faces == nil or stage.faceLight <= 0 or not ex.light.useMeshLights: return
+  let key = shot.name & "@" & $int64(shot.startTick)
+  if key notin stage.faceLamps:
+    let length = if int64(past) > int64(shot.startTick): int64(past) - int64(shot.startTick) else: 96000'i64
+    let at = Tick(int64(shot.startTick) + min(48000'i64, length div 2))
+    var trial = authored(at)
+    trial.art.liven(steady, stage.keepPlain)
+    # Lamps must stay out of the picture wherever the camera goes.
+    var lenses: seq[Camera]
+    for i in 0..4: lenses.add authored(Tick(int64(shot.startTick) + length*i div 4)).art.camera
+    stage.faceLamps[key] = trial.planFaceLight(trial.inFrame(stage.faces(at)), stage.faceLight, lenses = lenses)
+  ex.addFaceLight(stage.faceLamps[key], ex.inFrame(stage.faces(t)))
+
 proc buildShotComposition(stage: SceneStage, shot: StageShot, past = Tick(0)): Composition =
   ## `past` is the next cut, or zero for the last shot.
   let savedStage = stage
@@ -675,6 +695,9 @@ proc buildShotComposition(stage: SceneStage, shot: StageShot, past = Tick(0)): C
     if not savedStage.pristine:
       let steady = savedStage.steadyPieces(savedShot, authored, past)
       result.art.liven(steady, savedStage.keepPlain)
+      savedStage.lightCast(savedShot, authored, steady, past, t, result)
+      if savedShot.focusDist == 0'f32 and savedStage.faces != nil:
+        result.focusOnEyes(result.inFrame(savedStage.faces(t)))
 
 proc compileEdit*(stage: SceneStage): Edit =
   ## Lower all declared stage shots into a real `effects.Edit` so `director.expose`

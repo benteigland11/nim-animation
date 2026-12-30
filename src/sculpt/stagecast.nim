@@ -3,6 +3,8 @@
 import std/[math, os, strutils]
 import ./[handset,staging,wardroberack,eyewear,finalrender,garment_algebra,collars,casting]
 from ./handrig import castSkin
+from ./motion import variation, draw
+from ./skinfinish import PigmentMap, SkinPattern, pigmentMap, tonedSkin
 export staging,wardroberack,finalrender
 
 type
@@ -279,11 +281,17 @@ func defaultOutfit*(outfit = ofCasual): Outfit =
 
 func defaultSkinAlbedo*(skinTone = 0.5'f32): Vec3 =
   ## Linear skin reflectance across `skinTone` in `0.0` (deep) .. `1.0` (fair).
+  ## Redness and yellowness follow spectrophotometer readings of 960 faces (Xiao
+  ## et al., Skin Research and Technology, 2017): a* 10 to 12 and b* 14 to 18.
   let t = clamp(skinTone, 0'f32, 1'f32)
-  if t <= 0.5'f32:
-    lerp(vec3(0.115'f32, 0.054'f32, 0.032'f32), vec3(0.360'f32, 0.180'f32, 0.112'f32), t * 2'f32)
+  when defined(sculptPristine):
+    const mid = vec3(0.360'f32, 0.180'f32, 0.112'f32)
+    const fair = vec3(0.550'f32, 0.320'f32, 0.228'f32)
   else:
-    lerp(vec3(0.360'f32, 0.180'f32, 0.112'f32), vec3(0.550'f32, 0.320'f32, 0.228'f32), (t - 0.5'f32) * 2'f32)
+    const mid = vec3(0.342'f32, 0.192'f32, 0.132'f32)
+    const fair = vec3(0.519'f32, 0.333'f32, 0.252'f32)
+  if t <= 0.5'f32: lerp(vec3(0.115'f32, 0.054'f32, 0.032'f32), mid, t * 2'f32)
+  else: lerp(mid, fair, (t - 0.5'f32) * 2'f32)
 
 func defaultSkinFinish*(skinTone = 0.5'f32): Finish =
   ## Hand/arm skin finish matching `skinTone` in `0.0..1.0`.
@@ -314,13 +322,82 @@ proc loadDefaultPerformer(female = false): Performer =
       cachedNeutralPerformer = readPerformer(readFile(dir / "adult.mesh"), readFile(dir / "adult.acting"))
     return cachedNeutralPerformer
 
-proc defaultCastFace*(name: string, skinTone = 0.5'f32, hairCount = 6000): CastFace =
+# One painted map for each default head, shared by every tone and identity.
+var skinMaps: array[2, PigmentMap]
+var skinMeans: array[2, Vec3]
+var faceBases: array[2, FaceBasis]
+
+proc loadSkinMap(kind: int, perf: Performer) =
+  if skinMeans[kind] != default(Vec3): return
+  let file = resolveOutskirtsAssetDir() / (if kind == 1: "adult_f.pigment" else: "adult.pigment")
+  skinMaps[kind] = pigmentMap(readFile(file))
+  skinMeans[kind] = perf.cheekColour(skinMaps[kind])
+
+proc loadBasis(kind: int, perf: Performer): FaceBasis =
+  if faceBases[kind] == nil:
+    let dir = resolveOutskirtsAssetDir()
+    faceBases[kind] = perf.readBasis(
+      if kind == 1: readFile(dir / "adult_f.shapes") & readFile(dir / "adult_f.structure")
+      else: readFile(dir / "adult.shapes") & readFile(dir / "adult.opposites") & readFile(dir / "adult.structure"))
+  faceBases[kind]
+
+func ownFeatures[T: FaceShape | FacialStructure](seed: uint32, group: int, spread: float32): T =
+  # Two draws a feature: most stay near the average and a few stand out.
+  var channel = 100'u32
+  for name, amount in fieldPairs(result):
+    let person = variation(seed, group)
+    when name notin ["crook", "asymmetry", "cleft", "smileLines", "underEye", "aging"]:
+      amount = (person.draw(channel) + person.draw(channel + 1) - 1)*spread
+    else:
+      # Marks of age and accident only ever add.
+      amount = person.draw(channel)*person.draw(channel + 1)*0.35'f32
+    channel += 2
+
+const skinKinds = 6
+func skinKind(i: int): SkinPattern =
+  # Freckles are uncommon, and sun marks vary from person to person.
+  SkinPattern(seed: uint32(7919*(i + 1)), freckles: [0'f32, 0, 0.12, 0, 0.42, 0][i],
+    flush: [0'f32, 0.25, -0.2, 0.1, 0.35, -0.1][i], weathering: [0.10'f32, 0.22, 0.05, 0.34, 0.16, 0.26][i])
+
+proc personSkin[kind, person: static int](p: ShadingPoint, s: var SurfaceResponse) {.nimcall, gcsafe, raises: [].} =
+  const pattern = skinKind(person)
+  {.cast(gcsafe).}: tonedSkin(skinMaps[kind], skinMeans[kind], p, s, pattern)
+
+func pickSkin(kind, person: int): typeof(default(Finish).shader) =
+  template row(k: static int): untyped =
+    case person
+    of 0: personSkin[k, 0]
+    of 1: personSkin[k, 1]
+    of 2: personSkin[k, 2]
+    of 3: personSkin[k, 3]
+    of 4: personSkin[k, 4]
+    else: personSkin[k, 5]
+  if kind == 1: row(1) else: row(0)
+
+func defaultIris*(seed: uint32, skinTone = 0.5'f32): Vec3 =
+  ## Eye colour for a default person. Most eyes are brown, from nearly black to
+  ## amber. Blue, green and grey come with fair skin, as the same pigment sets both.
+  const browns = [vec3(0.046'f32, 0.025'f32, 0.013'f32), vec3(0.080'f32, 0.043'f32, 0.020'f32),
+                  vec3(0.060'f32, 0.032'f32, 0.016'f32), vec3(0.108'f32, 0.062'f32, 0.027'f32)]
+  const lights = [vec3(0.124'f32, 0.094'f32, 0.046'f32), vec3(0.112'f32, 0.136'f32, 0.158'f32),
+                  vec3(0.116'f32, 0.112'f32, 0.072'f32), vec3(0.128'f32, 0.136'f32, 0.140'f32)]
+  let person = variation(seed, 0)
+  let light = person.draw(71) < 0.65'f32*ease(0.52, 0.95, clamp(skinTone, 0'f32, 1'f32))
+  let i = min(3, int(person.draw(72, 0, 4)))
+  if light: lights[i]
+  else: browns[i]*(0.62'f32 + 0.38'f32*ease(0.1, 0.6, skinTone))
+
+type FaceKind* = enum
+  ## Whose face a default person has. `byName` picks one from the name.
+  byName, woman, man
+
+proc defaultCastFace*(name: string, skinTone = 0.5'f32, hairCount = 6000, face = byName): CastFace =
   ## Load and bind a ready-to-animate adult `CastFace` without importing `examples/outskirts/principals`.
   let seed = actorNameSeed(name)
   let albedo = defaultSkinAlbedo(skinTone)
   let headSkin = enamel(albedo, 0'f32, 0.49'f32, sss = 0.35'f32,
                         sssRadius = vec3(0.0022'f32, 0.00095'f32, 0.00048'f32))
-  let useFemale = (seed and 1'u32) == 1'u32
+  let useFemale = if face == byName: (seed and 1'u32) == 1'u32 else: face == woman
   let perf = loadDefaultPerformer(female = useFemale).withNeck(neckShape(0.92'f32, 0.78'f32, 5.0'f32))
   let mouthLandmark =
     if perf.anatomy != nil: perf.anatomy.mouth
@@ -337,8 +414,22 @@ proc defaultCastFace*(name: string, skinTone = 0.5'f32, hairCount = 6000): CastF
     vec3(0.058'f32, 0.072'f32, 0.105'f32),
   ]
   let hairCol = hairPalette[int((seed shr 2) mod uint32(hairPalette.len))]
-  let irisCol = irisPalette[int((seed shr 5) mod uint32(irisPalette.len))]
+  let irisCol = when defined(sculptPristine): irisPalette[int((seed shr 5) mod uint32(irisPalette.len))]
+                else: defaultIris(seed, skinTone)
   let style = if useFemale: pulledBack else: shortCrop
+  when not defined(sculptPristine):
+    # Everyone gets a face of their own, on the same rig.
+    let kind = ord(useFemale)
+    let base = loadDefaultPerformer(female = useFemale)
+    loadSkinMap(kind, base)
+    let person = variation(seed, 1)
+    let design = faceDesign(ownFeatures[FaceShape](seed, 2, 0.55), style, irisCol, hairCol,
+      spacingMm = person.draw(75, -1.2, 1.6), tiltDeg = person.draw(76, -1.5, 1.5),
+      maturity = person.draw(73, 0.14, 0.42), neck = neckShape(0.92'f32, 0.78'f32, 5.0'f32),
+      structure = ownFeatures[FacialStructure](seed, 3, 0.70))
+    return loadBasis(kind, base).castDesign(design,
+      headSkin.coated(shader = pickSkin(kind, min(skinKinds - 1, int(person.draw(74, 0, skinKinds))))),
+      hairs = hairCount)
   bindCast(
     perf,
     Bite(landmark: mouthLandmark, width: 0.036'f32, drop: 0.030'f32, recede: 0.019'f32),
@@ -347,7 +438,7 @@ proc defaultCastFace*(name: string, skinTone = 0.5'f32, hairCount = 6000): CastF
 
 proc defaultActor*(name: string, outfit = ofCasual, build = abAverage,
                    skinTone = 0.5'f32, spectacles = false,
-                   temperament = Temperament.settled): StageActor =
+                   temperament = Temperament.settled, face = byName): StageActor =
   ## One-line human actor preset bundling anatomically fitted `WalkStyle`, `TorsoBuild`,
   ## tailored `Outfit`, `CastFace`, hand `Finish`, and `ActorProfile`.
   if name.len == 0:
@@ -363,7 +454,7 @@ proc defaultActor*(name: string, outfit = ofCasual, build = abAverage,
     style: st,
     outfit: defaultOutfit(outfit),
     skin: defaultSkinFinish(skinTone),
-    face: defaultCastFace(name, skinTone),
+    face: defaultCastFace(name, skinTone, face = face),
     profile: actorProfile(seed, temperament),
     spectacles: spectacles,
   )

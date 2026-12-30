@@ -132,6 +132,9 @@ BRIEF_SECTIONS = {
         "    lookAt \"maya\", \"mug\"   # or (x, y, z)",
         "    say   \"maya\", \"Fresh pour.\", atSec = 0.3, duration = 1.2",
         "  Presets: defaultActor(name, outfit, build, skinTone) | Outfits: ofBarista, ofFormal, ofWorkwear, ofPitCrew, ofCasual",
+        "  Default: People shift weight, sway, blink and glance by themselves, and faces the set leaves dark get lit from outside the frame.",
+        "           Each name gets its own features, skin and eyes: actor ..., skinTone = 0..1, face = woman|man. A camera aimed at a head focuses on the eyes.",
+        "           Direct only what the story needs. Statue or body: actor ..., still = true. Silhouette: look ..., faceLight = 0.",
         "  Builds:  abCompact, abAverage, abTall | Queries: scene.actorPoseAt(name, tick), scene.vesselPoseAt(name, tick)",
     ],
     "set": [

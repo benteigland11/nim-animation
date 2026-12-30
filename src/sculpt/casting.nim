@@ -327,7 +327,7 @@ func validateDesign*(d:FaceDesign) =
     if d.tint[k] notin 0'f32..2'f32 or d.undertone[k] notin -1'f32..1'f32:
       raise newException(ValueError,"Invalid atlas grade")
 
-proc castDesign*(basis:FaceBasis,d:FaceDesign,skin:Finish):CastFace =
+proc castDesign*(basis:FaceBasis,d:FaceDesign,skin:Finish,hairs=25000):CastFace =
   ## Runtime route for callers supplying an existing material.
   d.validateDesign()
   var role=basis.sculptFace(d.shape,d.structure).withOrbits(d.spacingMm,d.tiltDeg,d.orbit)
@@ -341,7 +341,7 @@ proc castDesign*(basis:FaceBasis,d:FaceDesign,skin:Finish):CastFace =
     let ratio=span(role.anatomy)/span(basis.neutral.anatomy)
     width*=clamp(1+0.6*(ratio-1),0.83'f32,1.17'f32)
   bindCast(role,Bite(landmark:seam,width:width,drop:0.03,recede:0.019),
-    skin,d.iris,d.hair,d.style,25000,d.stubbleMm,brow=d.brow,haircut=d.haircut)
+    skin,d.iris,d.hair,d.style,hairs,d.stubbleMm,brow=d.brow,haircut=d.haircut)
 
 template castFromAtlas*(basis:FaceBasis,atlas:PigmentMap,base:Finish,design:static[FaceDesign]):CastFace =
   ## Compile the authored pigment grade into a capture-free shader. The atlas

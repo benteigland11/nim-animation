@@ -84,12 +84,25 @@ func shadeEye*(p:ShadingPoint,s:var SurfaceResponse,pupilScale:float32,finish=cl
   let rim=ease(0.0061,0.0118,r)
   let vessels=noise3(vec3(q[0]*293,q[1]*1340,q[2]*317+phase*14))
   let red=rim*(0.74+0.32*mottling+0.58*ease(0.68,0.88,vessels))
-  let sclera=vec3(0.322,0.295,0.264)*(0.97+0.057*mottling)-
+  when defined(sculptPristine):
+    let white0=vec3(0.322,0.295,0.264)
+  else:
+    # In photographs eye whites average L* 47 (38 to 57 with age), a* 3.8 and
+    # b* 8.7, beside skin near 60 (Journal of Cosmetic Science 73(6)). Lids and
+    # lashes already shade the globe, so the tissue itself is far paler. Nearer
+    # grey it looks blue in a face, and darker it looks like mud.
+    let white0=vec3(0.665,0.572,0.482)
+  let sclera=white0*(0.97+0.057*mottling)-
     vec3(0.078,0.155,0.146)*red
   let above=p.varying[0]
   let below=p.varying[1]
-  let upper=0.21+0.79*ease(-0.00065,0.0059,above)
-  let lower=0.48+0.52*ease(-0.0001,0.00175,below)
+  when defined(sculptPristine):
+    let upper=0.21+0.79*ease(-0.00065,0.0059,above)
+    let lower=0.48+0.52*ease(-0.0001,0.00175,below)
+  else:
+    # The renderer casts the lid's shadow. This is only the wet contact line.
+    let upper=0.50+0.50*ease(-0.0004,0.0024,above)
+    let lower=0.62+0.38*ease(-0.0001,0.0012,below)
   let contact=if p.varying[2]>0.5: upper*lower else:1'f32
   s.dye=(iris*(1-white)+sclera*white)*contact
   case finish

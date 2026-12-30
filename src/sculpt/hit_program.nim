@@ -54,7 +54,11 @@ proc hitStmt(n:NimNode):string {.compileTime.} =
   case n.kind
   of nnkStmtList:
     for x in n:result.add hitStmt(x)
-  of nnkConstSection,nnkCommentStmt,nnkEmpty,nnkTemplateDef:discard
+  of nnkConstSection:
+    # Nim folds scalar constants into their uses. A vector is left as a name.
+    for d in n:
+      if d[0].getTypeInst.repr=="Vec3":error("Use `let` for a vector in a hit program, not `const`",d)
+  of nnkCommentStmt,nnkEmpty,nnkTemplateDef:discard
   of nnkLetSection,nnkVarSection:
     for d in n:
       let typ=case d[0].getTypeInst.repr

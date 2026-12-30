@@ -7,6 +7,8 @@
 ##   `resting <prop>, <vec3> [, width, feel]`, `carries <actor>, <prop> [, grip]`, `reading <lines>`
 ## - Blocking & acting (call or UFCS `actor.verb ...`): `walkTo <actor>, <mark>`, `picksUp <actor>, <prop>`,
 ##   `setsDown <actor>, <prop>, <vec3>`, `takesAlong`, `straightens`, `travelsTo`, `notices`, `looksAt`, `nods`, `feels`, `directs`, `exitTo`
+## - At rest nobody needs directing: a waiting person stands on one leg more than the other, sways, blinks unevenly
+##   and moves their eyes. `holdsStill <actor>` turns that off for a statue, a corpse or someone frozen in fear.
 ## - Edit & clock: `cutTo <view>`, `cutOnGrip <prop>, <view>`, `pauseFor <secs>`, `untilCue <tick>`, `labelBeat <name>`, `raw:` (`stage`/`builder`)
 ##
 ## Quick example:
@@ -20,6 +22,8 @@
 ##     pauseFor 0.5
 import std/[macros, math]
 import ./[bodyacting, stageroute, handling, effects, foley, subtext, grasp, actorplan, prop_affordance]
+from ./motion import variation, draw
+import ../../cg/universal_human_idle_nim/src/human_idle_lib
 export foley
 export bodyacting except Vec3f
 export stageroute except Vec3f
@@ -73,6 +77,7 @@ type
     rests:seq[int64] # arrivals with time to settle before another action
     nods:seq[int64]
     looks:seq[tuple[at:int64,follow:bool,prop:P,point:Vec3]]
+    still:bool # no life of its own between cues
     gone:int64
   Ownership[A:enum;P:enum] = object
     casted,busy:set[A]
@@ -117,6 +122,9 @@ type
     wrists*:array[2,Vec3]  ## World-space IK targets, active at full reach.
     focus*:Vec3
     neckAim:Vec3 # In the walking frame. The eyes retain the live world mark.
+    alive:bool
+    lids:float32 # blinks of a living actor, in place of the fixed clock
+    wander:array[2,float32] # degrees the eyes sit off the mark, to the left and up
     nod*:float32
 
 func propFeel*(massKg:float32,hot=false,breakawayN=0'f32,flatSides=false):PropFeel =
@@ -200,10 +208,16 @@ func castAt*[A,P,V](b:var StageBuilder[A,P,V],a:A,role:StageRole,profile:ActorPr
   discard stageMark(role.mark.floor,role.mark.facing,allowElevation=true)
   b.ledger.admit(a)
   b.plan.actors[a].role=role
+  b.plan.actors[a].still=defined(sculptPristine) or profile.mobilityOf==0
   b.profiles[a]=profile
   b.stops[a]=role.mark
 func castAt*[A,P,V](b:var StageBuilder[A,P,V],a:A,role:StageRole) =
   b.castAt(a,role,actorProfile(uint32(ord(a)+1)))
+func holdsStill*[A,P,V](b:var StageBuilder[A,P,V],a:A) =
+  ## Move this actor only when told to. Otherwise a waiting person rests on one
+  ## leg, sways, blinks unevenly and lets the eyes travel over what they watch.
+  b.ledger.requireActor(a)
+  b.plan.actors[a].still=true
 func setHeightFn*[A,P,V](b:var StageBuilder[A,P,V],fn:proc(x,z:float32):float32 {.closure.}) =
   ## Attach an optional surface elevation callback y = fn(x, z) for uneven terrain or platforms.
   b.plan.heightFn=fn
@@ -592,7 +606,7 @@ proc stageEdit*[A,P,V](s:StagePlan[A,P,V],camera:proc(v:V):Composition {.closure
 func blendTime(t,first,last:int64):float32 =
   ease(0,1,(t-first).float32/(last-first).float32)
 func feet[P](track:ActorTrack[P],t:Tick,bend=0'f32,weight=0'f32,brace=0'f32,mug=false,wrap=false,
-             heightFn:proc(x,z:float32):float32 {.closure.}=nil):WalkBeat =
+             rest=0'f32,heightFn:proc(x,z:float32):float32 {.closure.}=nil):WalkBeat =
   let r=track.role
   var mark=r.mark
   for step in track.paths:
@@ -617,9 +631,33 @@ func feet[P](track:ActorTrack[P],t:Tick,bend=0'f32,weight=0'f32,brace=0'f32,mug=
   if mug:
     stance.bank= -0.148*weight
     stance.turn= -0.225*weight
-  result=r.style.plantedBeat([vec3(-0.134,0,0),vec3(0.134,0,0)],stance,
-    leftLoad=0.5+0.16*weight,pelvisMix=0.5+0.065*weight,
-    back=0.030*bend+0.018*brace,drop=0.012+crouch*bend+0.028*brace,hang=0)
+  var soles=[vec3(-0.134,0,0),vec3(0.134,0,0)]
+  if rest==0:
+    result=r.style.plantedBeat(soles,stance,
+      leftLoad=0.5+0.16*weight,pelvisMix=0.5+0.065*weight,
+      back=0.030*bend+0.018*brace,drop=0.012+crouch*bend+0.028*brace,hang=0)
+  else:
+    # At rest the hip rides up over the loaded leg and the other knee gives.
+    # The shoulders tip the other way to keep the head over the feet.
+    let seed=track.acting.bodyTraits.identity
+    let load=rest*standingHabit(oneLeg=0.6).weightAt(seed,int64(t).float32/48000)
+    let sway=swayAt(seed,int64(t).float32/48000)
+    var turned:array[2,float32]
+    if track.paths.len==0:
+      # Nobody lines their feet up. Settled from the start, so nothing slides.
+      let free=ord(standingHabit(oneLeg=1).weightAt(seed,0)<0)
+      soles[free]=vec3((2*free-1).float32*0.128,0,0.052)
+      soles[1-free]=vec3((1-2*free).float32*0.106,0,-0.012)
+      turned[free]=(2*free-1).float32*0.16
+    stance.pelvicBank+=0.085*load
+    stance.bank-=0.062*load
+    stance.pelvicTurn-=0.050*load
+    stance.turn+=0.030*load
+    result=r.style.plantedBeat(soles,stance,
+      leftLoad=clamp(0.5+0.16*weight+0.5*load,0'f32,1'f32),
+      pelvisMix=clamp(0.5+0.065*weight+0.27*load,0'f32,1'f32),
+      back=0.030*bend+0.018*brace-rest*sway.ahead,lateralOffset=rest*sway.side,
+      drop=0.012+crouch*bend+0.028*brace,hang=0,soleHeading=turned)
   var floorPt=mark.floor
   floorPt[1]=evalGroundY(heightFn,floorPt[0],floorPt[2],floorPt[1])
   result.placement=translation[Local,Local](floorPt)*yaw(radians(mark.facing))*result.placement
@@ -996,7 +1034,14 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
     bend*=1-0.16*clearance
     weight=0.52*(2*(ord(before.lead).float32*(1-sweep)+ord(after.lead).float32*sweep)-1)
     break
-  var w=track.feet(t,bend,weight,cue.brace,grip.vessel,grip.around,s.heightFn)
+  # Free of work and walking, the actor stands at ease.
+  var rest=0'f32
+  if not track.still:
+    rest=1-min(1'f32,2*abs(weight)+3*bend)
+    for step in track.paths:
+      let landed=int64(step.path.arrivalTick)
+      rest*=1-blendTime(n,step.start-33600,step.start)*(1-blendTime(n,landed+9600,landed+81600))
+  var w=track.feet(t,bend,weight,cue.brace,grip.vessel,grip.around,rest,s.heightFn)
   var play=track.acting.playAt(int(n))
   let tension=0.41*cue.brace+0.26*cue.effort
   play.brace+=tension*(1-play.brace)
@@ -1020,6 +1065,13 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
   play.bank+=phrase.tilt
   result.performance=play
   result.blinkPhase=ord(a).float32*1.37
+  if rest>0:
+    # One elbow hangs a little looser than the other.
+    let traits=track.acting.bodyTraits
+    for i,arm in w.stance.arms.mpairs:
+      let loose=variation(traits.identity,i+1)
+      arm.flexion+=rest*loose.draw(41,0.04,0.20)
+      arm.swing+=rest*loose.draw(42,-0.05,0.03)
   # Solve against the actual breathing and bracing collar, including roll.
   let collar=translation[Local,Local](w.lift+play.posture.stance.shift+vec3(0,0,play.lean*0.57))*
     play.reaction.directBody(expression(),identity[Local,Local](),vec3(0,0,0)).collar
@@ -1204,6 +1256,26 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
     # turn during a short overlap, independently of playback order.
     let follow=blendTime(n,look.at+2880,look.at+20160)
     result.neckAim=result.neckAim+(aimAt(dest)-result.neckAim)*follow
+  if not track.still:
+    # A cue holds the look. Within it the eyes still travel over the face they
+    # watch. With no cue they also glance away, as listeners and talkers do.
+    let traits=track.acting.bodyTraits
+    let sec=n.float32/48000
+    let habit=gazeTiming(if track.acting.speakingAt(int(n)):talking else:listening)
+    let gap=max(0.4'f32,length(result.focus-w.placement.translationPart-vec3(0,1.5,0)))
+    let look=habit.lookAt(traits.identity,sec,min(4'f32,4'f32/gap),
+      glances=track.looks.len==0 and not active)
+    result.alive=true
+    result.wander=[look.side,look.up]
+    result.lids=blinkClosure(habit.blinksPerMinute,traits.identity,sec)
+    var before=vec3(0,0,1)
+    for i,look in track.looks:
+      if n<look.at:break
+      let dest=aimAt(if look.follow:s.propAt(look.prop,t).center else:look.point)
+      let turn=radToDeg(arccos(clamp(dot(before,dest),-1'f32,1'f32)))
+      if variation(traits.identity,i).draw(43)<blinkShare(turn):
+        result.lids=max(result.lids,lidAt(sec-look.at.float32/48000,0.21))
+      before=dest
   for at in track.nods:
     if n>=at and n<at+26880:
       result.nod=blendTime(n,at,at+9600)-blendTime(n,at+11000,at+26880)
@@ -1214,10 +1286,13 @@ func stageLook*(pose:StagePose,role:Performer,build:TorsoBuild,t:Tick):ActingPos
   local[2]=max(0.32'f32,local[2])
   local[0]=clamp(local[0],-local[2],local[2])
   local[1]=clamp(local[1],-local[2]*0.81,local[2]*0.68)
+  if pose.alive:
+    local[0]+=local[2]*tan(degToRad(pose.wander[0]))
+    local[1]+=local[2]*tan(degToRad(pose.wander[1]))
   let mark=Point[World](local)
   let sec=int64(t).float32/48000
   let phase=(sec+pose.blinkPhase) mod 3.68'f32
-  let blink=ease(1.65,1.71,phase)-ease(1.74,1.86,phase)
+  let blink=if pose.alive:pose.lids else:ease(1.65,1.71,phase)-ease(1.74,1.86,phase)
   let p=pose.performance
   let face=p.speech.face.accent(blink,(closeL,1'f32),(closeR,1'f32))
     .accent(pose.nod,(narrowL,0.21'f32),(narrowR,0.21'f32))
@@ -1333,6 +1408,9 @@ macro directScene*(actors:typedesc;props:typedesc;views:typedesc,body:untyped):u
     of "castAt":
       verify("admit",0)
       callee=bindSym"castAt"
+    of "holdsStill":
+      verify("requireActor",0)
+      callee=bindSym"holdsStill"
     of "setHeightFn":callee=bindSym"setHeightFn"
     of "prop","bindProp":callee=bindSym"bindProp"
     of "reading":callee=bindSym"reading"

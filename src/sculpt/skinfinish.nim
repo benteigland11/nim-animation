@@ -264,6 +264,31 @@ func skinFinish*(pigment:Vec3,p:ShadingPoint,s:var SurfaceResponse,
   let tangent=slope-n*dot(n,slope)
   s.normal=Normal[World](s.normal.rawVec3+tangent)
 
+func tonedSkin*(atlas:PigmentMap,mean:Vec3,p:ShadingPoint,s:var SurfaceResponse,
+                pattern:SkinPattern) {.raises:[].} =
+  ## Close-up skin in any tone from one painted map. The finish's own colour
+  ## sets the tone. The map, measured against its mean cheek colour, adds lips,
+  ## brows, redness and uneven pigment. Freckles show on fair skin only.
+  let tone=s.dye
+  let paint=atlas.patternedPigment(p,pattern.seed)
+  var ratio:Vec3
+  for k in 0..2:ratio[k]=clamp(paint[k]/max(0.01'f32,mean[k]),0.2'f32,1.7'f32)
+  # Keep most of the map's own hue shifts. All of them look like a rash.
+  let level=0.30'f32*ratio[0]+0.59'f32*ratio[1]+0.11'f32*ratio[2]
+  # The photographed map has its owner's hair above the forehead.
+  let bare=if p.anatomy!=nil:ease(0.050,0.063,p.varying[1]-p.anatomy.side[0].eye[1]) else:0'f32
+  var dye:Vec3
+  for k in 0..2:
+    let shift=1+(level-1)*0.72'f32+(ratio[k]-level)*0.45'f32
+    dye[k]=clamp(tone[k]*(shift+(1-shift)*bare),0'f32,0.9'f32)
+  var worn=pattern
+  worn.freckles*=ease(0.16,0.30,tone[1])
+  let maturity=if p.anatomy!=nil:p.anatomy.maturity else:0.35'f32
+  let visible=ease(0.08,0.26,dye[1])
+  # The map and the blood in the dermis already redden the cheeks. Measured
+  # cheeks are no redder than foreheads, and a little lighter (Xiao 2017).
+  skinFinish(dye*1.06'f32,p,s,maturity,maturity,flush= -0.03,mottling=0.7'f32*visible,pattern=worn)
+
 template skinLayer*(point:ShadingPoint,response:var SurfaceResponse,atlas:PigmentMap,
                     tint:untyped=[1'f32,1,1],undertone:untyped=[0'f32,0,0],
                     beard:untyped=0'f32,signature:untyped=SkinPattern()) =

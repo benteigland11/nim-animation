@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "universal-human-idle-nim",
+    "name": "Human Idle Timing",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "gaze",
+      "blink",
+      "posture",
+      "idle",
+      "character-animation"
+    ]
+  },
+  "description": "Timing of a person at rest from published measurements: eye fixations and glances while listening, talking or thinking, uneven blinks, which leg carries the weight, and body sway. Seeded and samplable in any order.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

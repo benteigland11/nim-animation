@@ -6,12 +6,13 @@
 ## `degRad(d)` -> `Radians`, `defaultActor(name, outfit, build, skinTone)`, plus Breakwater `palette` finishes.
 ##
 ## Grammar (`composeScene("name"):`):
-## - `look <SceneLook | EnvClimate> [, sky = <envFn>]`
+## - `look <SceneLook | EnvClimate> [, sky = <envFn>] [, faceLight = 0..1]` (dark faces are lit by default, 0 keeps a silhouette)
 ## - `set:` (`room <spec> [...]`, `world <WorldEnvironment> [...]`, `ground <heightFn>`, `yard|floor [...]`, `anchor ...`)
 ## - `hero:` (`transformer ...`, `rigid ...`, `vessel "<name>" [, at = (x,y,z), ...] | vessel <spec>, <poseAt>, ...`, `fracture ...`)
-## - `actors:` (or `` `cast`: ``; `cast` is a Nim keyword): `actor <name>, at, facing, outfit, build`, `walk`, `grab`, `lookAt`, `say`
+## - `actors:` (or `` `cast`: ``; `cast` is a Nim keyword): `actor <name>, at, facing, outfit, build, skinTone = 0..1, face = woman|man`
+##   (`still = true` for a statue or a body: others shift their weight, blink and look about by themselves), `walk`, `grab`, `lookAt`, `say`
 ## - `fx:` (`entropy <r>`, `opticalPrint`, `opticalLens`, `volume`, `caustic`, `burst`, `overrideFinish`)
-## - `cameras:` (`cut <name>, at = <tick>, eye = (x,y,z)|Point|Track, aim = ..., mm = 35, fstop = 4.0, focus = 0.0`)
+## - `cameras:` (`cut <name>, at = <tick>, eye = (x,y,z)|Point|Track, aim = ..., mm = 35, fstop = 4.0`; aimed at a head it focuses on the eyes, `focus = <metres>` sets it by hand)
 ## - Escape hatches: `overrideFinish`, `anchor`, `channel`, `layer:` (`ex`, `ctx`), `raw:` (`scene`, `stage`)
 ##
 ## Quick example:
@@ -427,6 +428,7 @@ type
     preset*: StageActor
     startPos*: Vec3
     facing*: Vec3
+    still*: bool
     walks*: seq[CastWalkAction]
     grabs*: seq[CastGrabAction]
     looks*: seq[CastLookAction]
@@ -973,6 +975,13 @@ proc ensureCastLayerRegistered(sc: ComposedScene) =
   if sc.castLayerRegistered: return
   sc.castLayerRegistered = true
   let savedSc = sc
+  sc.stage.faces = proc(t: Tick): seq[FaceMark] =
+    for actor in savedSc.compiledCast:
+      let last = max(0'i64, int64(actor.plan.stageDuration) - 1)
+      let pose = actor.plan.stageAt(csaActor, mapSceneToPlan(actor.timeKnots, t, last))
+      if not pose.visible: continue
+      let head = apply(pose.body.placement, Point[Local](pose.body.lift + vec3(0, -0.01, 0.02))).rawVec3
+      result.add FaceMark(at: head, forward: pose.focus - head)
   sc.stage.addLayer(proc(ex: var Exposure, ctx: SceneContext) =
     if savedSc.castActors.len == 0 and savedSc.namedVessels.len == 0:
       return
@@ -1124,9 +1133,12 @@ proc addActor*(
     build = abAverage,
     skinTone = 0.5'f32,
     spectacles = false,
-    temperament = Temperament.settled
+    temperament = Temperament.settled,
+    still = false,
+    face = byName
 ): ComposedScene {.discardable.} =
   ## Add a production-ready human actor preset at world position `at` onto `sc`.
+  ## Waiting people live by themselves. `still` stops that, for a statue or a body.
   if sc == nil:
     raise newException(ValueError, "addActor requires a non-nil ComposedScene")
   if name.len == 0:
@@ -1140,12 +1152,19 @@ proc addActor*(
   sc.castActors.add CastActorEntry(
     name: name,
     preset: defaultActor(name, outfit = outfit, build = build, skinTone = skinTone,
-                         spectacles = spectacles, temperament = temperament),
+                         spectacles = spectacles, temperament = temperament, face = face),
     startPos: at,
     facing: facing,
+    still: still,
   )
   sc.castDirty = true
   sc
+
+proc setFaceLight*(sc: ComposedScene, amount: float32) =
+  ## How far to light faces that the set leaves dark: 1 fully, 0 not at all.
+  if sc == nil: raise newException(ValueError, "setFaceLight requires a non-nil ComposedScene")
+  if not (amount in 0'f32..1'f32): raise newException(ValueError, "faceLight must be in 0..1")
+  sc.stage.faceLight = amount
 
 proc addWalk*(sc: ComposedScene, actorName: string, to: Vec3, fromSec, toSec: float32): ComposedScene {.discardable.} =
   ## Schedule a physically balanced walk for `actorName` to world mark `to` starting at `fromSec`.
@@ -1427,6 +1446,7 @@ proc ensureCastCompiled*(sc: ComposedScene, durationHint = Tick(0)) =
         startYaw = adj.yaw
 
     b.castAt(csaActor, entry.preset.stageRole(startPos, startYaw), entry.preset.profile)
+    if sc.stage.pristine or entry.still: b.holdsStill(csaActor)
 
     var propMap = initTable[string, ComposeSoloProp]()
     var slotToProp = initTable[ComposeSoloProp, string]()
@@ -2469,7 +2489,7 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
     case verb
     of "actor":
       if st.len < 2:
-        error("`actor` expects `<name> [, at = (x,y,z), facing = (x,y,z), outfit = ..., build = ..., skinTone = ..., spectacles = ..., temperament = ...]`", st)
+        error("`actor` expects `<name> [, at = (x,y,z), facing = (x,y,z), outfit = ..., build = ..., skinTone = ..., spectacles = ..., temperament = ..., face = woman|man, still = ...]`", st)
       let nameNode = st[1]
       var atNode: NimNode = quote do: vec3(0'f32, 0'f32, 0'f32)
       var call = newCall(bindSym"addActor", scSym, nameNode)
@@ -2486,6 +2506,8 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
           of "skinTone": namedArgs.add newTree(nnkExprEqExpr, ident"skinTone", newCall(bindSym"float32", arg[1]))
           of "spectacles": namedArgs.add newTree(nnkExprEqExpr, ident"spectacles", arg[1])
           of "temperament": namedArgs.add newTree(nnkExprEqExpr, ident"temperament", arg[1])
+          of "face": namedArgs.add newTree(nnkExprEqExpr, ident"face", arg[1])
+          of "still": namedArgs.add newTree(nnkExprEqExpr, ident"still", arg[1])
           else: error("Unknown `actor` option `" & k & "`", arg)
         else:
           error("`actor` options after name must be named `key = value`", arg)
@@ -2691,18 +2713,23 @@ macro composeScene*(name: string, body: untyped): ComposedScene =
       error("Expected composeScene directive (`look`, `set:`, `hero:`, `actors:`/`` `cast`: ``, `fx:`, `cameras:`, `overrideFinish`, `anchor`, `channel`, `layer:`, `raw:`)", st)
     case verb
     of "look":
-      if st.len notin 2..3:
-        error("`look` expects `<SceneLook or EnvClimate expr> [, sky = <envFn>]`", st)
+      if st.len notin 2..4:
+        error("`look` expects `<SceneLook or EnvClimate expr> [, sky = <envFn>] [, faceLight = 0..1]`", st)
       var call = newCall(bindSym"applyLook", scSym, st[1])
-      if st.len == 3:
-        if st[2].kind == nnkExprEqExpr and st[2][0].kind == nnkIdent and st[2][0].strVal == "sky":
-          call.add st[2]
-        elif st[2].kind != nnkExprEqExpr:
-          call.add newTree(nnkExprEqExpr, ident"sky", st[2])
+      var faces: NimNode = nil
+      for i in 2 ..< st.len:
+        if st[i].kind == nnkExprEqExpr and st[i][0].eqIdent("sky"):
+          call.add st[i]
+        elif st[i].kind == nnkExprEqExpr and st[i][0].eqIdent("faceLight"):
+          faces = newCall(bindSym"setFaceLight", scSym, newCall(bindSym"float32", st[i][1]))
+          faces.copyLineInfo(st)
+        elif st[i].kind != nnkExprEqExpr:
+          call.add newTree(nnkExprEqExpr, ident"sky", st[i])
         else:
-          error("Unknown `look` option (expected `sky = ...`)", st[2])
+          error("Unknown `look` option (expected `sky = ...` or `faceLight = ...`)", st[i])
       call.copyLineInfo(st)
       stmts.add newTree(nnkDiscardStmt, call)
+      if faces != nil: stmts.add faces
 
     of "set":
       if st.len != 2 or st[1].kind != nnkStmtList:

@@ -1146,3 +1146,17 @@ proc addPerformance*(art:var Sculpture,site:Mount,role:Performer,pose:Expression
     liftBySide=[e[browR],e[browL]],tailBySide=[e[outerR],e[outerL]])
   for p in brows.curveVertices.mitems:p[3]*=brow.thickness
   art.put(site,"brows",brows,enamel(brow.tint,0,0.58,sheen=0.08).fibreFinish(browHair))
+
+proc cheekColour*(role:Performer,map:PigmentMap):Vec3 =
+  ## Mean painted colour of both cheeks, to divide a map's own complexion out.
+  ## Read on the subdivided face. The control cage has other map coordinates.
+  if role.anatomy==nil:raise newException(ValueError,"Expected a fitted face")
+  let mesh=role.perform(expression(),1)
+  var count=0'f32
+  for i,v in mesh.vertices:
+    for side in role.anatomy.side:
+      if length(v.rawVec3-side.cheek)<0.008'f32:
+        result=result+map.sampleSkin(mesh.uv[i][0],mesh.uv[i][1])
+        count+=1
+  if count==0:raise newException(ValueError,"No skin near the cheeks")
+  result=result*(1/count)
