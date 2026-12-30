@@ -126,9 +126,9 @@ continuous tracks. It follows both panel activity curves during changes and
 emphasizes strong latch arrivals at least 205 ms apart in source time. The
 choice of featured gestures and the dramatic balance belong to this cut.
 
-The seven Sound-generated recordings are in `foley/`. The Nim sampler reads
+The recordings in `foley/` were generated with OpenAI Sound for this film, including the `avenue` ambience. The Nim sampler reads
 `giant`, `rotor` and `flux` as mono PCM WAVs. The mix also uses `blade`,
-`crumple`, `crusher` and `skid` as FLACs. The existing avenue ambience, traffic,
+`crumple`, `crusher` and `skid` as FLACs. The traffic,
 V8, diesel and tyre models stay in the mix. All sources run locally at 48 kHz.
 
 The initial brake chirp follows the start of the first transformation. The

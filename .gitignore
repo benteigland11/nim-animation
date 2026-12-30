@@ -17,9 +17,6 @@ nimble.paths
 /examples/dinner_date/waiter_cast
 /examples/dinner_date/full_voices
 
-# Sounds whose source is not on record yet
-/examples/underdog/foley/
-
 # Film projects and render archives stay on the workstation
 /story/
 /score/
