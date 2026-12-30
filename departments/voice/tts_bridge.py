@@ -82,6 +82,46 @@ def clean_speech_clip(y: np.ndarray, sr: int, lead_ms: float = 40.0, trail_ms: f
     return y
 
 
+def estimate_median_f0(y: np.ndarray, sr: int) -> float:
+    """Fast autocorrelation median voiced pitch (Hz) for speaker-register sanity checks."""
+    y = np.asarray(y, dtype=np.float64)
+    if y.ndim > 1:
+        y = np.mean(y, axis=1)
+    win = max(64, int(0.04 * sr))
+    hop = max(32, int(0.01 * sr))
+    if len(y) < win:
+        return 0.0
+    lo = max(1, int(sr / 360.0))
+    hi = min(win - 1, int(sr / 70.0))
+    if lo >= hi:
+        return 0.0
+    f0s: list[float] = []
+    for s in range(0, len(y) - win, hop):
+        seg = y[s:s + win]
+        if float(np.sqrt(np.mean(seg * seg))) < 0.02:
+            continue
+        seg = seg - float(np.mean(seg))
+        ac = np.correlate(seg, seg, mode="full")[win - 1:]
+        if ac[0] <= 1e-12:
+            continue
+        pk = lo + int(np.argmax(ac[lo:hi]))
+        if ac[pk] / ac[0] > 0.45:
+            f0s.append(float(sr) / float(pk))
+    return float(np.median(f0s)) if f0s else 0.0
+
+
+def _gender_register_ok(gender: str, f0_hz: float, has_laughter: bool = False) -> bool:
+    """Flag obvious Gemini TTS speaker gender flips (e.g. baritone male rendering at > 185 Hz)."""
+    if f0_hz <= 0.0:
+        return True
+    g = gender.lower().strip()
+    if g == "male":
+        return f0_hz <= (205.0 if has_laughter else 182.0)
+    if g == "female":
+        return f0_hz >= 145.0
+    return True
+
+
 _DIGIT_WORDS = {
     "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
     "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "nine",
@@ -764,27 +804,39 @@ def render_manifest(manifest_path: Path, out_dir: Path, device: str = "cuda:0",
         if backend == "gemini_tts":
             voice_id = actor.get("customSpeaker") or "Kore"
             lang_code = "en-US" if lang.lower() in ("english", "en", "en-us") else lang
+            actor_gender = str(actor.get("gender", "")).lower().strip()
+            actor_reg = str(actor.get("register", "")).strip()
+            has_laugh = ("<laugh>" in gem_text.lower()) or ("[laugh]" in display_text.lower())
             print(f"  [GEMINI] #{idx:02d} {aid:6s} [v={voice_id} | style='{style_dir[:42]}']: {gem_text[:68]}", flush=True)
             all_expected_words: list[dict[str, str]] = []
             for seg in segments:
                 all_expected_words.extend(seg.get("expectedWords") or [])
-            best_y, best_qa, best_score = None, None, -1.0
-            for attempt in range(2):
+            best_y, best_qa, best_score = None, None, -1e9
+            cur_style = style_dir
+            for attempt in range(3):
                 raw, sr = engine.render_gemini_tts(
-                    text=gem_text, voice=voice_id, style=style_dir, language=lang_code,
+                    text=gem_text, voice=voice_id, style=cur_style, language=lang_code,
                     tmp_dir=tmp_dir, tag=f"{idx}_{attempt}",
                 )
                 y48 = clean_speech_clip(resample_audio(raw, sr, TARGET_SR), TARGET_SR, lead_ms=35.0, trail_ms=70.0)
                 sf.write(wav_path, y48, TARGET_SR, subtype="PCM_16")
-                if skip_align:
+                if skip_align or not all_expected_words:
                     qa = {"transcript": display_text, "matchScore": 1.0, "words": []}
                 else:
                     qa = engine.align_and_verify(wav_path, display_text, expected_words=all_expected_words or None)
-                print(f"          try {attempt+1}: dur={len(y48)/TARGET_SR:.2f}s match={qa['matchScore']:.2f} | '{qa['transcript'][:65]}'", flush=True)
-                if qa["matchScore"] > best_score:
-                    best_score, best_y, best_qa = qa["matchScore"], y48.copy(), qa
-                if qa["matchScore"] >= 0.88:
+                med_f0 = estimate_median_f0(y48, TARGET_SR)
+                reg_ok = _gender_register_ok(actor_gender, med_f0, has_laughter=has_laugh)
+                reg_note = "" if reg_ok else f" [REGISTER FLIP? gender={actor_gender} f0={med_f0:.0f}Hz]"
+                print(f"          try {attempt+1}: dur={len(y48)/TARGET_SR:.2f}s match={qa['matchScore']:.2f} f0={med_f0:.0f}Hz{reg_note} | '{qa['transcript'][:60]}'", flush=True)
+                eff_score = qa["matchScore"] - (0.0 if reg_ok else 0.55)
+                if eff_score > best_score:
+                    best_score, best_y, best_qa = eff_score, y48.copy(), qa
+                if qa["matchScore"] >= 0.88 and reg_ok:
                     break
+                if not reg_ok and actor_gender:
+                    hint = f"{actor_reg} {actor_gender} voice".strip()
+                    if hint.lower() not in cur_style.lower():
+                        cur_style = f"{hint}, {cur_style}".strip(", ")
             sf.write(wav_path, best_y, TARGET_SR, subtype="PCM_16")
             info = {
                 "index": idx,

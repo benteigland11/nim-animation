@@ -15,6 +15,9 @@ Already installed on this workstation via `gemini-api` CLI (`~/.local/bin/gemini
   ```
 - **Proven cast on this workstation:** `CORIN = en-us-commercial-11` (63F resonant witty low), `TOVIN = en-us-tutor-8` (36M indie film), `VALE = en-us-bodi` (55M intimate low baritone).
 - **Directing rules:** Put persona in `-v` (`customSpeaker`), short turn emotion in `style = "..."` (never repeat age/gender/accent in `style`), and use Nim inline cues (`[throat]`, `[sigh]`, `[inhale]`, `[chuckle]`, `[laugh]`, `[short]`, `[long]`) which compile to valid `<...>` Gemini tags with **zero** post-hoc `rubberband` DSP stretching.
+- **Wordless performance:** a line may be nothing but a cue, such as `say Corin, "[sigh]"` (`tbGeminiTts` only). Record two or three readings of each and compare them. `[inhale]` alone often comes back as a snore, a groan or a stray word. Lead it into something (`"[inhale] Hoooo."`) and cut the breath out. `examples/make_a_wish/voice.nim` is a whole film of these. `src/sculpt/voicetake.nim` places them and drives the face.
+- **Check takes by ear or blind:** `gemini-api analyze -i take.wav "What human sound is this? Is it natural? Any words?"` without naming the cue you asked for.
+- **Rate limit:** 10 requests per minute on Tier 1. The bridge caches finished lines, so run it again after a pause.
 - **Render command:**
   ```bash
   python3 -u departments/voice/tts_bridge.py <manifest.json> --out <out_dir> --device none

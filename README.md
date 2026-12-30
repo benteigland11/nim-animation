@@ -22,12 +22,13 @@ Every frame here was built and rendered by this engine. The geometry, motion, ma
 
 ## Start a shot
 
-You need Linux, [Nim 2.2.10](https://nim-lang.org/install.html), Python 3.10 or newer, Embree 4 and FFmpeg with libx264. Some features also use Cairo, Open Image Denoise 2 or a Vulkan or OpenGL GPU. Search and browsing need only Python.
+You need Linux, [Nim 2.4.4](https://nim-lang.org/install.html), Python 3.10 or newer, Embree 4 and FFmpeg with libx264. Some features also use Cairo, Open Image Denoise 2 or a Vulkan or OpenGL GPU. Search and browsing need only Python.
 
-**Want transforming robots or breaking walls?** Those also need [nim-physics](https://github.com/benteigland11/nim-physics), which works out how heavy parts swing, fall and collide. Everything else runs without it. [Set it up](physics/README.md) before trying the `transformer` or `destruction` starters. It needs a second compiler, Nim 2.4.4, alongside 2.2.10.
+**Want transforming robots or breaking walls?** Those also need [nim-physics](https://github.com/benteigland11/nim-physics), which works out how heavy parts swing, fall and collide. Everything else runs without it. [Set it up](physics/README.md) before trying the `transformer` or `destruction` starters.
 
 ```sh
 ./sculpt brief                                   # the whole vocabulary on one page
+./sculpt examples                                # flagship worked shots by craft
 ./sculpt find keep a hand on a screwdriver       # search by task
 ./sculpt new shot.nim --template interior        # a scene that compiles
 ./sculpt inspect shot.nim                        # audit before rendering
@@ -53,7 +54,7 @@ let shot = composeScene("fresh_pour"):
     cut "wide", at = secs(0.0), eye = (2.4, 1.4, 2.8), aim = (0.4, 1.0, 0.4), mm = 35, fstop = 4.0
 ```
 
-Continue with the [authoring guide](examples/sculpt/AUTHORING.md), the [technique catalog](docs/SCULPT.md) or the [starter](examples/sculpt/starter.nim).
+Continue with the [authoring guide](examples/sculpt/AUTHORING.md), the [flagship examples](docs/EXAMPLES.md), the [technique catalog](docs/SCULPT.md) or the [starter](examples/sculpt/starter.nim).
 
 ## Tell a story
 
@@ -71,7 +72,7 @@ This is the sheet for [Chipped](examples/chipped/README.md), a 22-second film ab
 
 ## Work with an agent
 
-The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.md) sets the working habits. The [write-scene skill](.agents/skills/write-scene/SKILL.md) covers story, pacing and light. The [compose-scene skill](.agents/skills/compose-scene/SKILL.md) covers the loop from first sketch to final render. `find`, `list`, `show` and `inspect` accept `--json`.
+The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.md) sets the working habits, and `./sculpt examples` ([docs/EXAMPLES.md](docs/EXAMPLES.md)) indexes flagship worked shots. Five focused skills under `.agents/skills` point straight to live APIs and references: [write-scene](.agents/skills/write-scene/SKILL.md) (story & pacing), [compose-scene](.agents/skills/compose-scene/SKILL.md) (staging & render), [sculpt-craft](.agents/skills/sculpt-craft/SKILL.md) (geometry, cast, physics & VFX), [lookdev-and-audio](.agents/skills/lookdev-and-audio/SKILL.md) (light, metering, sound, voice & music), and [grow-the-language](.agents/skills/grow-the-language/SKILL.md) (climbing abstraction layers with Nim metaprogramming & DSLs). Specialist workstation workflows live in [lookdev](departments/lookdev/DEPARTMENT.md), [sound-design](departments/sound-design/DEPARTMENT.md), [voice](departments/voice/DEPARTMENT.md), and [music](departments/music/DEPARTMENT.md). `find`, `list`, `show` and `inspect` accept `--json`.
 
 ## Find your way around
 
@@ -82,7 +83,9 @@ The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.
 | [`cg`](cg) | Small reusable packages, each with its own tests |
 | [`examples`](examples) | Complete shots and studies |
 | [`tests`](tests) | Suites linked from the catalog |
-| [`departments`](departments) | Look development, sound, music and voice workflows |
+| [`departments`](departments) | [LookDev](departments/lookdev/DEPARTMENT.md), [sound design](departments/sound-design/DEPARTMENT.md), [voice](departments/voice/DEPARTMENT.md) and [music](departments/music/DEPARTMENT.md) workflows |
+| [`.agents/skills`](.agents/skills) | Wayfinding skills for story, scene composition, craft and lookdev/audio |
+| [`docs/EXAMPLES.md`](docs/EXAMPLES.md) | Curated flagship worked shots (`./sculpt examples`) and [catalog](docs/SCULPT.md) |
 | [`physics`](physics/README.md) | Bridge to [nim-physics](https://github.com/benteigland11/nim-physics) for rigid bodies |
 
 ### Shots to read first
@@ -111,4 +114,4 @@ Rendered films, evidence archives and one feature film project are kept outside 
 
 ## License
 
-Code is under the [MIT license](LICENSE). Character meshes, motion references and sound recordings have separate terms in [THIRD_PARTY.md](THIRD_PARTY.md).
+Code is under the [MIT license](LICENSE). Character meshes, motion references and sound recordings have separate terms in [THIRD_PARTY.md](THIRD_PARTY.md). For a 100% CC0 / Public Domain real-microphone foley pack (kept outside git) or instructions on dropping in local royalty-free studio libraries like Sonniss GDC, see [FOLEY_SOURCES.md](departments/sound-design/FOLEY_SOURCES.md).

@@ -32,17 +32,22 @@ Follow this 5-step process for every new sound effect or rig soundtrack:
 ## Contents
 - `workstation.json` — Local binary paths (`sox`, `ffmpeg`), Python DSP stack (`pedalboard`, `scipy`, `soundfile`, `pyloudnorm`), loudness tiers, and chassis/environment IR profiles.
 - `doctor.py` — Run `python3 departments/sound-design/doctor.py` to verify all binaries and Python DSP libraries.
+- `foley_sources_cc0.json` + `ingest_cc0.py` + `FOLEY_SOURCES.md` — Reproducible, programmatically license-verified **CC0 / Public Domain** real-microphone dry foley pack builder (fetches into gitignored `foley_lib/cc0/` and indexes optional local studio packs like Sonniss GDC in `foley_lib/local/`).
 - `foley_lib/catalog.json` — Master index of all **55 QA-audited 48 kHz dry foley atoms** (CC0 / Public Domain / CC BY-SA) organized into 4 packs:
   - `foley_lib/mech/` (26 atoms) — Steel wrench ratchets, metal clangs, dropped bolts, hydraulic motor/relays, heavy door/latch slams, compressed-air pneumatics, industrial compressor startup, chain drive.
   - `foley_lib/cafe/` (15 atoms) — Water/coffee pours, espresso steam, wooden door closes, chair creaks, wood knocks/taps, cup clinks, register bell click, cloth rustle/brush.
   - `foley_lib/outdoors/` (6 atoms) — Woodland rain, rain on window, campfire crackle, thunder rumble, dry wood & crisp gravel footsteps.
   - `foley_lib/scifi/` (8 atoms) — Commuter rail hum, pneumatic airlock door close, bowed metal drones (singing bowls), deep hull gong, distant campus bell, console switch clicks, warning alarm.
 - `dsp.py` — Physical-modeling modal resonator bank, granular regolith/mechanical texture generators, chassis/crustal IR generator, `pedalboard` studio mastering chain, and seamless loop builder.
+- `mecha_voice.py` — Reusable Cybertronian / Transformer robotic vocalizer DSP engine (`mecha_vocalize`, profiles: `titan`, `scrapper`, `car_grille`, optional `short_circuit` power-fail stutter) combining `ffmpeg` `rubberband` formant-controlled pitch shaping, sub-octave chest growl, multi-tap steel cavity resonators, gentle metallic ring-mod, and syllable-gated `foley_lib` servo articulation.
 - `validate.py` — Headless Game SFX QA sniffer (sample rate, true peak, LUFS, DC offset, spectral balance, edge clicks, loop-seam continuity).
+- `clarity.py` — Measures whether sounds stand clear of each other or the mix is a wall of noise (span, busy, clear hits, bare clicks).
 - `review.py` — Interactive HTML **SFX Audition & Cue Sheet Bench** (`review.html` + `CUESHEET.md`) with waveforms, round-robin auditioning, loop playback, QA badges, and a live Web Audio **Geophone Distance / Low-Pass Simulator**.
 - `serve.py` — Range-capable local HTTP server (`206 Partial Content`) for instant browser playback.
 
 ## Companion Nim Cartograph Widgets
+- `universal-sound-story-nim` — Narrative sound design, multi-layer recipe & mix compiler (`soundMix`, `soundRecipe`, `soundStory` macros; BS.1770 active/integrated LUFS, independent hero mastering, spectral sidechain carving, pre-impact breaths, peak-only lookahead limiting, editorial contrast linting, and clarity telemetry; integrated via `src/sculpt/soundmix.nim`).
+- `universal-physical-foley-nim` — 100% copyright-free, zero-sample 48 kHz physical foley synthesizer (`defineModalBody` macro + ceramic, porcelain, crystal, wood, bell, Minnaert liquid pour, rain, thunder, storm wind, bistro room murmur, forged steel, latch, hydraulic, pneumatic, sand skid, and servo sweep generators).
 - `universal-foley-sampler-nim` — Native 48 kHz WAV atom loader, cubic Hermite varispeed, overlap-add granular velocity tracking, `foleyCueSheet` macro, and `synthesizeRigFromAtoms` physics bridge.
 - `universal-engine-acoustics-nim` — Real-calibrated multi-cylinder physical exhaust waveguide + Doppler pass-by engine (`defineEngine` + `driveSequence` macros).
 - `universal-transform-acoustics-nim` — Pure procedural damped steel hardware & articulated rig acoustics (`defineMech` + `transformSequence` macros).

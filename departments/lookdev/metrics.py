@@ -13,8 +13,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import struct
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from PIL import Image
@@ -234,14 +236,45 @@ def compare_display(a_path: Path, b_path: Path) -> dict:
     }
 
 
-def analyze_sequence(paths: list[Path]) -> dict:
+def _extract_frame_number(path: Path, fallback_idx: int) -> int:
+    m = re.search(r"(\d+)$", path.stem)
+    return int(m.group(1)) if m else fallback_idx
+
+
+def _parse_cut_frames(spec: str) -> set[int]:
+    if not spec or not spec.strip():
+        return set()
+    cuts: set[int] = set()
+    for token in spec.split(","):
+        tok = token.strip()
+        if not tok:
+            continue
+        cuts.add(int(tok))
+    return cuts
+
+
+def _crosses_cut(f0: int, f1: int, cuts: set[int]) -> bool:
+    if not cuts:
+        return False
+    lo, hi = (f0, f1) if f0 <= f1 else (f1, f0)
+    return any(lo < c <= hi for c in cuts)
+
+
+def analyze_sequence(paths: list[Path], cut_frames: set[int] | Iterable[int] = ()) -> dict:
     if len(paths) < 2:
         raise ValueError("Need at least 2 frames for temporal sequence analysis")
+    cuts = set(cut_frames) if cut_frames else set()
+    frame_nums = [_extract_frame_number(p, idx) for idx, p in enumerate(paths)]
     frames = [load_display_rgb(p) for p in paths]
     w, h, _ = frames[0]
     pair_rmses = []
     highfreq_flickers = []
+    skipped_pairs = 0
+    skipped_triplets = 0
     for i in range(len(frames) - 1):
+        if _crosses_cut(frame_nums[i], frame_nums[i + 1], cuts):
+            skipped_pairs += 1
+            continue
         _, _, a = frames[i]
         _, _, b = frames[i + 1]
         sq = 0.0
@@ -252,6 +285,11 @@ def analyze_sequence(paths: list[Path]) -> dict:
                 sq += d * d
         pair_rmses.append(math.sqrt(sq / (len(a) * 3)) * 255.0)
     for i in range(1, len(frames) - 1):
+        if _crosses_cut(frame_nums[i - 1], frame_nums[i], cuts) or _crosses_cut(
+            frame_nums[i], frame_nums[i + 1], cuts
+        ):
+            skipped_triplets += 1
+            continue
         _, _, prev_f = frames[i - 1]
         _, _, cur_f = frames[i]
         _, _, next_f = frames[i + 1]
@@ -267,8 +305,10 @@ def analyze_sequence(paths: list[Path]) -> dict:
         "frames": len(paths),
         "width": w,
         "height": h,
-        "pair_rmse_8bit_mean": round(sum(pair_rmses) / len(pair_rmses), 4),
-        "pair_rmse_8bit_max": round(max(pair_rmses), 4),
+        "pair_rmse_8bit_mean": round(sum(pair_rmses) / len(pair_rmses), 4)
+        if pair_rmses
+        else 0.0,
+        "pair_rmse_8bit_max": round(max(pair_rmses), 4) if pair_rmses else 0.0,
         "temporal_boil_8bit_mean": round(
             sum(highfreq_flickers) / len(highfreq_flickers), 4
         )
@@ -277,6 +317,9 @@ def analyze_sequence(paths: list[Path]) -> dict:
         "temporal_boil_8bit_max": round(max(highfreq_flickers), 4)
         if highfreq_flickers
         else 0.0,
+        "cut_frames": sorted(cuts),
+        "skipped_cut_pairs": skipped_pairs,
+        "skipped_cut_triplets": skipped_triplets,
     }
 
 
@@ -294,6 +337,12 @@ def main() -> int:
 
     p_seq = sub.add_parser("sequence", help="Measure temporal flicker across frames")
     p_seq.add_argument("frames", nargs="+", type=Path)
+    p_seq.add_argument(
+        "--cut-frames",
+        type=str,
+        default="",
+        help="Comma-separated frame indices where camera cuts occur (e.g. 30,60); pairs/triplets crossing cuts are excluded",
+    )
 
     args = ap.parse_args()
     if args.cmd == "frame":
@@ -303,7 +352,7 @@ def main() -> int:
     elif args.cmd == "compare":
         res = compare_display(args.a, args.b)
     else:
-        res = analyze_sequence(sorted(args.frames))
+        res = analyze_sequence(sorted(args.frames), cut_frames=_parse_cut_frames(args.cut_frames))
     print(json.dumps(res, indent=2))
     return 0
 

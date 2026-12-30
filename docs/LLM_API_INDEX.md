@@ -188,12 +188,12 @@ let issues = inspect(snap, img)
 - **Invalid example:** `inspect(snap, verticallyFlippedImage)`
 - **Localized repair:** Use top-down image row 0 (v = 1 - 2*(j+0.5)/height) with at most one origin conversion.
 
-### `field / lower / dispatch / packScene` (`src/kernel/api.nim, src/emitter/api.nim, src/device/api.nim, src/layout/api.nim`)
+### `field / lower / dispatch / packScene` (`src/kernel/api.nim, src/emitter/api.nim, src/layout/api.nim`)
 - **Signature:** `field(id, expr): Kernel | lower(k): Report[Shader] | dispatch(s, samples): Report[seq[Jet]]`
 - **Space / Units:** Scalar field R^4 (x, y, z, t) -> value + 4 partials (dx, dy, dz, dt) | metres (x,y,z), seconds (t), IEEE float32 (GPU std430/std140)
 - **Defaults:** 64-invocation GLSL 430 compute workgroups; bindings 0/1/2
 - **Domain / Bounds:** x, y, z, t, finite float32 literals, +, -, *, unary -; <= 4,096 ops; <= 1 MiB GLSL (abs(err) <= 2e-5 + 3e-6*|ref|; zero GL leaks verified)
-- **Complexity / Deps:** O(ops) per sample (forward-mode AD) | Deps: OpenGL 4.3+ / EGL only in -d:animWithGl full build
+- **Complexity / Deps:** O(ops) per sample (forward-mode AD) | Deps: CPU field evaluation and GLSL text lowering; the OpenGL dispatch path was removed
 - **Editable params:** scalar expression tree, input Vec4 samples
 - **Diagnostics:** `KERN001`, `KERN002`, `LAYOUT001`, `GL001`, `NUM001`, `CAP001`
 - **Valid example:**
