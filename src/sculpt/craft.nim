@@ -256,33 +256,29 @@ material craftLimestoneWeathered:
     albedo = vec3(0.54, 0.51, 0.45)
     roughness = 0.88
     metal = 0.0
-  field:
-    let w = world
-    let macroVar = fbm3(w * 1.15'f32, 3, seed = 101'u32)
-    let meso = fbm3(w * 5.8'f32, 3, seed = 211'u32)
-    let chisel = ridged3(vec3(w[0] * 18.0'f32, w[1] * 26.0'f32, w[2] * 18.0'f32), 2, seed = 307'u32)
-    let pits = smoothstep(0.62'f32, 0.91'f32, fbm3(w * 34.0'f32, 3, seed = 409'u32) * 0.5'f32 + 0.5'f32)
-    let fineGrit = valueNoise3(w * 82.0'f32, seed = 521'u32)
-  relief(eps = 0.00075'f32):
-    meso * 0.0024'f32 + chisel * 0.0014'f32 - pits * 0.0040'f32 + fineGrit * 0.00065'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let crevice = saturate(varying[1])
-    let contact = saturate(varying[2])
-    let upFace = saturate(normal[1])
-    let downFace = saturate(-normal[1])
-    let drip = smoothstep(0.46'f32, 0.86'f32,
-      fbm3(vec3(w[0] * 3.8'f32, w[1] * 0.42'f32, w[2] * 3.8'f32), 3, seed = 613'u32) * 0.5'f32 + 0.5'f32)
-    let bleached = saturate(edgeWear * 0.72'f32 + upFace * 0.30'f32 * (1.0'f32 - crevice))
-    let soot = saturate(downFace * 0.56'f32 + crevice * 0.78'f32 + contact * 0.70'f32 + drip * 0.30'f32)
-    let lichen = smoothstep(0.62'f32, 0.86'f32, fbm3(w * 6.5'f32, 3, seed = 823'u32) * 0.5'f32 + 0.5'f32 + upFace * 0.24'f32 + crevice * 0.26'f32) * upFace * 0.48'f32
-    var col = lerp(vec3(0.40, 0.385, 0.355), vec3(0.58, 0.545, 0.475), saturate(0.45'f32 + 0.45'f32 * macroVar + 0.22'f32 * meso))
-    col = lerp(col, vec3(0.76, 0.735, 0.665), bleached * 0.56'f32)
-    col = lerp(col, vec3(0.16, 0.19, 0.11), lichen)
-    let sootAmt = clamp(pow(soot, 1.15'f32) * 0.80'f32, 0.0'f32, 0.85'f32)
-    col = lerp(col, vec3(0.065, 0.060, 0.056), sootAmt) * (1.0'f32 - pits * 0.40'f32)
-    albedo = col
-    roughness = clamp(0.84'f32 + sootAmt * 0.12'f32 + pits * 0.08'f32 - bleached * 0.06'f32, 0.72'f32, 0.98'f32)
+  paired:
+    let macroVar = fbm2(worldX * 1.15 + 7.3, worldY * 1.15 - 4.1, worldZ * 1.15 + 9.2)
+    let meso = fbm2(worldX * 5.8 - 13.7, worldY * 5.8 + 8.4, worldZ * 5.8 - 6.1)
+    let chisel = ridged(worldX * 18.0 + 19.4, worldY * 26.0 - 11.2, worldZ * 18.0 + 5.8)
+    let pits = smoothstep(0.62, 0.91, fbm2(worldX * 34.0 - 22.1, worldY * 34.0 + 15.3, worldZ * 34.0 - 17.9) * 0.5 + 0.5)
+    let fineGrit = noise(worldX * 82.0 + 29.6, worldY * 82.0 - 18.4, worldZ * 82.0 + 12.7)
+    relief = meso * 0.0024 + chisel * 0.0014 - pits * 0.0040 + fineGrit * 0.00065
+    let edgeWear = saturate(varyingX)
+    let crevice = saturate(varyingY)
+    let contact = saturate(varyingZ)
+    let upFace = saturate(normalY)
+    let downFace = saturate(-normalY)
+    let drip = smoothstep(0.46, 0.86, fbm2(worldX * 3.8 + 31.2, worldY * 0.42 - 14.8, worldZ * 3.8 + 21.5) * 0.5 + 0.5)
+    let bleached = saturate(edgeWear * 0.72 + upFace * 0.30 * (1.0 - crevice))
+    let soot = saturate(downFace * 0.56 + crevice * 0.78 + contact * 0.70 + drip * 0.30)
+    let lichen = smoothstep(0.62, 0.86, fbm2(worldX * 6.5 - 27.3, worldY * 6.5 + 19.1, worldZ * 6.5 - 11.4) * 0.5 + 0.5 + upFace * 0.24 + crevice * 0.26) * upFace * 0.48
+    let baseT = saturate(0.45 + 0.45 * macroVar + 0.22 * meso)
+    let sootAmt = clamp(pow(soot, 1.15) * 0.80, 0.0, 0.85)
+    let pitMul = 1.0 - pits * 0.40
+    red = mix(mix(mix(mix(0.40, 0.58, baseT), 0.76, bleached * 0.56), 0.16, lichen), 0.065, sootAmt) * pitMul
+    green = mix(mix(mix(mix(0.385, 0.545, baseT), 0.735, bleached * 0.56), 0.19, lichen), 0.060, sootAmt) * pitMul
+    blue = mix(mix(mix(mix(0.355, 0.475, baseT), 0.665, bleached * 0.56), 0.11, lichen), 0.056, sootAmt) * pitMul
+    roughness = clamp(0.84 + sootAmt * 0.12 + pits * 0.08 - bleached * 0.06, 0.72, 0.98)
 
 material pub craftCarvedTrim:
   stationary
@@ -290,30 +286,29 @@ material pub craftCarvedTrim:
     albedo = vec3(0.56, 0.52, 0.45)
     roughness = 0.78
     metal = 0.0
-  field:
-    let w = world
-    let strata = fbm3(vec3(w[0] * 1.4'f32, w[1] * 5.2'f32, w[2] * 1.4'f32), 3, seed = 907'u32)
-    let claw = sin((w[0] * 135.0'f32 + w[2] * 135.0'f32 + w[1] * 45.0'f32) + strata * 3.8'f32) * 0.5'f32 + 0.5'f32
-    let pores = smoothstep(0.64'f32, 0.90'f32, fbm3(w * 48.0'f32, 3, seed = 953'u32) * 0.5'f32 + 0.5'f32)
-    let oolite = valueNoise3(w * 165.0'f32, seed = 997'u32)
-    let mica = smoothstep(0.84'f32, 0.96'f32, valueNoise3(w * 280.0'f32, seed = 1009'u32) * 0.5'f32 + 0.5'f32)
-  relief(eps = 0.00075'f32):
-    strata * 0.0038'f32 + claw * 0.0014'f32 - pores * 0.0046'f32 + oolite * 0.0020'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let crevice = saturate(varying[1])
-    let contact = saturate(varying[2])
-    let downFace = saturate(-normal[1])
-    let upFace = saturate(normal[1])
-    let blockTone = fbm3(w * 1.35'f32, 3, seed = 1019'u32) * 0.5'f32 + 0.5'f32
-    let fossil = smoothstep(0.76'f32, 0.94'f32, oolite * 0.5'f32 + 0.5'f32)
-    var col = lerp(vec3(0.41, 0.385, 0.338), vec3(0.60, 0.555, 0.475), saturate(blockTone * 0.72'f32 + (strata * 0.5'f32 + 0.5'f32) * 0.28'f32))
-    col = lerp(col, vec3(0.32, 0.30, 0.265), fossil * 0.36'f32)
-    col = lerp(col, vec3(0.76, 0.725, 0.645), saturate(edgeWear * 0.62'f32 + upFace * 0.16'f32))
-    let undercut = saturate(crevice * 0.86'f32 + contact * 0.78'f32 + downFace * 0.52'f32)
-    col = lerp(col, vec3(0.085, 0.078, 0.068), clamp(pow(undercut, 1.15'f32) * 0.78'f32, 0.0'f32, 0.84'f32))
-    albedo = col * (1.0'f32 - pores * 0.42'f32) * (0.94'f32 + 0.12'f32 * claw)
-    roughness = clamp(0.76'f32 + undercut * 0.18'f32 + pores * 0.14'f32 - edgeWear * 0.18'f32 - mica * 0.34'f32, 0.38'f32, 0.98'f32)
+  paired:
+    let strata = fbm2(worldX * 1.4 + 14.2, worldY * 5.2 - 9.7, worldZ * 1.4 + 6.3)
+    let claw = sin((worldX * 135.0 + worldZ * 135.0 + worldY * 45.0) + strata * 3.8) * 0.5 + 0.5
+    let pores = smoothstep(0.64, 0.90, fbm2(worldX * 48.0 - 18.6, worldY * 48.0 + 12.1, worldZ * 48.0 - 8.5) * 0.5 + 0.5)
+    let oolite = noise(worldX * 165.0 + 25.3, worldY * 165.0 - 16.9, worldZ * 165.0 + 14.7)
+    let mica = smoothstep(0.84, 0.96, noise(worldX * 280.0 - 31.4, worldY * 280.0 + 22.8, worldZ * 280.0 - 19.2) * 0.5 + 0.5)
+    relief = strata * 0.0038 + claw * 0.0014 - pores * 0.0046 + oolite * 0.0020
+    let edgeWear = saturate(varyingX)
+    let crevice = saturate(varyingY)
+    let contact = saturate(varyingZ)
+    let downFace = saturate(-normalY)
+    let upFace = saturate(normalY)
+    let blockTone = fbm2(worldX * 1.35 + 37.1, worldY * 1.35 - 24.5, worldZ * 1.35 + 16.8) * 0.5 + 0.5
+    let fossil = smoothstep(0.76, 0.94, oolite * 0.5 + 0.5)
+    let baseT = saturate(blockTone * 0.72 + (strata * 0.5 + 0.5) * 0.28)
+    let wearT = saturate(edgeWear * 0.62 + upFace * 0.16)
+    let undercut = saturate(crevice * 0.86 + contact * 0.78 + downFace * 0.52)
+    let ucAmt = clamp(pow(undercut, 1.15) * 0.78, 0.0, 0.84)
+    let mul = (1.0 - pores * 0.42) * (0.94 + 0.12 * claw)
+    red = mix(mix(mix(mix(0.41, 0.60, baseT), 0.32, fossil * 0.36), 0.76, wearT), 0.085, ucAmt) * mul
+    green = mix(mix(mix(mix(0.385, 0.555, baseT), 0.30, fossil * 0.36), 0.725, wearT), 0.078, ucAmt) * mul
+    blue = mix(mix(mix(mix(0.338, 0.475, baseT), 0.265, fossil * 0.36), 0.645, wearT), 0.068, ucAmt) * mul
+    roughness = clamp(0.76 + undercut * 0.18 + pores * 0.14 - edgeWear * 0.18 - mica * 0.34, 0.38, 0.98)
 
 ## Warm veined Italian Statuario / Breche marble for museum fireplaces, columns & plinths!
 material craftCarvedMarble:
@@ -324,30 +319,26 @@ material craftCarvedMarble:
     metal = 0.0
     coat = 0.36
     coatRoughness = 0.12
-  field:
-    let w = world
-    let drift = fbm3(w * 2.6'f32, 3, seed = 2101'u32)
-    let rawVein = ridged3(vec3(w[0] * 3.6'f32 + drift * 1.9'f32, w[1] * 3.0'f32 - drift * 1.5'f32, w[2] * 3.4'f32 + drift * 1.2'f32), 4, seed = 2153'u32)
-    let vein = pow(saturate(rawVein), 5.0'f32)
-    let fineVein = pow(saturate(ridged3(w * 11.5'f32 + vec3(drift * 1.4'f32, -drift, drift), 3, seed = 2183'u32)), 6.0'f32)
-    let cryst = valueNoise3(w * 185.0'f32, seed = 2203'u32)
-  relief(eps = 0.0006'f32):
-    -(vein * 0.0014'f32 + fineVein * 0.0008'f32) + cryst * 0.00065'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let crevice = saturate(varying[1])
-    let contact = saturate(varying[2])
-    let vStrong = smoothstep(0.18'f32, 0.72'f32, vein + fineVein * 0.65'f32)
-    let vGold = smoothstep(0.45'f32, 0.88'f32, vein)
-    let cloud = fbm3(w * 4.5'f32, 3, seed = 2267'u32) * 0.5'f32 + 0.5'f32
-    var col = lerp(vec3(0.78, 0.75, 0.69), vec3(0.28, 0.27, 0.25), cloud * 0.16'f32 + vStrong * 0.72'f32)
-    col = lerp(col, vec3(0.48, 0.37, 0.22), vGold * 0.48'f32)
-    col = lerp(col, vec3(0.86, 0.84, 0.79), edgeWear * 0.28'f32)
-    let pat = saturate(crevice * 0.75'f32 + contact * 0.68'f32)
-    col = lerp(col, vec3(0.10, 0.09, 0.08), pat * 0.64'f32)
-    albedo = col
-    roughness = clamp(0.14'f32 + vStrong * 0.24'f32 + pat * 0.42'f32 + (cryst * 0.5'f32 + 0.5'f32) * 0.08'f32 - edgeWear * 0.05'f32, 0.09'f32, 0.76'f32)
-    coat = clamp(0.38'f32 * (1.0'f32 - pat * 0.75'f32 - vStrong * 0.45'f32), 0.02'f32, 0.44'f32)
+  paired:
+    let drift = fbm2(worldX * 2.6 + 8.9, worldY * 2.6 - 5.4, worldZ * 2.6 + 11.7)
+    let rawVein = ridged(worldX * 3.6 + drift * 1.9 + 17.2, worldY * 3.0 - drift * 1.5 - 12.6, worldZ * 3.4 + drift * 1.2 + 9.1)
+    let vein = pow(saturate(rawVein), 5.0)
+    let fineVein = pow(saturate(ridged2(worldX * 11.5 + drift * 1.4 - 23.4, worldY * 11.5 - drift + 16.8, worldZ * 11.5 + drift - 14.3)), 6.0)
+    let cryst = noise(worldX * 185.0 + 31.7, worldY * 185.0 - 21.3, worldZ * 185.0 + 18.9)
+    relief = -(vein * 0.0014 + fineVein * 0.0008) + cryst * 0.00065
+    let edgeWear = saturate(varyingX)
+    let crevice = saturate(varyingY)
+    let contact = saturate(varyingZ)
+    let vStrong = smoothstep(0.18, 0.72, vein + fineVein * 0.65)
+    let vGold = smoothstep(0.45, 0.88, vein)
+    let cloud = fbm2(worldX * 4.5 - 29.1, worldY * 4.5 + 14.2, worldZ * 4.5 - 22.8) * 0.5 + 0.5
+    let darkT = cloud * 0.16 + vStrong * 0.72
+    let pat = saturate(crevice * 0.75 + contact * 0.68)
+    red = mix(mix(mix(mix(0.78, 0.28, darkT), 0.48, vGold * 0.48), 0.86, edgeWear * 0.28), 0.10, pat * 0.64)
+    green = mix(mix(mix(mix(0.75, 0.27, darkT), 0.37, vGold * 0.48), 0.84, edgeWear * 0.28), 0.09, pat * 0.64)
+    blue = mix(mix(mix(mix(0.69, 0.25, darkT), 0.22, vGold * 0.48), 0.79, edgeWear * 0.28), 0.08, pat * 0.64)
+    roughness = clamp(0.14 + vStrong * 0.24 + pat * 0.42 + (cryst * 0.5 + 0.5) * 0.08 - edgeWear * 0.05, 0.09, 0.76)
+    coat = clamp(0.38 * (1.0 - pat * 0.75 - vStrong * 0.45), 0.02, 0.44)
 
 ## Antique water-gilded museum frame gold & patinated ormolu bronze!
 material pub craftGildedBronze:
@@ -356,23 +347,19 @@ material pub craftGildedBronze:
     albedo = vec3(0.78, 0.58, 0.22)
     roughness = 0.26
     metal = 0.94
-  field:
-    let w = world
-    let burnish = fbm3(w * 24.0'f32, 2, seed = 2311'u32) * 0.5'f32 + 0.5'f32
-  relief(eps = 0.0004'f32):
-    burnish * 0.00020'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let crevice = saturate(varying[1])
-    let contact = saturate(varying[2])
-    let gold = vec3(0.88, 0.68, 0.26)
-    let boleRed = vec3(0.32, 0.11, 0.06)   # Classic red Armenian bole peeking through worn gilding!
-    let darkUmber = vec3(0.11, 0.085, 0.045)
-    var col = lerp(darkUmber, gold, saturate(0.45'f32 + 0.40'f32 * burnish + 0.35'f32 * edgeWear))
-    col = lerp(col, boleRed, smoothstep(0.68'f32, 0.95'f32, edgeWear * burnish) * 0.38'f32)
-    col = lerp(col, darkUmber, saturate(crevice * 0.80'f32 + contact * 0.72'f32) * 0.78'f32)
-    albedo = col
-    roughness = clamp(0.22'f32 + contact * 0.34'f32 - edgeWear * 0.08'f32, 0.14'f32, 0.68'f32)
+  paired:
+    let burnish = fbm2(worldX * 24.0 + 16.4, worldY * 24.0 - 11.8, worldZ * 24.0 + 7.2) * 0.5 + 0.5
+    relief = burnish * 0.00020
+    let edgeWear = saturate(varyingX)
+    let crevice = saturate(varyingY)
+    let contact = saturate(varyingZ)
+    let baseT = saturate(0.45 + 0.40 * burnish + 0.35 * edgeWear)
+    let boleT = smoothstep(0.68, 0.95, edgeWear * burnish) * 0.38
+    let patT = saturate(crevice * 0.80 + contact * 0.72) * 0.78
+    red = mix(mix(mix(0.11, 0.88, baseT), 0.32, boleT), 0.11, patT)
+    green = mix(mix(mix(0.085, 0.68, baseT), 0.11, boleT), 0.085, patT)
+    blue = mix(mix(mix(0.045, 0.26, baseT), 0.06, boleT), 0.045, patT)
+    roughness = clamp(0.22 + contact * 0.34 - edgeWear * 0.08, 0.14, 0.68)
 
 ## Heritage Haussmann duck-egg / warm mineral French lime plaster for interior salon panels!
 material craftSalonPlaster:
@@ -381,19 +368,18 @@ material craftSalonPlaster:
     albedo = vec3(0.24, 0.29, 0.27)
     roughness = 0.76
     metal = 0.0
-  field:
-    let w = world
-    let trowel = fbm3(w * 2.8'f32, 3, seed = 2411'u32)
-    let grit = valueNoise3(w * 55.0'f32, seed = 2467'u32)
-  relief(eps = 0.0008'f32):
-    trowel * 0.0012'f32 + grit * 0.00035'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let contact = saturate(varying[2])
-    var col = lerp(vec3(0.18, 0.23, 0.215), vec3(0.29, 0.35, 0.32), saturate(trowel * 0.5'f32 + 0.5'f32))
-    col = lerp(col, vec3(0.38, 0.42, 0.39), edgeWear * 0.28'f32)
-    albedo = col * (1.0'f32 - contact * 0.42'f32)
-    roughness = clamp(0.74'f32 + contact * 0.16'f32, 0.58'f32, 0.92'f32)
+  paired:
+    let trowel = fbm2(worldX * 2.8 - 12.3, worldY * 2.8 + 18.7, worldZ * 2.8 - 9.4)
+    let grit = noise(worldX * 55.0 + 21.1, worldY * 55.0 - 15.9, worldZ * 55.0 + 13.6)
+    relief = trowel * 0.0012 + grit * 0.00035
+    let edgeWear = saturate(varyingX)
+    let contact = saturate(varyingZ)
+    let t = saturate(trowel * 0.5 + 0.5)
+    let mul = 1.0 - contact * 0.42
+    red = mix(mix(0.18, 0.29, t), 0.38, edgeWear * 0.28) * mul
+    green = mix(mix(0.23, 0.35, t), 0.42, edgeWear * 0.28) * mul
+    blue = mix(mix(0.215, 0.32, t), 0.39, edgeWear * 0.28) * mul
+    roughness = clamp(0.74 + contact * 0.16, 0.58, 0.92)
 
 material craftAntiqueWalnut:
   stationary
@@ -403,21 +389,20 @@ material craftAntiqueWalnut:
     metal = 0.0
     coat = 0.46
     coatRoughness = 0.16
-  field:
-    let w = world
-    let warp = fbm3(vec3(w[0] * 2.8'f32, w[1] * 0.7'f32, w[2] * 2.8'f32), 2, seed = 1213'u32)
-    let grain = sin(w[0] * 115.0'f32 + w[2] * 115.0'f32 + warp * 2.0'f32) * 0.5'f32 + 0.5'f32
-    let pores = valueNoise3(vec3(w[0] * 210.0'f32, w[1] * 32.0'f32, w[2] * 210.0'f32), seed = 1259'u32) * 0.5'f32 + 0.5'f32
-  relief(eps = 0.0005'f32):
-    grain * 0.00018'f32 - pores * 0.00016'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let crevice = saturate(varying[1])
-    let contact = saturate(varying[2])
-    var col = lerp(vec3(0.055, 0.022, 0.011), vec3(0.13, 0.058, 0.028), grain * 0.65'f32 + pores * 0.35'f32)
-    col = lerp(col, vec3(0.24, 0.13, 0.068), edgeWear * 0.34'f32)
-    albedo = col * (1.0'f32 - saturate(crevice * 0.7'f32 + contact * 0.65'f32) * 0.70'f32)
-    roughness = clamp(0.28'f32 + contact * 0.30'f32 - edgeWear * 0.08'f32, 0.16'f32, 0.72'f32)
+  paired:
+    let warp = fbm2(worldX * 2.8 + 15.1, worldY * 0.7 - 8.3, worldZ * 2.8 + 12.4)
+    let grain = sin(worldX * 115.0 + worldZ * 115.0 + warp * 2.0) * 0.5 + 0.5
+    let pores = noise(worldX * 210.0 - 19.7, worldY * 32.0 + 13.5, worldZ * 210.0 - 7.8) * 0.5 + 0.5
+    relief = grain * 0.00018 - pores * 0.00016
+    let edgeWear = saturate(varyingX)
+    let crevice = saturate(varyingY)
+    let contact = saturate(varyingZ)
+    let gpT = grain * 0.65 + pores * 0.35
+    let mul = 1.0 - saturate(crevice * 0.7 + contact * 0.65) * 0.70
+    red = mix(mix(0.055, 0.13, gpT), 0.24, edgeWear * 0.34) * mul
+    green = mix(mix(0.022, 0.058, gpT), 0.13, edgeWear * 0.34) * mul
+    blue = mix(mix(0.011, 0.028, gpT), 0.068, edgeWear * 0.34) * mul
+    roughness = clamp(0.28 + contact * 0.30 - edgeWear * 0.08, 0.16, 0.72)
 
 material pub craftForgedIron:
   stationary
@@ -425,17 +410,15 @@ material pub craftForgedIron:
     albedo = vec3(0.042, 0.045, 0.048)
     roughness = 0.38
     metal = 0.88
-  field:
-    let hammer = fbm3(world * 42.0'f32, 2, seed = 1301'u32)
-  relief(eps = 0.0004'f32):
-    hammer * 0.00055'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let contact = saturate(varying[2])
-    var col = lerp(vec3(0.032, 0.034, 0.038), vec3(0.11, 0.115, 0.12), edgeWear * 0.65'f32)
-    col = lerp(col, vec3(0.14, 0.072, 0.038), contact * 0.36'f32)
-    albedo = col
-    roughness = clamp(0.32'f32 + contact * 0.30'f32 - edgeWear * 0.14'f32, 0.16'f32, 0.76'f32)
+  paired:
+    let hammer = fbm2(worldX * 42.0 + 23.4, worldY * 42.0 - 17.2, worldZ * 42.0 + 9.8)
+    relief = hammer * 0.00055
+    let edgeWear = saturate(varyingX)
+    let contact = saturate(varyingZ)
+    red = mix(mix(0.032, 0.11, edgeWear * 0.65), 0.14, contact * 0.36)
+    green = mix(mix(0.034, 0.115, edgeWear * 0.65), 0.072, contact * 0.36)
+    blue = mix(mix(0.038, 0.12, edgeWear * 0.65), 0.038, contact * 0.36)
+    roughness = clamp(0.32 + contact * 0.30 - edgeWear * 0.14, 0.16, 0.76)
 
 material craftWavyGlass:
   stationary
@@ -447,12 +430,12 @@ material craftWavyGlass:
     coatRoughness = 0.025
     refract = 0.68
     ior = 1.52
-  field:
-    let wave = fbm3(vec3(world[0] * 3.5'f32, world[1] * 2.2'f32, world[2] * 3.5'f32), 2, seed = 1427'u32)
-  relief(eps = 0.0025'f32):
-    wave * 0.00095'f32
-  surface:
-    albedo = vec3(0.018, 0.028, 0.036)
+  paired:
+    let wave = fbm2(worldX * 3.5 + 11.1, worldY * 2.2 - 7.7, worldZ * 3.5 + 13.3)
+    relief = wave * 0.00095
+    red = 0.018
+    green = 0.028
+    blue = 0.036
 
 material craftSlateRoof:
   stationary
@@ -462,22 +445,22 @@ material craftSlateRoof:
     metal = 0.04
     coat = 0.16
     coatRoughness = 0.28
-  field:
-    let w = world
-    let row = floor(w[1] / 0.24'f32)
-    let rFrac = w[1] / 0.24'f32 - row
-    let stag = (row - 2.0'f32 * floor(row * 0.5'f32)) * 0.5'f32
-    let col = floor((w[0] + w[2]) / 0.22'f32 + stag)
-    let cFrac = (w[0] + w[2]) / 0.22'f32 + stag - col
-    let lapStep = smoothstep(0.0'f32, 0.12'f32, rFrac)
-    let seam = 1.0'f32 - smoothstep(0.02'f32, 0.06'f32, min(cFrac, 1.0'f32 - cFrac))
-    let flake = fbm3(w * 9.0'f32, 2, seed = 1151'u32)
-  relief(eps = 0.0010'f32):
-    lapStep * 0.0038'f32 - seam * 0.0022'f32 + flake * 0.0014'f32
-  surface:
-    let h = valueNoise3(vec3(col * 4.1'f32, row * 6.7'f32, 0.5'f32), seed = 1181'u32) * 0.5'f32 + 0.5'f32
-    albedo = lerp(vec3(0.09, 0.105, 0.13), vec3(0.17, 0.19, 0.22), h) * (1.0'f32 - seam * 0.44'f32)
-    roughness = clamp(0.42'f32 + h * 0.16'f32, 0.30'f32, 0.68'f32)
+  paired:
+    let row = floor(worldY / 0.24)
+    let rFrac = worldY / 0.24 - row
+    let stag = (row - 2.0 * floor(row * 0.5)) * 0.5
+    let col = floor((worldX + worldZ) / 0.22 + stag)
+    let cFrac = (worldX + worldZ) / 0.22 + stag - col
+    let lapStep = smoothstep(0.0, 0.12, rFrac)
+    let seam = 1.0 - smoothstep(0.02, 0.06, min(cFrac, 1.0 - cFrac))
+    let flake = fbm2(worldX * 9.0 - 16.2, worldY * 9.0 + 11.9, worldZ * 9.0 - 8.4)
+    relief = lapStep * 0.0038 - seam * 0.0022 + flake * 0.0014
+    let h = noise(col * 4.1 + 19.3, row * 6.7 - 12.7, 0.5) * 0.5 + 0.5
+    let mul = 1.0 - seam * 0.44
+    red = mix(0.09, 0.17, h) * mul
+    green = mix(0.105, 0.19, h) * mul
+    blue = mix(0.13, 0.22, h) * mul
+    roughness = clamp(0.42 + h * 0.16, 0.30, 0.68)
 
 material craftShutterSage:
   stationary
@@ -485,19 +468,19 @@ material craftShutterSage:
     albedo = vec3(0.11, 0.175, 0.145)
     roughness = 0.60
     metal = 0.0
-  field:
-    let w = world
-    let grain = valueNoise3(vec3(w[0] * 16.0'f32, w[1] * 85.0'f32, w[2] * 16.0'f32), seed = 1481'u32)
-    let flake = fbm3(w * 14.0'f32, 3, seed = 1511'u32) * 0.5'f32 + 0.5'f32
-  relief(eps = 0.0006'f32):
-    grain * 0.00032'f32 - smoothstep(0.72'f32, 0.90'f32, flake) * 0.00045'f32
-  surface:
-    let edgeWear = saturate(varying[0])
-    let contact = saturate(varying[2])
-    let paint = lerp(vec3(0.075, 0.135, 0.110), vec3(0.145, 0.215, 0.175), grain * 0.5'f32 + 0.5'f32)
-    var col = lerp(paint, vec3(0.28, 0.22, 0.16), smoothstep(0.45'f32, 0.85'f32, edgeWear * 0.75'f32 + flake * 0.35'f32) * 0.62'f32)
-    albedo = col * (1.0'f32 - contact * 0.52'f32)
-    roughness = clamp(0.58'f32 + contact * 0.25'f32, 0.38'f32, 0.88'f32)
+  paired:
+    let grain = noise(worldX * 16.0 + 14.8, worldY * 85.0 - 9.3, worldZ * 16.0 + 21.6)
+    let flake = fbm2(worldX * 14.0 - 22.5, worldY * 14.0 + 17.1, worldZ * 14.0 - 13.9) * 0.5 + 0.5
+    relief = grain * 0.00032 - smoothstep(0.72, 0.90, flake) * 0.00045
+    let edgeWear = saturate(varyingX)
+    let contact = saturate(varyingZ)
+    let gT = grain * 0.5 + 0.5
+    let chipT = smoothstep(0.45, 0.85, edgeWear * 0.75 + flake * 0.35) * 0.62
+    let mul = 1.0 - contact * 0.52
+    red = mix(mix(0.075, 0.145, gT), 0.28, chipT) * mul
+    green = mix(mix(0.135, 0.215, gT), 0.22, chipT) * mul
+    blue = mix(mix(0.110, 0.175, gT), 0.16, chipT) * mul
+    roughness = clamp(0.58 + contact * 0.25, 0.38, 0.88)
 
 material pub craftDarkMortar:
   stationary
@@ -505,13 +488,14 @@ material pub craftDarkMortar:
     albedo = vec3(0.38, 0.355, 0.31)
     roughness = 0.96
     metal = 0.0
-  field:
-    let grit = fbm3(world * 55.0'f32, 3, seed = 1103'u32)
-    let sand = valueNoise3(world * 190.0'f32, seed = 1129'u32)
-  relief(eps = 0.0008'f32):
-    grit * 0.0042'f32 + sand * 0.0018'f32
-  surface:
-    albedo = vec3(0.38, 0.355, 0.31) * (0.80'f32 + 0.34'f32 * (grit * 0.5'f32 + 0.5'f32)) * (0.90'f32 + 0.20'f32 * sand)
+  paired:
+    let grit = fbm2(worldX * 55.0 + 27.3, worldY * 55.0 - 19.8, worldZ * 55.0 + 11.2)
+    let sand = noise(worldX * 190.0 - 14.6, worldY * 190.0 + 23.1, worldZ * 190.0 - 16.4)
+    relief = grit * 0.0042 + sand * 0.0018
+    let mul = (0.80 + 0.34 * (grit * 0.5 + 0.5)) * (0.90 + 0.20 * sand)
+    red = 0.38 * mul
+    green = 0.355 * mul
+    blue = 0.31 * mul
 
 proc makeCraftPalette*(style: CraftStyle): CraftPalette =
   ## Synthesizes a complete, cohesive architectural & interior material palette for `style`.

@@ -4,7 +4,7 @@ These are small, independent probes for the specification. Their job is to make 
 
 ## Reproduce
 
-Use Bash with Nim 2.2.10 and its normal C compiler on Linux. From the package root run the following.
+Use Bash with Nim 2.4.4 and its normal C compiler on Linux. From the package root run the following.
 
 ```sh
 bash probes/run.sh --core
@@ -13,7 +13,7 @@ bash probes/run.sh
 
 Core uses only Nim, the C toolchain and normal shell utilities. Full mode additionally needs glslangValidator, EGL and desktop GL headers and link libraries, a surfaceless EGL context with compute support, and a Python interpreter with jsonschema supporting draft 2020-12. Set PYTHON to the desired interpreter. By default the script tries python3 then /usr/bin/python3. The software path uses EGL_PLATFORM=surfaceless and LIBGL_ALWAYS_SOFTWARE=1. For an available device try LIBGL_ALWAYS_SOFTWARE=0 and inspect the actual renderer reported by GL. An environment variable alone cannot prove hardware execution.
 
-The script creates a temporary build tree and removes it on exit. No Nimble downloads, network access or project-local cache are needed. Running it again does not replace the recorded [probe log](evidence/probes.txt). The compiler may print a transient path for the generated compute shader. The log describes a Linux x86-64, Nim 2.2.10, glslang 16.2.0, Mesa 26.3.2 run. GL reported llvmpipe, a software renderer. No discrete or integrated GPU measurement was made.
+The script creates a temporary build tree and removes it on exit. No Nimble downloads, network access or project-local cache are needed. Running it again does not replace the recorded probe log. The compiler may print a transient path for the generated compute shader. The log describes a Linux x86-64, Nim 2.4.4, glslang 16.2.0, Mesa 26.3.2 run. GL reported llvmpipe, a software renderer. No discrete or integrated GPU measurement was made.
 
 ## Results and implications
 

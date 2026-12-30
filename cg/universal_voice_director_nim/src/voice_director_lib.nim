@@ -260,6 +260,12 @@ func collapseSpaces(s: string): string =
       prevSpace = false
   result = result.strip()
 
+func performedCue*(geminiText: string): bool =
+  ## True when the text asks the actor for a sound, such as a sigh or a laugh.
+  ## A pause alone is silence.
+  for cue in ["sigh", "chuckle", "laugh", "gasp", "cough", "groan", "grunt", "breath", "throat-clearing"]:
+    if "<" & cue & ">" in geminiText: return true
+
 func parseDirectedLine*(rawText: string, lexicon: seq[PronunciationRule] = @[]): tuple[
     displayText, ttsText, geminiText: string, segments: seq[SpeechSegment], err: string] =
   ## Compile-time & runtime parser for directed dialogue lines.
@@ -492,7 +498,8 @@ func parseDirectedLine*(rawText: string, lexicon: seq[PronunciationRule] = @[]):
   cur.displayText = collapseSpaces(cur.displayText)
   cur.ttsText = collapseSpaces(cur.ttsText)
   cur.geminiText = collapseSpaces(cur.geminiText)
-  if cur.displayText.len == 0:
+  # A line may be nothing but a performed sound. Such a line stays one segment.
+  if cur.displayText.len == 0 and (segs.len > 0 or not cur.geminiText.performedCue):
     return ("", "", "", @[], "Empty dialogue segment after directive parsing")
   segs.add cur
 
@@ -918,6 +925,8 @@ macro dialogueScene*(sceneIdent: untyped, body: untyped): untyped =
           beatVal.ttsText = parsedRun.ttsText
           beatVal.geminiText = parsedRun.geminiText
           beatVal.segments = parsedRun.segments
+          doAssert beatVal.displayText.len > 0 or `actorSym`.backend == tbGeminiTts,
+            "Line " & $`lineNo` & " has no words. Only tbGeminiTts performs a sigh or laugh alone"
           doAssert validateBeat(beatVal),
             "Invalid dialogue beat at line " & $`lineNo` & " for actor " & beatVal.actorId
           beatVal

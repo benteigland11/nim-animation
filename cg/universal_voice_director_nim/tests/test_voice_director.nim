@@ -28,6 +28,30 @@ castVoice Analyst:
   proximity = 0.80
   seed = 202
 
+# A scene is exported, so it belongs at the top level.
+dialogueScene sampleExchange:
+  space = asBrickStudy
+  scoreTrack = "demo_cue.mp3"
+  scoreDuckDb = -16.5
+  strictPronunciation = true
+  pronounce "Calder" => "Call-der"
+
+  say Analyst, "I {read|red} Calder's annex. [pause 420] [fast]Look at the spacing.[/fast]":
+    lineId = "L001"
+    tone = btDryHumor
+    pace = 0.98
+    pauseAfterMs = 340
+    subtext = "pointing calmly at the readout"
+    emphasis = @["spacing"]
+
+  say Mentor, "Too regular for drift. [split 500] [soft]Check it again.[/soft]":
+    lineId = "L002"
+    tone = btMeasured
+    moodAnchor = "firm"
+    overlapMs = 60
+    pauseAfterMs = 450
+    breathBefore = true
+
 suite "voice_director_lib":
   test "compile-time castVoice builds valid actors and casting prompts":
     check validateActor(Mentor)
@@ -65,6 +89,15 @@ suite "voice_director_lib":
     check "<chuckle>" in res.geminiText
     check "I red it." in res.geminiText
 
+  test "a line can be one performed sound without words":
+    let sigh = parseDirectedLine("[sigh]")
+    check sigh.err == ""
+    check sigh.displayText == ""
+    check sigh.geminiText == "<sigh>"
+    check sigh.segments.len == 1
+    check parseDirectedLine("[short]").err.len > 0
+    check parseDirectedLine("").err.len > 0
+
   test "parseDirectedLine rejects malformed tags and out-of-range parameters":
     check parseDirectedLine("Hello [pause 10] world").err.len > 0
     check parseDirectedLine("Hello [rate 2.5]world[/rate]").err.len > 0
@@ -79,29 +112,6 @@ suite "voice_director_lib":
     check amb2.len == 0
 
   test "dialogueScene macro lowers pacing segments, lexicon, and strict pronunciation checks":
-    dialogueScene sampleExchange:
-      space = asBrickStudy
-      scoreTrack = "demo_cue.mp3"
-      scoreDuckDb = -16.5
-      strictPronunciation = true
-      pronounce "Calder" => "Call-der"
-
-      say Analyst, "I {read|red} Calder's annex. [pause 420] [fast]Look at the spacing.[/fast]":
-        lineId = "L001"
-        tone = btDryHumor
-        pace = 0.98
-        pauseAfterMs = 340
-        subtext = "pointing calmly at the readout"
-        emphasis = @["spacing"]
-
-      say Mentor, "Too regular for drift. [split 500] [soft]Check it again.[/soft]":
-        lineId = "L002"
-        tone = btMeasured
-        moodAnchor = "firm"
-        overlapMs = 60
-        pauseAfterMs = 450
-        breathBefore = true
-
     check sampleExchange.actors.len == 2
     check sampleExchange.beats.len == 2
     let manifestStr = sampleExchange.toManifestJson()

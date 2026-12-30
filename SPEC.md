@@ -69,7 +69,7 @@ There are two representations. The scene owns entities, tracks, timing and mater
 | Inspector | Frame data, image passes and task expectations | Issues, witness frames and numeric measurements | Treating detected intent as proof |
 | Driver | Commands, artifacts, budgets | Exit status, manifests, evidence | Global edits to the user's source |
 
-Use Nim 2.2.10, its C backend, ORC, checked development builds and an optimized build with explicit validation retained. Linux x86-64 is the initial reference environment. Pin versions in the build report. Keep core modules on the standard library. Use small isolated C bindings where platform headers are needed. Python is acceptable for independent test tooling. A deployed scene must not require Python for evaluation.
+Use Nim 2.4.4, its C backend, ORC, checked development builds and an optimized build with explicit validation retained. Linux x86-64 is the initial reference environment. Pin versions in the build report. Keep core modules on the standard library. Use small isolated C bindings where platform headers are needed. Python is acceptable for independent test tooling. A deployed scene must not require Python for evaluation.
 
 ### 2.2 Public boundary
 

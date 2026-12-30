@@ -1,9 +1,9 @@
 ## Build with -d:sculptDevelopment -d:animWithGl for hardware coverage.
 import std/strutils
 when defined(animWithGl) and defined(sculptDevelopment):
-  import std/[os,tempfiles]
+  import std/[math,os,tempfiles]
   import sculpt/surface
-  from sculpt/gpu_trace import gpuRayQueries, openDiscreteGpu, renderGpu, destroy, liveResources, detailBudget
+  from sculpt/gpu_trace import GpuPathTracer, gpuRayQueries, openDiscreteGpu, renderGpu, destroy, liveResources, detailBudget, GpuPtTiming
 import sculpt/[render_device,finalrender,denoise,hit_program]
 
 when not defined(sculptProduction):
@@ -409,13 +409,90 @@ when defined(animWithGl) and defined(sculptDevelopment):
     doAssert device.lastTiming.refitted and device.lastTiming.bakedSamples==0
     mesh.varying[1][0]+=0.01
     discard fitted.expose(5,sensor,true)
-    doAssert device.lastTiming.bakedSamples>0
+    doAssert device.lastTiming.bakedSamples>0 and device.lastTiming.keptSkinSamples==0
     anatomy.maturity=0.6
     discard fitted.expose(6,sensor,true)
-    doAssert device.lastTiming.bakedSamples>0
+    doAssert device.lastTiming.bakedSamples>0 and device.lastTiming.keptSkinSamples==0
     discard fitted.expose(7,sensor,true)
     doAssert device.lastTiming.bakedSamples==0
     echo "PASS GPU bounds, live callbacks, index replacement and skin atlas invalidation"
+  block comeAndGo:
+    # Pieces that appear, leave, hide or change shape between frames. A device that has
+    # followed all of it must draw exactly what a new one draws at each step.
+    type Seen=tuple[image:Image,timing:GpuPtTiming]
+    let still=take(96,2,2,height=64)
+    proc sheet(n:int,bend:float32):Mesh =
+      patch(n,n,proc(u,v:float32):Point[Local]=localPoint(2*u-1,2*v-1,bend*sin(6*u)*v))
+    proc play(each:proc(step:int,crowd:proc(t:Tick):Exposure)) =
+      let ground=sheet(150,0.3)
+      var chips:seq[Mesh]
+      for k in 0..11:chips.add sheet(3+k mod 4,0.2)
+      let hide=sheet(6,0.1)
+      hide.varying=newSeq[Vec3](hide.vertices.len)
+      for j,v in hide.vertices:hide.varying[j]=v.rawVec3
+      var anatomy:typeof(Piece().anatomy)
+      new anatomy
+      var here:seq[int]
+      var glass= -1
+      proc crowd(t:Tick):Exposure =
+        result=composeShot(t,worldPoint(0,0,3),worldPoint(0,0,0))
+        result.light=meshLights(0)
+        result.art.put(root(),"ground",ground,enamel(vec3(0.5,0.4,0.3),0,0.6),moveBy(0,0,-1)*stretch(2,2,1))
+        for k in here:
+          var coat=enamel(vec3(0.2+0.06*k.float32,0.5,0.3),0.2,0.4,glow=vec3(0.02,0.03,0.04)*(k mod 3).float32)
+          if k mod 4==1:coat=coat.coated(shader=pattern)
+          if k mod 4==2:coat=coat.withSurface(uvMark)
+          if k mod 4==3:coat=painted()
+          if k==glass:
+            coat=enamel(vec3(0.5,0.5,0.5))
+            coat.transmission=1
+          result.art.put(root(),"chip" & $k,chips[k],coat,
+            moveBy(0.45*(k mod 4).float32-0.7,0.5*(k div 4).float32-0.5,0.02*k.float32)*stretch(0.2,0.2,1))
+        result.art.put(root(),"hide",hide,enamel(vec3(0.7,0.5,0.4),0,0.5),moveBy(1,0.8,0)*stretch(0.2,0.2,1))
+        result.art.pieces[^1].anatomy=anatomy
+        result.art.pieces[^1].finish.dermis=tint
+      for step in 0..12:
+        case step
+        of 0:here= @[0,1,2,3,8]
+        of 1:here= @[0,1,2,3,8,9]
+        of 2:here= @[0,1,5,2,3,8,9]
+        of 3:here= @[1,5,2,3,8,9]
+        of 4:glass=5
+        of 5:glass= -1
+        of 6:swap(chips[2].triangles[0],chips[2].triangles[^1])
+        of 7:chips[3]=sheet(9,0.4)
+        of 8:
+          for v in ground.vertices.mitems:v=localPoint(v.x,v.y,v.z+0.1)
+          here= @[0,1,5,2,3,8,9,10,11]
+        of 9:chips[10]=sheet(220,0.2) # Past the spare room.
+        of 10:here= @[]
+        of 11:here= @[0,1,2,3,4,5,6,7,8,9,10,11]
+        else:discard # Nothing new.
+        each(step,crowd)
+    var kept:seq[Seen]
+    block:
+      let device=openRenderer(RenderDevice.gpuResident,model)
+      defer:device.close()
+      play(proc(step:int,crowd:proc(t:Tick):Exposure) =
+        let made=crowd.expose(step,still.usingRenderer(device),true)
+        kept.add (made.image,device.lastTiming))
+    # Closing a device ends the display of every other one, so the new ones come after.
+    play(proc(step:int,crowd:proc(t:Tick):Exposure) =
+      let device=openRenderer(RenderDevice.gpuResident,model)
+      defer:device.close()
+      let made=crowd.expose(step,still.usingRenderer(device),true)
+      doAssert made.image.rgba==kept[step].image.rgba and made.image.depthM==kept[step].image.depthM and
+        made.image.labels==kept[step].image.labels,"step " & $step
+      doAssert device.lastTiming.streamedPrimitives==kept[step].timing.streamedPrimitives)
+    doAssert kept[12].timing.refitted and kept[12].timing.updatedPrimitives==0
+    # Nothing here changes the skin, so whatever comes or goes, it is shaded only once.
+    doAssert kept[0].timing.bakedSamples>0 and kept[0].timing.keptSkinSamples==0
+    for step in 1..11:
+      doAssert kept[step].timing.refitted or kept[step].timing.keptSkinSamples>0,"step " & $step
+    when gpuRayQueries:
+      doAssert not kept[1].timing.refitted
+      doAssert kept[1].timing.geometryUploadBytes*5<kept[1].timing.geometryBytes
+    echo "PASS pieces that come and go draw as on a new device"
   let preview=openRenderer(RenderDevice.gpuPreview,model)
   var pass=legacy.expose(0,cfg.usingRenderer(preview),linearOutput=true)
   doAssert preview.lastTiming.primaryMs>0
@@ -613,10 +690,6 @@ when defined(animWithGl) and defined(sculptDevelopment):
             doAssert peak[0]<0.0015 and mean[0]<0.000025
             doAssert peak[1]<0.0002 and mean[1]<0.00001
         if mode==RenderDevice.gpuPipeline:
-          var refused=false
-          try:discard bright.expose(0,cfg.usingRenderer(r))
-          except ValueError:refused=true
-          doAssert refused
           let raw=bright.expose(9,sensor,true,history=history).image
           doAssert raw.rgba[raw.rgba.len div 2][0]>1
           let preset=sensor.finalRender.nativeDelivery()
@@ -631,6 +704,71 @@ when defined(animWithGl) and defined(sculptDevelopment):
           discard bright.renderFinal(path/"edit",0,1,preset)
           doAssert traceName in readFile(path/"edit"/"final.json")
       echo "PASS shared HIP images, linear export, film parity, cut, gap, reset, resize and native preset"
+      block shutterOnCard:
+        # Several slices and an overlay, added up on the card, against the same
+        # tracer with the sum, history and film on the host.
+        const spans=[1,2,3,5]
+        let glow:LinearOverlay=proc(image:var Image,frame:int,open,close:Tick) =
+          doAssert int64(close)-int64(open)==2000*144 div 360
+          doAssert image.depthM.len==image.rgba.len and image.labels.len==image.rgba.len
+          for i in 0..<image.width.int:
+            if image.depthM[20*image.width+i]>0:image.rgba[20*image.width+i][1]+=2
+        for sides in [1,2]:
+          var truth:seq[Image]
+          for mode in [RenderDevice.gpuResident,RenderDevice.gpuPipeline]:
+            let r=openRenderer(mode,model)
+            defer:r.close()
+            let history=stabilizer()
+            for n in 0..<2*spans.len:
+              var base=take(67,2,2,slices=spans[n mod spans.len],height=53)
+              if sides==2:base=base.cinematic
+              var sensor=base.usingRenderer(r,hip=true)
+              if n>=2:sensor=sensor.overlaid(glow)
+              let file=path/("slices-" & $mode & $sides & $n & ".lin")
+              let img=bright.expose(n+1,sensor,linearPath=file,history=history).image
+              let linear=readLinear(file)
+              if mode==RenderDevice.gpuResident:
+                truth.add img
+                truth.add linear
+              else:
+                doAssert r.lastTiming.historyReused==(n>0)
+                doAssert img.labels==truth[2*n].labels and img.depthM==truth[2*n].depthM
+                for i,p in img.rgba:
+                  for k in 0..2:
+                    doAssert abs(p[k]-truth[2*n].rgba[i][k])<0.0004
+                    doAssert abs(linear.rgba[i][k]-truth[2*n+1].rgba[i][k])<0.0015*max(1'f32,truth[2*n+1].rgba[i][k])
+      block shutterDelivery:
+        # Composing the next slice during a trace must not change a byte.
+        let r=openRenderer(RenderDevice.gpuPipeline,model)
+        defer:r.close()
+        var asked:array[2,seq[int64]]
+        for k in 0..1:
+          let spy:Composition=proc(t:Tick):Exposure =
+            asked[k].add int64(t)
+            bright(t)
+          let probe:MotionProbe=proc(t:Tick):tuple[camera:Camera,marks:seq[Point[World]]] =
+            # Faster every other frame, so the slice count keeps changing.
+            let n=(int64(t)+1000) div 2000
+            (bright(t).art.camera,@[worldPoint(float32(int64(t) mod 2000)*(if n mod 2==0:3e-4'f32 else:1e-6'f32),0,0)])
+          let settings=take(40,4,2,slices=2,height=30).usingRenderer(r)
+          var preset=settings.finalRender.nativeDelivery(4).followMotion(probe).withOverlay("line",
+            proc(image:var Image,frame:int,open,close:Tick) =
+              for i in 0..<image.width.int:image.rgba[i][0]+=1)
+          if k==1:
+            let id=preset.settings.traceIdentity
+            preset=preset.withPipeline(id,proc(scene:Exposure,w,h,samples:int,request:DeviceFrame):Image =
+              var pt{.global.}:GpuPathTracer
+              if not pt.initialized:pt=openDiscreteGpu(model)
+              var quiet=request
+              var pass=pt.renderGpu(scene.art,w,h,scene.light,spp=samples,resident=true,
+                frameSeed=quiet.salt,matchLightSampling=true,output=addr quiet)
+              if quiet.slice==quiet.slices-1 and quiet.frame==5:pt.destroy()
+              move(pass.image),overlap=false)
+          discard spy.renderFinal(path/("run" & $k),0,6,preset)
+        for f in 0..5:
+          doAssert readFile(path/"run0"/("000" & $f & ".ppm"))==readFile(path/"run1"/("000" & $f & ".ppm"))
+        doAssert asked[0]==asked[1] and asked[0].len>18
+      echo "PASS shutter slices and overlay on the card, one and two sensor scales, and overlapped delivery"
       # Independent oracle: resident GL tracer + HIP, then CPU history and
       # resolve2x. Odd delivery sizes exercise partial tiles and glow bands.
       expected.setLen(0)
@@ -734,6 +872,9 @@ when defined(animWithGl) and defined(sculptDevelopment):
           visits.add n
           if n==failAt:raise newException(ValueError,"pose interrupted")
           result=bright(t)
+          # Pieces come and go, so the geometry read ahead is not just the last one moved.
+          for k in 0..<n mod 4:
+            result.art.put(root(),"extra" & $k,quad,(if k==1:light.coated(shader=pattern) else:light),moveBy(0.3*k.float32-0.4,0.05*n.float32,0.2)*stretch(0.1,0.1,1))
         let movie=edit(pose,Beat(name:"turn",tick:Tick(5100)).cut(pose))
         let serial=path/"serial"
         let piped=path/"overlap"

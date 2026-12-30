@@ -18,8 +18,6 @@ import ../../src/inspection/api as inspectionApi
 import ../../src/kernel/api as kernelApi
 import ../../src/emitter/api as emitterApi
 import ../../src/layout/api as layoutApi
-when defined(animWithGl):
-  import ../../src/device/api as deviceApi
 import ../../src/driver/[cli, digest, protocol]
 
 proc `==`(a, b: Id): bool {.inline.} = string(a) == string(b)
@@ -41,12 +39,8 @@ proc verifyPortAssignments() =
     pLower: ports.Lower = emitterApi.lower
     pPackScene: ports.PackScene = layoutApi.packScene
 
-  when defined(animWithGl):
-    let pDispatch: ports.Dispatch = deviceApi.dispatch
-    doAssert pDispatch != nil
-  else:
-    var pDispatch: ports.Dispatch = nil
-    doAssert pDispatch == nil
+  var pDispatch: ports.Dispatch = nil
+  doAssert pDispatch == nil
 
   doAssert pReadShot != nil
   doAssert pBuildShot != nil
@@ -112,9 +106,6 @@ proc verifyPortAssignments() =
   doAssert packed.len == 64
   doAssert layoutApi.readFloat32LE(packed, 0) == 1.5'f32
   doAssert layoutApi.readFloat32LE(packed, 16) == 4'f32
-  when defined(animWithGl):
-    let emptyDisp = pDispatch(shd.value, @[])
-    doAssert emptyDisp.issues.len == 0 and emptyDisp.value.len == 0
 
 proc verifyDigestAndDriverCli() =
   doAssert sha256Hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -170,8 +161,8 @@ proc verifyDigestAndDriverCli() =
   doAssert executeCli(@["kernel", "sphere", "--dump", "--backend", "cpu", "--out", kDir]).exitCode == ecOk
   doAssert fileExists(kDir / "kernels" / "reflection.json")
 
-  when not defined(animWithGl):
-    doAssert executeCli(@["kernel", "sphere", "--dump", "--backend", "gl"]).exitCode == ecCapability
+  doAssert executeCli(@["kernel", "sphere", "--dump", "--backend", "gl"]).exitCode == ecCapability
+  doAssert executeCli(@["preview", "contracts/transfer.json"]).exitCode == ecCapability
 
   # Bad invocations exit 2
   doAssert executeCli(@["bogus"]).exitCode == ecBadInput
@@ -180,7 +171,4 @@ proc verifyDigestAndDriverCli() =
 
 verifyPortAssignments()
 verifyDigestAndDriverCli()
-when defined(animWithGl):
-  echo "PASS ports_check (13/13 ports assigned: G1+G2+G3 complete including Draw & Dispatch)"
-else:
-  echo "PASS ports_check (12/13 core ports assigned: G1+G2+G3 core complete incl. Draw, zero GL; Dispatch in --full)"
+echo "PASS ports_check (12/13 ports assigned: Draw kept, OpenGL Dispatch removed)"

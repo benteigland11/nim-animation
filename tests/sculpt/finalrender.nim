@@ -69,6 +69,26 @@ block restart:
     calls.setLen(0)
     doAssert movie.renderFinal(nativeDir,4,6,fast,resume=true)==1
     doAssert calls == @[3,4] and readFile(nativeDir/"0004.ppm")==prior
+    # Slices follow the motion: a still probe keeps one, a sweeping landmark asks for more.
+    proc probe(t:Tick):tuple[camera:Camera,marks:seq[Point[World]]] =
+      result.camera=composeShot(t,worldPoint(0,0,2),worldPoint(0,0,0),degrees(90)).art.camera
+      result.marks= @[worldPoint(int64(t).float32/1000,0,0)]
+    let moving=small.followMotion(probe,2,4)
+    calls.setLen(0)
+    doAssert movie.renderFinal(dir/"moving",0,1,moving)==1 and calls.len>1 and calls.len<=4
+    rejects:movie.renderFinal(dir/"moving",0,1,small,resume=true) # Not the same shutter.
+    rejects:discard small.followMotion(nil)
+    # An overlay draws on the linear picture once a frame, and a resumed render must name it.
+    var drawn=0
+    let sparked=small.withOverlay("glint",proc(image:var Image,frame:int,open,close:Tick) =
+      doAssert image.width==32 and image.height==24 and int64(close)>int64(open)
+      inc drawn
+      for c in image.rgba.mitems:c[0]+=4)
+    doAssert movie.renderFinal(dir/"glint",0,1,sparked)==1 and drawn==1
+    doAssert readFile(dir/"glint"/"0000.ppm")!=readFile(file(0))
+    rejects:movie.renderFinal(dir/"glint",0,1,small,resume=true)
+    rejects:discard small.withOverlay("",proc(image:var Image,frame:int,open,close:Tick) = discard)
+    rejects:discard small.withOverlay("none",nil)
     rejects:movie.renderFinal(dir,0,1,small)
     removeFile(dir/"final.json")
     rejects:movie.renderFinal(dir,0,1,small,resume=true)

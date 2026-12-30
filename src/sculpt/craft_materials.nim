@@ -1,8 +1,8 @@
 ## Orthogonal Museum Material Layer Engine (`sculpt/craft_materials`).
 ##
 ## Compiles declarative `craftMaterial` blocks out of orthogonal, stackable physical
-## primitives into a single zero-allocation `sculpt/surface.material` shader with
-## combined multi-layer `relief:` micro-geometry and `bakeSceneEntropy` patina coupling:
+## primitives into a single CPU + GPU `dualSurface` (`paired:`) shader with automatic
+## 3-tap micro-normal `relief` perturbation and `bakeSceneEntropy` patina coupling:
 ##
 ##   1. `substrate <kind>(...)` — base physical optics & pattern
 ##      (`limestone`, `veinedMarble`, `porphyry`, `castMetal`, `carvedWood`,
@@ -86,6 +86,87 @@ proc validateAllowedKws(cmd: string, args: seq[tuple[k: string, v: NimNode]],
     if kv.k notin allowed:
       error("Unknown parameter `" & kv.k & "` for `" & cmd & "`", site)
 
+proc symNameEq(n: NimNode, target: string): bool {.compileTime.} =
+  case n.kind
+  of nnkIdent, nnkSym: n.strVal == target
+  of nnkOpenSymChoice, nnkClosedSymChoice: n.len > 0 and n[0].strVal == target
+  else: false
+
+proc asScalar(n: NimNode): NimNode {.compileTime.} =
+  case n.kind
+  of nnkFloatLit..nnkFloat64Lit:
+    result = newLit(float32(n.floatVal))
+  of nnkIntLit..nnkUInt64Lit:
+    result = newLit(float32(n.intVal))
+  of nnkCall:
+    if n.len == 2 and symNameEq(n[0], "float32"):
+      return asScalar(n[1])
+    result = copyNimNode(n)
+    for ch in n: result.add asScalar(ch)
+  of nnkPar, nnkPrefix, nnkInfix:
+    result = copyNimNode(n)
+    for i, ch in n:
+      result.add(if i == 0 and n.kind in {nnkPrefix, nnkInfix}: ch else: asScalar(ch))
+  else:
+    result = n
+
+proc splitVec3(n: NimNode): array[3, NimNode] {.compileTime.} =
+  if n.kind == nnkCall and n.len == 4 and symNameEq(n[0], "vec3"):
+    return [asScalar(n[1]), asScalar(n[2]), asScalar(n[3])]
+  if n.kind == nnkBracket and n.len == 3:
+    return [asScalar(n[0]), asScalar(n[1]), asScalar(n[2])]
+  error("Expected `vec3(r, g, b)` or `[r, g, b]` color literal in craftMaterial", n)
+
+proc seedVal(n: NimNode): uint32 {.compileTime.} =
+  let c = tryMatFloat(n)
+  if c.ok: uint32(int64(c.val) and 0x7fffffff'i64)
+  else: 101'u32
+
+proc seedShift(seed, salt: uint32): array[3, NimNode] {.compileTime.} =
+  var h = (seed xor (salt * 0x9e3779b9'u32)) * 0x85ebca6b'u32
+  h = h xor (h shr 13)
+  let ox = float32(int(h mod 197'u32) - 98) * 0.63'f32
+  let oy = float32(int((h div 197'u32) mod 193'u32) - 96) * 0.67'f32
+  let oz = float32(int((h div 38021'u32) mod 191'u32) - 95) * 0.71'f32
+  [newLit(ox), newLit(oy), newLit(oz)]
+
+proc addFlatStmts(dst, src: NimNode) {.compileTime.} =
+  if src.kind == nnkStmtList:
+    for ch in src: addFlatStmts(dst, ch)
+  elif src.kind == nnkBlockStmt and src.len == 2:
+    addFlatStmts(dst, src[1])
+  else:
+    dst.add src
+
+proc dualCall3(fnName: string, x, y, z: NimNode): NimNode {.compileTime.} =
+  newCall(ident(fnName), x, y, z)
+
+proc addLet(dst: NimNode, name: string, val: NimNode) {.compileTime.} =
+  dst.add newLetStmt(ident(name), val)
+
+proc addAsgn(dst: NimNode, channel: string, val: NimNode) {.compileTime.} =
+  dst.add newAssignment(ident(channel), val)
+
+proc addSetRgb(dst: NimNode, r, g, b: NimNode) {.compileTime.} =
+  dst.addAsgn("red", r)
+  dst.addAsgn("green", g)
+  dst.addAsgn("blue", b)
+
+proc addMixRgb(dst: NimNode, r, g, b, t: NimNode) {.compileTime.} =
+  dst.addAsgn("red", newCall(ident("mix"), ident("red"), r, t))
+  dst.addAsgn("green", newCall(ident("mix"), ident("green"), g, t))
+  dst.addAsgn("blue", newCall(ident("mix"), ident("blue"), b, t))
+
+proc addScaleRgb(dst: NimNode, f: NimNode) {.compileTime.} =
+  dst.addAsgn("red", infix(ident("red"), "*", f))
+  dst.addAsgn("green", infix(ident("green"), "*", f))
+  dst.addAsgn("blue", infix(ident("blue"), "*", f))
+
+proc addSetEmit(dst: NimNode, r, g, b: NimNode) {.compileTime.} =
+  dst.addAsgn("emitRed", r)
+  dst.addAsgn("emitGreen", g)
+  dst.addAsgn("emitBlue", b)
+
 # ---------------------------------------------------------------------------
 # Orthogonal Composable Material Compiler (`craftMaterial` Macro)
 # ---------------------------------------------------------------------------
@@ -100,18 +181,12 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
 
   let matHeader = if isPub: newTree(nnkCommand, ident("pub"), nameNode) else: nameNode
 
-  # Unhygienic identifiers injected by `surface.material`
-  let iWorld = ident("world")
-  let iVarying = ident("varying")
-  let iNormal = ident("normal")
-  let iFacing = ident("facing")
+  # Unhygienic identifiers used in `surface.material`'s `base:` block
   let iAlbedo = ident("albedo")
   let iRough = ident("roughness")
   let iMetal = ident("metal")
   let iCoat = ident("coat")
   let iCoatRough = ident("coatRoughness")
-  let iSheen = ident("sheen")
-  let iGlow = ident("glow")
 
   # Detect whether this block uses orthogonal layers (`substrate`/`tooling`/`patina`)
   # or legacy `archetype = ma...` shorthand!
@@ -224,37 +299,50 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     else:
       error("Unknown MaterialArchetype `" & archName & "`", body)
 
-  # Assemble base:, field:, relief:, surface: AST by composing substrate + toolings + patinas!
+  # Assemble `base:` and dual CPU+GPU `paired:` AST by composing substrate + toolings + patinas!
   var isStationary = true
   var baseBlock = newStmtList()
-  proc addBaseStmts(dst, blockNode: NimNode) {.compileTime.} =
-    if blockNode.kind == nnkStmtList:
-      for ch in blockNode: dst.add ch
-    else:
-      dst.add blockNode
   var fieldStmts = newStmtList()
   var surfStmts = newStmtList()
   var reliefTerms: seq[NimNode]
-  var reliefEps = newLit(0.00048'f32)
 
-  # Shared unhygienic identifiers (plain `ident`, NOT `genSym`!) so `surface.nim`'s
-  # `copyNimTree(fieldStmts)` into `evalRelief` binds locals independently in each proc
-  # without cross-proc closure capture.
-  let wS = ident("cm_w")
+  let baseSeed = seedVal(seedNode)
+  let scaleSc = asScalar(scaleNode)
+
+  let wx = ident("cm_wx")
+  let wy = ident("cm_wy")
+  let wz = ident("cm_wz")
   let ewS = ident("cm_edgeWear")
   let crS = ident("cm_crevice")
   let ctS = ident("cm_contact")
   let upS = ident("cm_upFace")
   let dnS = ident("cm_downFace")
 
-  fieldStmts.add quote do:
-    let `wS` = `iWorld` * float32(`scaleNode`)
-  surfStmts.add quote do:
-    let `ewS` = saturate(`iVarying`[0])
-    let `crS` = saturate(`iVarying`[1])
-    let `ctS` = saturate(`iVarying`[2])
-    let `upS` = saturate(`iNormal`[1])
-    let `dnS` = saturate(-`iNormal`[1])
+  fieldStmts.addLet("cm_wx", infix(ident("worldX"), "*", scaleSc))
+  fieldStmts.addLet("cm_wy", infix(ident("worldY"), "*", scaleSc))
+  fieldStmts.addLet("cm_wz", infix(ident("worldZ"), "*", scaleSc))
+
+  surfStmts.addLet("cm_edgeWear", newCall(ident("saturate"), ident("varyingX")))
+  surfStmts.addLet("cm_crevice", newCall(ident("saturate"), ident("varyingY")))
+  surfStmts.addLet("cm_contact", newCall(ident("saturate"), ident("varyingZ")))
+  surfStmts.addLet("cm_upFace", newCall(ident("saturate"), ident("normalY")))
+  surfStmts.addLet("cm_downFace", newCall(ident("saturate"), prefix(ident("normalY"), "-")))
+
+  template shifted(fnName: string, sx, sy, sz: float32, salt: uint32): NimNode =
+    block:
+      let sh = seedShift(baseSeed, salt)
+      dualCall3(fnName,
+        infix(infix(wx, "*", newLit(sx)), "+", sh[0]),
+        infix(infix(wy, "*", newLit(sy)), "+", sh[1]),
+        infix(infix(wz, "*", newLit(sz)), "+", sh[2]))
+
+  template shiftedDyn(fnName: string, sx, sy, sz: NimNode, salt: uint32): NimNode =
+    block:
+      let sh = seedShift(baseSeed, salt)
+      dualCall3(fnName,
+        infix(infix(wx, "*", sx), "+", sh[0]),
+        infix(infix(wy, "*", sy), "+", sh[1]),
+        infix(infix(wz, "*", sz), "+", sh[2]))
 
   # --- Stage 1: Substrate Primitive ---
   let subKind = subCall[0].strVal
@@ -269,21 +357,33 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let fnm = kwOr(subArgs, "filmNm", newLit(0.0'f32))
     let fior = kwOr(subArgs, "filmIor", newLit(1.65'f32))
     checkUnitBound("roughness", rg); checkUnitBound("metal", mt)
-    let cmScratch = ident("cm_mScratch")
-    addBaseStmts(baseBlock, quote do:
+    let bRgb = splitVec3(b); let hiRgb = splitVec3(hi)
+    let rgSc = asScalar(rg); let mtSc = asScalar(mt)
+    addFlatStmts(baseBlock, quote do:
       `iAlbedo` = `b`; `iRough` = float32(`rg`); `iMetal` = float32(`mt`)
       `iCoat` = 0.06'f32; `iCoatRough` = 0.22'f32
       filmThicknessNm = float32(`fnm`); filmIor = float32(`fior`))
-    fieldStmts.add quote do:
-      let `cmScratch` = valueNoise3(vec3(`wS`[0] * 185.0'f32, `wS`[1] * 48.0'f32, `wS`[2] * 185.0'f32), seed = uint32(`seedNode`) + 17'u32)
-    reliefTerms.add quote do:
-      `cmScratch` * 0.00085'f32
-    surfStmts.add quote do:
-      let subVar = fbm3(`wS` * 11.5'f32, 3, seed = uint32(`seedNode`) + 11'u32) * 0.5'f32 + 0.5'f32
-      let burnish = smoothstep(0.30'f32, 0.86'f32, `ewS` * (0.78'f32 + 0.26'f32 * subVar))
-      `iAlbedo` = lerp(`b` * (0.64'f32 + 0.50'f32 * subVar), `hi`, burnish * 0.88'f32)
-      `iRough` = clamp(float32(`rg`) + (subVar - 0.5'f32) * 0.22'f32 + `cmScratch` * 0.08'f32 - burnish * 0.16'f32, 0.10'f32, 0.90'f32)
-      `iMetal` = float32(`mt`)
+    let cmScratch = ident("cm_mScratch")
+    fieldStmts.addLet("cm_mScratch", shifted("noise", 185.0'f32, 48.0'f32, 185.0'f32, 17'u32))
+    reliefTerms.add quote do: `cmScratch` * 0.00085'f32
+    let subVarN = shifted("fbm", 11.5'f32, 11.5'f32, 11.5'f32, 11'u32)
+    surfStmts.addLet("cm_subVar", quote do: `subVarN` * 0.5'f32 + 0.5'f32)
+    let subVar = ident("cm_subVar")
+    surfStmts.addLet("cm_burnish", quote do: smoothstep(0.30'f32, 0.86'f32, `ewS` * (0.78'f32 + 0.26'f32 * `subVar`)))
+    let burnish = ident("cm_burnish")
+    surfStmts.addLet("cm_subTone", quote do: 0.64'f32 + 0.50'f32 * `subVar`)
+    let subTone = ident("cm_subTone")
+    surfStmts.addLet("cm_burnMix", quote do: `burnish` * 0.88'f32)
+    let burnMix = ident("cm_burnMix")
+    let (br, bg, bb) = (bRgb[0], bRgb[1], bRgb[2])
+    let (hr, hg, hb) = (hiRgb[0], hiRgb[1], hiRgb[2])
+    surfStmts.addSetRgb(
+      quote do: mix(`br` * `subTone`, `hr`, `burnMix`),
+      quote do: mix(`bg` * `subTone`, `hg`, `burnMix`),
+      quote do: mix(`bb` * `subTone`, `hb`, `burnMix`),
+    )
+    surfStmts.addAsgn("roughness", quote do: clamp(`rgSc` + (`subVar` - 0.5'f32) * 0.22'f32 + `cmScratch` * 0.08'f32 - `burnish` * 0.16'f32, 0.10'f32, 0.90'f32))
+    surfStmts.addAsgn("metal", mtSc)
 
   of "veinedMarble":
     validateAllowedKws(subKind, subArgs, ["base", "vein", "goldVein", "polish", "sss"], subCall)
@@ -293,37 +393,54 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let pol = kwOr(subArgs, "polish", newLit(0.88'f32))
     let sssN = kwOr(subArgs, "sss", newLit(0.18'f32))
     checkUnitBound("polish", pol); checkUnitBound("sss", sssN)
-    let vA = ident("cm_mVeinA"); let vB = ident("cm_mVeinB"); let mCr = ident("cm_mCryst"); let mBand = ident("cm_mBand")
-    baseBlock.add quote do:
+    let bRgb = splitVec3(b); let vnRgb = splitVec3(vn); let gvRgb = splitVec3(gv)
+    let polSc = asScalar(pol)
+    addFlatStmts(baseBlock, quote do:
       albedo = `b`; roughness = 0.16'f32; metal = 0.0'f32
       coat = 0.46'f32; coatRoughness = 0.06'f32
-      sss = float32(`sssN`); sssRadius = vec3(0.008'f32, 0.007'f32, 0.005'f32)
-    fieldStmts.add quote do:
-      # Directional geological shear flow (anisotropic domain-warped bands — ZERO Voronoi polygons!)
-      let mFlow = fbm3(vec3(`wS`[0] * 1.4'f32, `wS`[1] * 1.6'f32, `wS`[2] * 1.4'f32), 3, seed = uint32(`seedNode`))
-      let mCurl = fbm3(vec3(`wS`[0] * 4.2'f32 + mFlow * 1.8'f32, `wS`[1] * 3.8'f32, `wS`[2] * 4.2'f32 - mFlow * 1.6'f32), 3, seed = uint32(`seedNode`) + 19'u32)
-      let shearX = (`wS`[0] * 0.78'f32 + `wS`[2] * 0.62'f32) * 1.9'f32 + mFlow * 2.1'f32 + mCurl * 0.55'f32
-      let shearZ = (-`wS`[0] * 0.62'f32 + `wS`[2] * 0.78'f32) * 5.4'f32 - mFlow * 1.5'f32 + mCurl * 0.85'f32
-      let `mBand` = fbm3(vec3(shearX * 0.85'f32, `wS`[1] * 2.2'f32 + mFlow, shearZ * 0.45'f32), 3, seed = uint32(`seedNode`) + 37'u32) * 0.5'f32 + 0.5'f32
-      let rawVA = ridged3(vec3(shearX, `wS`[1] * 2.4'f32 + mCurl, shearZ * 0.52'f32), 4, seed = uint32(`seedNode`) + 53'u32)
-      let `vA` = pow(saturate(rawVA), 7.5'f32)
-      let rawVB = ridged3(vec3(shearX * 2.6'f32, `wS`[1] * 6.5'f32 - mFlow, shearZ * 1.4'f32), 3, seed = uint32(`seedNode`) + 107'u32)
-      let `vB` = pow(saturate(rawVB), 9.0'f32)
-      let `mCr` = valueNoise3(`wS` * 210.0'f32, seed = uint32(`seedNode`) + 163'u32)
-    reliefTerms.add quote do:
-      -(`vA` * 0.00095'f32 + `vB` * 0.00055'f32) + `mCr` * 0.00045'f32
-    surfStmts.add quote do:
-      let polF = float32(`pol`)
-      let mMain = smoothstep(0.18'f32, 0.78'f32, `vA`)
-      let mWisp = smoothstep(0.45'f32, 0.88'f32, `mBand`) * 0.34'f32
-      let mFine = smoothstep(0.16'f32, 0.74'f32, `vB`) * 0.65'f32
-      var mc = `b` * (0.62'f32 + 0.74'f32 * `mBand`)
-      mc = lerp(mc, `vn`, clamp(mMain * 0.80'f32 + mFine * 0.52'f32 + mWisp * 0.25'f32, 0.0'f32, 0.90'f32))
-      mc = lerp(mc, `gv`, smoothstep(0.38'f32, 0.86'f32, `vA`) * 0.42'f32)
-      `iAlbedo` = lerp(mc, mc * 1.15'f32 + vec3(0.02'f32, 0.02'f32, 0.018'f32), `ewS` * 0.20'f32)
-      `iRough` = clamp(lerp(0.34'f32, 0.10'f32, polF) + mMain * 0.22'f32 + (`mCr` * 0.5'f32 + 0.5'f32) * 0.07'f32, 0.08'f32, 0.76'f32)
-      `iCoat` = clamp(polF * 0.48'f32 * (1.0'f32 - mMain * 0.45'f32), 0.02'f32, 0.56'f32)
-      `iCoatRough` = clamp(lerp(0.16'f32, 0.045'f32, polF) + mMain * 0.12'f32, 0.035'f32, 0.42'f32)
+      sss = float32(`sssN`); sssRadius = vec3(0.008'f32, 0.007'f32, 0.005'f32))
+    let shFlow = seedShift(baseSeed, 1'u32)
+    let shCurl = seedShift(baseSeed, 19'u32)
+    let shBand = seedShift(baseSeed, 37'u32)
+    let shVA = seedShift(baseSeed, 53'u32)
+    let shVB = seedShift(baseSeed, 107'u32)
+    let mFlow = ident("cm_mFlow"); let mCurl = ident("cm_mCurl")
+    let shearX = ident("cm_mShearX"); let shearZ = ident("cm_mShearZ")
+    let mBand = ident("cm_mBand"); let vA = ident("cm_mVeinA"); let vB = ident("cm_mVeinB"); let mCr = ident("cm_mCryst")
+    let (fx0, fy0, fz0) = (shFlow[0], shFlow[1], shFlow[2])
+    let (cx0, cy0, cz0) = (shCurl[0], shCurl[1], shCurl[2])
+    let (bx0, by0, bz0) = (shBand[0], shBand[1], shBand[2])
+    let (ax0, ay0, az0) = (shVA[0], shVA[1], shVA[2])
+    let (ux0, uy0, uz0) = (shVB[0], shVB[1], shVB[2])
+    fieldStmts.addLet("cm_mFlow", quote do: fbm2(`wx` * 1.4'f32 + `fx0`, `wy` * 1.6'f32 + `fy0`, `wz` * 1.4'f32 + `fz0`))
+    fieldStmts.addLet("cm_mCurl", quote do: fbm2(`wx` * 4.2'f32 + `mFlow` * 1.8'f32 + `cx0`, `wy` * 3.8'f32 + `cy0`, `wz` * 4.2'f32 - `mFlow` * 1.6'f32 + `cz0`))
+    fieldStmts.addLet("cm_mShearX", quote do: (`wx` * 0.78'f32 + `wz` * 0.62'f32) * 1.9'f32 + `mFlow` * 2.1'f32 + `mCurl` * 0.55'f32)
+    fieldStmts.addLet("cm_mShearZ", quote do: (-`wx` * 0.62'f32 + `wz` * 0.78'f32) * 5.4'f32 - `mFlow` * 1.5'f32 + `mCurl` * 0.85'f32)
+    fieldStmts.addLet("cm_mBand", quote do: fbm2(`shearX` * 0.85'f32 + `bx0`, `wy` * 2.2'f32 + `mFlow` + `by0`, `shearZ` * 0.45'f32 + `bz0`) * 0.5'f32 + 0.5'f32)
+    fieldStmts.addLet("cm_mRawVA", quote do: ridged(`shearX` + `ax0`, `wy` * 2.4'f32 + `mCurl` + `ay0`, `shearZ` * 0.52'f32 + `az0`))
+    fieldStmts.addLet("cm_mVeinA", quote do: pow(saturate(cm_mRawVA), 7.5'f32))
+    fieldStmts.addLet("cm_mRawVB", quote do: ridged2(`shearX` * 2.6'f32 + `ux0`, `wy` * 6.5'f32 - `mFlow` + `uy0`, `shearZ` * 1.4'f32 + `uz0`))
+    fieldStmts.addLet("cm_mVeinB", quote do: pow(saturate(cm_mRawVB), 9.0'f32))
+    fieldStmts.addLet("cm_mCryst", shifted("noise", 210.0'f32, 210.0'f32, 210.0'f32, 163'u32))
+    reliefTerms.add quote do: -(`vA` * 0.00095'f32 + `vB` * 0.00055'f32) + `mCr` * 0.00045'f32
+    surfStmts.addLet("cm_mMain", quote do: smoothstep(0.18'f32, 0.78'f32, `vA`))
+    surfStmts.addLet("cm_mWisp", quote do: smoothstep(0.45'f32, 0.88'f32, `mBand`) * 0.34'f32)
+    surfStmts.addLet("cm_mFine", quote do: smoothstep(0.16'f32, 0.74'f32, `vB`) * 0.65'f32)
+    let mMain = ident("cm_mMain"); let mWisp = ident("cm_mWisp"); let mFine = ident("cm_mFine")
+    surfStmts.addLet("cm_mVeinT", quote do: clamp(`mMain` * 0.80'f32 + `mFine` * 0.52'f32 + `mWisp` * 0.25'f32, 0.0'f32, 0.90'f32))
+    surfStmts.addLet("cm_mGoldT", quote do: smoothstep(0.38'f32, 0.86'f32, `vA`) * 0.42'f32)
+    surfStmts.addLet("cm_mTone", quote do: 0.62'f32 + 0.74'f32 * `mBand`)
+    surfStmts.addLet("cm_mEdgeT", quote do: `ewS` * 0.20'f32)
+    let (br, bg, bb) = (bRgb[0], bRgb[1], bRgb[2])
+    let (vnR, vnG, vnB) = (vnRgb[0], vnRgb[1], vnRgb[2])
+    let (gr, gg, gb) = (gvRgb[0], gvRgb[1], gvRgb[2])
+    surfStmts.addSetRgb(quote do: `br` * cm_mTone, quote do: `bg` * cm_mTone, quote do: `bb` * cm_mTone)
+    surfStmts.addMixRgb(vnR, vnG, vnB, ident("cm_mVeinT"))
+    surfStmts.addMixRgb(gr, gg, gb, ident("cm_mGoldT"))
+    surfStmts.addMixRgb(quote do: red * 1.15'f32 + 0.02'f32, quote do: green * 1.15'f32 + 0.02'f32, quote do: blue * 1.15'f32 + 0.018'f32, ident("cm_mEdgeT"))
+    surfStmts.addAsgn("roughness", quote do: clamp(mix(0.34'f32, 0.10'f32, `polSc`) + `mMain` * 0.22'f32 + (`mCr` * 0.5'f32 + 0.5'f32) * 0.07'f32, 0.08'f32, 0.76'f32))
+    surfStmts.addAsgn("coat", quote do: clamp(`polSc` * 0.48'f32 * (1.0'f32 - `mMain` * 0.45'f32), 0.02'f32, 0.56'f32))
+    surfStmts.addAsgn("coatRoughness", quote do: clamp(mix(0.16'f32, 0.045'f32, `polSc`) + `mMain` * 0.12'f32, 0.035'f32, 0.42'f32))
 
   of "porphyry":
     validateAllowedKws(subKind, subArgs, ["base", "crystal", "vein", "polish"], subCall)
@@ -332,27 +449,37 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let vn = kwOr(subArgs, "vein", quote do: vec3(0.32'f32, 0.12'f32, 0.14'f32))
     let pol = kwOr(subArgs, "polish", newLit(0.88'f32))
     checkUnitBound("polish", pol)
+    let bRgb = splitVec3(b); let crRgb = splitVec3(cr); let vnRgb = splitVec3(vn)
+    let polSc = asScalar(pol)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `b`; roughness = 0.20'f32; metal = 0.0'f32; coat = 0.68'f32; coatRoughness = 0.07'f32)
+    let shA = seedShift(baseSeed, 5'u32); let shB = seedShift(baseSeed, 37'u32)
+    let (ax, ay, az) = (shA[0], shA[1], shA[2])
+    let (bx, by, bz) = (shB[0], shB[1], shB[2])
     let spA = ident("cm_pSpeckA"); let spB = ident("cm_pSpeckB"); let pMic = ident("cm_pMicro")
-    baseBlock.add quote do:
-      albedo = `b`; roughness = 0.20'f32; metal = 0.0'f32; coat = 0.68'f32; coatRoughness = 0.07'f32
-    fieldStmts.add quote do:
-      let pCellA = voronoi2((`wS`[0] + `wS`[2] * 0.6'f32) * 145.0'f32, (`wS`[1] + `wS`[2] * 0.8'f32) * 145.0'f32, jitter = 0.94'f32, seed = uint32(`seedNode`))
-      let pCellB = voronoi2((`wS`[0] * 0.7'f32 - `wS`[2]) * 240.0'f32, (`wS`[1] * 0.9'f32 + `wS`[0] * 0.4'f32) * 240.0'f32, jitter = 0.92'f32, seed = uint32(`seedNode`) + 37'u32)
-      let `spA` = (1.0'f32 - smoothstep(0.10'f32, 0.24'f32, pCellA.dist)) * smoothstep(0.62'f32, 0.72'f32, sin(pCellA.cellId * 71.3'f32) * 0.5'f32 + 0.5'f32)
-      let `spB` = (1.0'f32 - smoothstep(0.09'f32, 0.20'f32, pCellB.dist)) * smoothstep(0.56'f32, 0.66'f32, sin(pCellB.cellId * 53.7'f32) * 0.5'f32 + 0.5'f32)
-      let `pMic` = fbm3(`wS` * 32.0'f32, 2, seed = uint32(`seedNode`) + 79'u32)
-    reliefTerms.add quote do:
-      (`spA` + `spB` * 0.6'f32) * 0.00025'f32 + `pMic` * 0.00020'f32
-    surfStmts.add quote do:
-      let polF = float32(`pol`)
-      let pheno = clamp(`spA` * 0.92'f32 + `spB` * 0.55'f32, 0.0'f32, 1.0'f32)
-      let pVein = smoothstep(0.84'f32, 0.97'f32, ridged3(`wS` * 6.5'f32, 2, seed = uint32(`seedNode`) + 131'u32))
-      var pc = `b` * (0.85'f32 + 0.30'f32 * (`pMic` * 0.5'f32 + 0.5'f32))
-      pc = lerp(pc, `cr`, pheno * 0.86'f32)
-      pc = lerp(pc, `vn`, pVein * 0.45'f32)
-      `iAlbedo` = lerp(pc, pc * 1.22'f32, `ewS` * 0.28'f32)
-      `iRough` = clamp(lerp(0.36'f32, 0.14'f32, polF) + pheno * 0.10'f32, 0.11'f32, 0.76'f32)
-      `iCoat` = clamp(polF * 0.74'f32, 0.05'f32, 0.80'f32)
+    fieldStmts.addLet("cm_pAx", quote do: (`wx` + `wz` * 0.6'f32) * 145.0'f32 + `ax`)
+    fieldStmts.addLet("cm_pAy", quote do: (`wy` + `wz` * 0.8'f32) * 145.0'f32 + `ay`)
+    fieldStmts.addLet("cm_pDistA", quote do: voronoi2(cm_pAx, cm_pAy, `az`))
+    fieldStmts.addLet("cm_pMicro", shifted("fbm2", 32.0'f32, 32.0'f32, 32.0'f32, 79'u32))
+    reliefTerms.add quote do: (1.0'f32 - smoothstep(0.10'f32, 0.26'f32, cm_pDistA)) * 0.00025'f32 + `pMic` * 0.00020'f32
+    surfStmts.addLet("cm_pIdA", quote do: voronoi2Cell(cm_pAx, cm_pAy, `az`))
+    surfStmts.addLet("cm_pSpeckA", quote do: (1.0'f32 - smoothstep(0.10'f32, 0.26'f32, cm_pDistA)) * smoothstep(0.62'f32, 0.74'f32, cm_pIdA))
+    surfStmts.addLet("cm_pBx", quote do: (`wx` * 0.7'f32 - `wz`) * 240.0'f32 + `bx`)
+    surfStmts.addLet("cm_pBy", quote do: (`wy` * 0.9'f32 + `wx` * 0.4'f32) * 240.0'f32 + `by`)
+    surfStmts.addLet("cm_pDistB", quote do: voronoi2(cm_pBx, cm_pBy, `bz`))
+    surfStmts.addLet("cm_pIdB", quote do: voronoi2Cell(cm_pBx, cm_pBy, `bz`))
+    surfStmts.addLet("cm_pSpeckB", quote do: (1.0'f32 - smoothstep(0.09'f32, 0.22'f32, cm_pDistB)) * smoothstep(0.56'f32, 0.68'f32, cm_pIdB))
+    surfStmts.addLet("cm_pPheno", quote do: clamp(`spA` * 0.92'f32 + `spB` * 0.55'f32, 0.0'f32, 1.0'f32))
+    let pVeinR = shifted("ridged2", 6.5'f32, 6.5'f32, 6.5'f32, 131'u32)
+    surfStmts.addLet("cm_pVein", quote do: smoothstep(0.84'f32, 0.97'f32, `pVeinR`))
+    surfStmts.addLet("cm_pTone", quote do: 0.85'f32 + 0.30'f32 * (`pMic` * 0.5'f32 + 0.5'f32))
+    let (br, bg, bb) = (bRgb[0], bRgb[1], bRgb[2])
+    surfStmts.addSetRgb(quote do: `br` * cm_pTone, quote do: `bg` * cm_pTone, quote do: `bb` * cm_pTone)
+    surfStmts.addMixRgb(crRgb[0], crRgb[1], crRgb[2], quote do: cm_pPheno * 0.86'f32)
+    surfStmts.addMixRgb(vnRgb[0], vnRgb[1], vnRgb[2], quote do: cm_pVein * 0.45'f32)
+    surfStmts.addScaleRgb(quote do: 1.0'f32 + `ewS` * 0.28'f32 * 0.22'f32)
+    surfStmts.addAsgn("roughness", quote do: clamp(mix(0.36'f32, 0.14'f32, `polSc`) + cm_pPheno * 0.10'f32, 0.11'f32, 0.76'f32))
+    surfStmts.addAsgn("coat", quote do: clamp(`polSc` * 0.74'f32, 0.05'f32, 0.80'f32))
 
   of "limestone":
     validateAllowedKws(subKind, subArgs, ["cool", "warm", "roughness"], subCall)
@@ -360,18 +487,24 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let wm = kwOr(subArgs, "warm", quote do: vec3(0.60'f32, 0.56'f32, 0.49'f32))
     let rg = kwOr(subArgs, "roughness", newLit(0.86'f32))
     checkUnitBound("roughness", rg)
+    let clRgb = splitVec3(cl); let wmRgb = splitVec3(wm); let rgSc = asScalar(rg)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `wm`; roughness = float32(`rg`); metal = 0.0'f32)
     let lMac = ident("cm_lMacro"); let lMes = ident("cm_lMeso"); let lGrit = ident("cm_lGrit")
-    baseBlock.add quote do:
-      albedo = `wm`; roughness = float32(`rg`); metal = 0.0'f32
-    fieldStmts.add quote do:
-      let `lMac` = fbm3(`wS` * 1.6'f32, 3, seed = uint32(`seedNode`))
-      let `lMes` = fbm3(`wS` * 8.5'f32, 3, seed = uint32(`seedNode`) + 23'u32)
-      let `lGrit` = valueNoise3(`wS` * 165.0'f32, seed = uint32(`seedNode`) + 47'u32)
-    reliefTerms.add quote do:
-      `lMes` * 0.0042'f32 + `lGrit` * 0.0022'f32
-    surfStmts.add quote do:
-      `iAlbedo` = lerp(`cl`, `wm`, saturate(0.46'f32 + 0.42'f32 * `lMac` + 0.20'f32 * `lMes`)) * (0.90'f32 + 0.20'f32 * `lGrit`)
-      `iRough` = clamp(float32(`rg`) + `lGrit` * 0.14'f32, 0.42'f32, 0.98'f32)
+    fieldStmts.addLet("cm_lMacro", shifted("fbm2", 1.6'f32, 1.6'f32, 1.6'f32, 3'u32))
+    fieldStmts.addLet("cm_lMeso", shifted("fbm2", 8.5'f32, 8.5'f32, 8.5'f32, 23'u32))
+    fieldStmts.addLet("cm_lGrit", shifted("noise", 165.0'f32, 165.0'f32, 165.0'f32, 47'u32))
+    reliefTerms.add quote do: `lMes` * 0.0042'f32 + `lGrit` * 0.0022'f32
+    surfStmts.addLet("cm_lMix", quote do: saturate(0.46'f32 + 0.42'f32 * `lMac` + 0.20'f32 * `lMes`))
+    surfStmts.addLet("cm_lGrain", quote do: 0.90'f32 + 0.20'f32 * `lGrit`)
+    let (cr, cg, cb) = (clRgb[0], clRgb[1], clRgb[2])
+    let (wr, wg, wb) = (wmRgb[0], wmRgb[1], wmRgb[2])
+    surfStmts.addSetRgb(
+      quote do: mix(`cr`, `wr`, cm_lMix) * cm_lGrain,
+      quote do: mix(`cg`, `wg`, cm_lMix) * cm_lGrain,
+      quote do: mix(`cb`, `wb`, cm_lMix) * cm_lGrain,
+    )
+    surfStmts.addAsgn("roughness", quote do: clamp(`rgSc` + `lGrit` * 0.14'f32, 0.42'f32, 0.98'f32))
 
   of "carvedWood":
     validateAllowedKws(subKind, subArgs, ["base", "sap", "polish"], subCall)
@@ -379,38 +512,45 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let sp = kwOr(subArgs, "sap", quote do: vec3(0.135'f32, 0.052'f32, 0.018'f32))
     let pol = kwOr(subArgs, "polish", newLit(0.84'f32))
     checkUnitBound("polish", pol)
+    let bRgb = splitVec3(b); let spRgb = splitVec3(sp); let polSc = asScalar(pol)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `b`; roughness = 0.26'f32; metal = 0.0'f32; coat = 0.48'f32; coatRoughness = 0.12'f32)
+    let shKnot = seedShift(baseSeed, 29'u32)
+    let (kx, ky, kz) = (shKnot[0], shKnot[1], shKnot[2])
     let wRg = ident("cm_wRing"); let wFib = ident("cm_wFiber")
-    baseBlock.add quote do:
-      albedo = `b`; roughness = 0.26'f32; metal = 0.0'f32; coat = 0.48'f32; coatRoughness = 0.12'f32
-    fieldStmts.add quote do:
-      let wBurl = fbm3(`wS` * 5.6'f32, 3, seed = uint32(`seedNode`))
-      let wKnot = fbm3(`wS` * 13.5'f32 + vec3(wBurl * 1.8'f32, wBurl * 1.2'f32, -wBurl), 3, seed = uint32(`seedNode`) + 29'u32)
-      let `wRg` = pow(sin((`wS`[0] * 48.0'f32 + `wS`[2] * 48.0'f32 + `wS`[1] * 9.0'f32) + wBurl * 7.8'f32 + wKnot * 4.5'f32) * 0.5'f32 + 0.5'f32, 1.8'f32)
-      let `wFib` = valueNoise3(vec3(`wS`[0] * 240.0'f32, `wS`[1] * 26.0'f32, `wS`[2] * 240.0'f32), seed = uint32(`seedNode`) + 67'u32)
-    reliefTerms.add quote do:
-      `wRg` * 0.0011'f32 + `wFib` * 0.0012'f32
-    surfStmts.add quote do:
-      let polF = float32(`pol`)
-      `iAlbedo` = lerp(`b`, `sp`, `wRg` * 0.85'f32) * (0.86'f32 + 0.26'f32 * (`wFib` * 0.5'f32 + 0.5'f32))
-      `iRough` = clamp(lerp(0.46'f32, 0.18'f32, polF) + (1.0'f32 - `wRg`) * 0.16'f32 + (0.5'f32 - `wFib` * 0.5'f32) * 0.14'f32, 0.14'f32, 0.86'f32)
-      `iCoat` = clamp(polF * 0.52'f32 * (0.65'f32 + 0.35'f32 * `wRg`), 0.04'f32, 0.60'f32)
-      `iCoatRough` = clamp(lerp(0.24'f32, 0.09'f32, polF) + (1.0'f32 - `wRg`) * 0.10'f32, 0.06'f32, 0.48'f32)
+    fieldStmts.addLet("cm_wBurl", shifted("fbm2", 5.6'f32, 5.6'f32, 5.6'f32, 7'u32))
+    fieldStmts.addLet("cm_wKnot", quote do: fbm2(`wx` * 13.5'f32 + cm_wBurl * 1.8'f32 + `kx`, `wy` * 13.5'f32 + cm_wBurl * 1.2'f32 + `ky`, `wz` * 13.5'f32 - cm_wBurl + `kz`))
+    fieldStmts.addLet("cm_wRing", quote do: pow(sin((`wx` * 48.0'f32 + `wz` * 48.0'f32 + `wy` * 9.0'f32) + cm_wBurl * 7.8'f32 + cm_wKnot * 4.5'f32) * 0.5'f32 + 0.5'f32, 1.8'f32))
+    fieldStmts.addLet("cm_wFiber", shifted("noise", 240.0'f32, 26.0'f32, 240.0'f32, 67'u32))
+    reliefTerms.add quote do: `wRg` * 0.0011'f32 + `wFib` * 0.0012'f32
+    surfStmts.addLet("cm_wT", quote do: `wRg` * 0.85'f32)
+    surfStmts.addLet("cm_wF", quote do: 0.86'f32 + 0.26'f32 * (`wFib` * 0.5'f32 + 0.5'f32))
+    let (br, bg, bb) = (bRgb[0], bRgb[1], bRgb[2])
+    let (sr, sg, sb) = (spRgb[0], spRgb[1], spRgb[2])
+    surfStmts.addSetRgb(
+      quote do: mix(`br`, `sr`, cm_wT) * cm_wF,
+      quote do: mix(`bg`, `sg`, cm_wT) * cm_wF,
+      quote do: mix(`bb`, `sb`, cm_wT) * cm_wF,
+    )
+    surfStmts.addAsgn("roughness", quote do: clamp(mix(0.46'f32, 0.18'f32, `polSc`) + (1.0'f32 - `wRg`) * 0.16'f32 + (0.5'f32 - `wFib` * 0.5'f32) * 0.14'f32, 0.14'f32, 0.86'f32))
+    surfStmts.addAsgn("coat", quote do: clamp(`polSc` * 0.52'f32 * (0.65'f32 + 0.35'f32 * `wRg`), 0.04'f32, 0.60'f32))
+    surfStmts.addAsgn("coatRoughness", quote do: clamp(mix(0.24'f32, 0.09'f32, `polSc`) + (1.0'f32 - `wRg`) * 0.10'f32, 0.06'f32, 0.48'f32))
 
   of "terracotta":
     validateAllowedKws(subKind, subArgs, ["clay", "roughness"], subCall)
     let cl = kwOr(subArgs, "clay", quote do: vec3(0.36'f32, 0.155'f32, 0.085'f32))
     let rg = kwOr(subArgs, "roughness", newLit(0.84'f32))
     checkUnitBound("roughness", rg)
+    let clRgb = splitVec3(cl); let rgSc = asScalar(rg)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `cl`; roughness = float32(`rg`); metal = 0.0'f32)
     let tGr = ident("cm_tGrog")
-    baseBlock.add quote do:
-      albedo = `cl`; roughness = float32(`rg`); metal = 0.0'f32
-    fieldStmts.add quote do:
-      let `tGr` = valueNoise3(`wS` * 110.0'f32, seed = uint32(`seedNode`) + 89'u32)
-    reliefTerms.add quote do:
-      `tGr` * 0.00022'f32
-    surfStmts.add quote do:
-      `iAlbedo` = `cl` * (0.85'f32 + 0.28'f32 * `tGr`)
-      `iRough` = float32(`rg`)
+    fieldStmts.addLet("cm_tGrog", shifted("noise", 110.0'f32, 110.0'f32, 110.0'f32, 89'u32))
+    reliefTerms.add quote do: `tGr` * 0.00022'f32
+    surfStmts.addLet("cm_tTone", quote do: 0.85'f32 + 0.28'f32 * `tGr`)
+    let (cr, cg, cb) = (clRgb[0], clRgb[1], clRgb[2])
+    surfStmts.addSetRgb(quote do: `cr` * cm_tTone, quote do: `cg` * cm_tTone, quote do: `cb` * cm_tTone)
+    surfStmts.addAsgn("roughness", rgSc)
 
   of "velvetPile":
     isStationary = false
@@ -419,23 +559,29 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let sh = kwOr(subArgs, "sheenColor", quote do: vec3(0.42'f32, 0.036'f32, 0.042'f32))
     let pd = kwOr(subArgs, "pileDepth", newLit(0.88'f32))
     checkUnitBound("pileDepth", pd)
+    let bRgb = splitVec3(b); let shRgb = splitVec3(sh); let pdSc = asScalar(pd)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `b`; roughness = 0.86'f32; metal = 0.0'f32; sheen = 0.94'f32; grazing = `sh`)
     let vNp = ident("cm_vNap"); let vPl = ident("cm_vPile")
-    baseBlock.add quote do:
-      albedo = `b`; roughness = 0.86'f32; metal = 0.0'f32; sheen = 0.94'f32; grazing = `sh`
-    fieldStmts.add quote do:
-      let `vNp` = fbm3(`wS` * 7.5'f32, 3, seed = uint32(`seedNode`)) * 0.5'f32 + 0.5'f32
-      let `vPl` = valueNoise3(`wS` * 240.0'f32, seed = uint32(`seedNode`) + 41'u32)
-    reliefTerms.add quote do:
-      `vNp` * 0.00045'f32 + `vPl` * 0.00018'f32
-    surfStmts.add quote do:
-      let graze = pow(1.0'f32 - saturate(`iFacing`), 2.15'f32)
-      let crush = 0.75'f32 + 0.50'f32 * `vNp`
-      let deepCore = `b` * (0.48'f32 + 0.52'f32 * `vNp`)
-      var vc = lerp(deepCore, `sh` * crush, saturate(graze * (0.72'f32 + 0.42'f32 * float32(`pd`))))
-      let fold = saturate(`crS` * 0.85'f32 + `ctS` * 0.80'f32)
-      `iAlbedo` = vc * (1.0'f32 - fold * 0.78'f32)
-      `iRough` = clamp(0.88'f32 - graze * 0.24'f32 + fold * 0.08'f32, 0.56'f32, 0.96'f32)
-      `iSheen` = clamp(0.95'f32 * (1.0'f32 - fold * 0.5'f32), 0.30'f32, 0.98'f32)
+    let napN = shifted("fbm", 7.5'f32, 7.5'f32, 7.5'f32, 13'u32)
+    fieldStmts.addLet("cm_vNap", quote do: `napN` * 0.5'f32 + 0.5'f32)
+    fieldStmts.addLet("cm_vPile", shifted("noise", 240.0'f32, 240.0'f32, 240.0'f32, 41'u32))
+    reliefTerms.add quote do: `vNp` * 0.00045'f32 + `vPl` * 0.00018'f32
+    surfStmts.addLet("cm_vGraze", quote do: pow(1.0'f32 - saturate(facing), 2.15'f32))
+    surfStmts.addLet("cm_vCrush", quote do: 0.75'f32 + 0.50'f32 * `vNp`)
+    surfStmts.addLet("cm_vCore", quote do: 0.48'f32 + 0.52'f32 * `vNp`)
+    surfStmts.addLet("cm_vT", quote do: saturate(cm_vGraze * (0.72'f32 + 0.42'f32 * `pdSc`)))
+    surfStmts.addLet("cm_vFold", quote do: saturate(`crS` * 0.85'f32 + `ctS` * 0.80'f32))
+    surfStmts.addLet("cm_vFoldMul", quote do: 1.0'f32 - cm_vFold * 0.78'f32)
+    let (br, bg, bb) = (bRgb[0], bRgb[1], bRgb[2])
+    let (sr, sg, sb) = (shRgb[0], shRgb[1], shRgb[2])
+    surfStmts.addSetRgb(
+      quote do: mix(`br` * cm_vCore, `sr` * cm_vCrush, cm_vT) * cm_vFoldMul,
+      quote do: mix(`bg` * cm_vCore, `sg` * cm_vCrush, cm_vT) * cm_vFoldMul,
+      quote do: mix(`bb` * cm_vCore, `sb` * cm_vCrush, cm_vT) * cm_vFoldMul,
+    )
+    surfStmts.addAsgn("roughness", quote do: clamp(0.88'f32 - cm_vGraze * 0.24'f32 + cm_vFold * 0.08'f32, 0.56'f32, 0.96'f32))
+    surfStmts.addAsgn("sheen", quote do: clamp(0.95'f32 * (1.0'f32 - cm_vFold * 0.5'f32), 0.30'f32, 0.98'f32))
 
   of "jacquardDamask":
     isStationary = false
@@ -444,46 +590,59 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let mf = kwOr(subArgs, "motif", quote do: vec3(0.44'f32, 0.31'f32, 0.105'f32))
     let hi = kwOr(subArgs, "highlight", quote do: vec3(0.76'f32, 0.58'f32, 0.22'f32))
     let sc = kwOr(subArgs, "scale", newLit(34.0'f32))
+    let grRgb = splitVec3(gr); let mfRgb = splitVec3(mf); let hiRgb = splitVec3(hi); let scSc = asScalar(sc)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `gr`; roughness = 0.58'f32; metal = 0.0'f32; sheen = 0.55'f32)
     let dMt = ident("cm_dMotif"); let dWv = ident("cm_dWeave")
-    baseBlock.add quote do:
-      albedo = `gr`; roughness = 0.58'f32; metal = 0.0'f32; sheen = 0.55'f32
-    fieldStmts.add quote do:
-      let dUx = (`wS`[0] + `wS`[2] * 0.85'f32) * float32(`sc`)
-      let dUy = (`wS`[1] + `wS`[2] * 0.85'f32) * float32(`sc`)
-      let dLat = abs(sin(dUx) + sin(dUy))
-      let dTrel = 1.0'f32 - smoothstep(0.12'f32, 0.26'f32, abs(dLat - 1.0'f32))
-      let dRos = smoothstep(0.52'f32, 0.76'f32, cos(dUx) * cos(dUy) + 0.35'f32 * cos(dUx * 3.0'f32) * cos(dUy * 3.0'f32))
-      let `dMt` = clamp(max(dTrel * 0.85'f32, dRos), 0.0'f32, 1.0'f32)
-      let `dWv` = sin((`wS`[0] + `wS`[2]) * 480.0'f32) * sin((`wS`[1] + `wS`[2]) * 480.0'f32)
-    reliefTerms.add quote do:
-      `dMt` * 0.00045'f32 + `dWv` * 0.00012'f32
-    surfStmts.add quote do:
-      let graze = pow(1.0'f32 - saturate(`iFacing`), 1.8'f32)
-      let silkM = lerp(`mf`, `hi`, graze * 0.55'f32)
-      var dc = lerp(`gr`, silkM, `dMt`)
-      `iAlbedo` = dc * (0.94'f32 + 0.08'f32 * `dWv`) * (1.0'f32 - saturate(`crS` * 0.65'f32 + `ctS` * 0.65'f32) * 0.62'f32)
-      `iRough` = clamp(lerp(0.80'f32, 0.24'f32, `dMt`), 0.20'f32, 0.86'f32)
-      `iMetal` = `dMt` * 0.22'f32
-      `iSheen` = lerp(0.35'f32, 0.85'f32, `dMt`)
+    fieldStmts.addLet("cm_dUx", quote do: (`wx` + `wz` * 0.85'f32) * `scSc`)
+    fieldStmts.addLet("cm_dUy", quote do: (`wy` + `wz` * 0.85'f32) * `scSc`)
+    fieldStmts.addLet("cm_dLat", quote do: abs(sin(cm_dUx) + sin(cm_dUy)))
+    fieldStmts.addLet("cm_dTrel", quote do: 1.0'f32 - smoothstep(0.12'f32, 0.26'f32, abs(cm_dLat - 1.0'f32)))
+    fieldStmts.addLet("cm_dRos", quote do: smoothstep(0.52'f32, 0.76'f32, cos(cm_dUx) * cos(cm_dUy) + 0.35'f32 * cos(cm_dUx * 3.0'f32) * cos(cm_dUy * 3.0'f32)))
+    fieldStmts.addLet("cm_dMotif", quote do: clamp(max(cm_dTrel * 0.85'f32, cm_dRos), 0.0'f32, 1.0'f32))
+    fieldStmts.addLet("cm_dWeave", quote do: sin((`wx` + `wz`) * 480.0'f32) * sin((`wy` + `wz`) * 480.0'f32))
+    reliefTerms.add quote do: `dMt` * 0.00045'f32 + `dWv` * 0.00012'f32
+    surfStmts.addLet("cm_dGraze", quote do: pow(1.0'f32 - saturate(facing), 1.8'f32) * 0.55'f32)
+    surfStmts.addLet("cm_dMul", quote do: (0.94'f32 + 0.08'f32 * `dWv`) * (1.0'f32 - saturate(`crS` * 0.65'f32 + `ctS` * 0.65'f32) * 0.62'f32))
+    let (grR, grG, grB) = (grRgb[0], grRgb[1], grRgb[2])
+    let (mfR, mfG, mfB) = (mfRgb[0], mfRgb[1], mfRgb[2])
+    let (hiR, hiG, hiB) = (hiRgb[0], hiRgb[1], hiRgb[2])
+    surfStmts.addSetRgb(
+      quote do: mix(`grR`, mix(`mfR`, `hiR`, cm_dGraze), `dMt`) * cm_dMul,
+      quote do: mix(`grG`, mix(`mfG`, `hiG`, cm_dGraze), `dMt`) * cm_dMul,
+      quote do: mix(`grB`, mix(`mfB`, `hiB`, cm_dGraze), `dMt`) * cm_dMul,
+    )
+    surfStmts.addAsgn("roughness", quote do: clamp(mix(0.80'f32, 0.24'f32, `dMt`), 0.20'f32, 0.86'f32))
+    surfStmts.addAsgn("metal", quote do: `dMt` * 0.22'f32)
+    surfStmts.addAsgn("sheen", quote do: mix(0.35'f32, 0.85'f32, `dMt`))
 
   of "pebbledLeather":
     validateAllowedKws(subKind, subArgs, ["base", "pullup"], subCall)
     let b = kwOr(subArgs, "base", quote do: vec3(0.072'f32, 0.012'f32, 0.009'f32))
     let pu = kwOr(subArgs, "pullup", quote do: vec3(0.22'f32, 0.044'f32, 0.022'f32))
+    let bRgb = splitVec3(b); let puRgb = splitVec3(pu)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `b`; roughness = 0.34'f32; metal = 0.0'f32; coat = 0.34'f32; coatRoughness = 0.17'f32)
+    let shP = seedShift(baseSeed, 17'u32)
+    let (px, py, pz) = (shP[0], shP[1], shP[2])
     let lPb = ident("cm_lPeb"); let lWr = ident("cm_lWrink")
-    baseBlock.add quote do:
-      albedo = `b`; roughness = 0.34'f32; metal = 0.0'f32; coat = 0.34'f32; coatRoughness = 0.17'f32
-    fieldStmts.add quote do:
-      let lGrain = voronoi2((`wS`[0] + `wS`[2] * 0.7'f32) * 210.0'f32, (`wS`[1] + `wS`[2] * 0.6'f32) * 210.0'f32, jitter = 0.85'f32, seed = uint32(`seedNode`))
-      let `lPb` = smoothstep(0.08'f32, 0.38'f32, lGrain.edgeDist)
-      let `lWr` = ridged3(`wS` * 24.0'f32, 2, seed = uint32(`seedNode`) + 61'u32)
-    reliefTerms.add quote do:
-      `lPb` * 0.00032'f32 - smoothstep(0.75'f32, 0.94'f32, `lWr`) * 0.00028'f32
-    surfStmts.add quote do:
-      let lRub = fbm3(`wS` * 6.5'f32, 2, seed = uint32(`seedNode`) + 109'u32) * 0.5'f32 + 0.5'f32
-      `iAlbedo` = lerp(`b`, `pu`, saturate(`ewS` * 0.68'f32 + lRub * 0.22'f32)) * (0.84'f32 + 0.20'f32 * `lPb`)
-      `iRough` = clamp(0.26'f32 + (1.0'f32 - `lPb`) * 0.18'f32 - `ewS` * 0.08'f32, 0.16'f32, 0.80'f32)
-      `iCoat` = 0.38'f32
+    fieldStmts.addLet("cm_lEdge", quote do: plates((`wx` + `wz` * 0.7'f32) * 210.0'f32 + `px`, (`wy` + `wz` * 0.6'f32) * 210.0'f32 + `py`, `pz`))
+    fieldStmts.addLet("cm_lPeb", quote do: smoothstep(0.08'f32, 0.38'f32, cm_lEdge))
+    fieldStmts.addLet("cm_lWrink", shifted("ridged", 24.0'f32, 24.0'f32, 24.0'f32, 61'u32))
+    reliefTerms.add quote do: `lPb` * 0.00032'f32 - smoothstep(0.75'f32, 0.94'f32, `lWr`) * 0.00028'f32
+    let lRubN = shifted("fbm", 6.5'f32, 6.5'f32, 6.5'f32, 109'u32)
+    surfStmts.addLet("cm_lRub", quote do: `lRubN` * 0.5'f32 + 0.5'f32)
+    surfStmts.addLet("cm_lT", quote do: saturate(`ewS` * 0.68'f32 + cm_lRub * 0.22'f32))
+    surfStmts.addLet("cm_lMul", quote do: 0.84'f32 + 0.20'f32 * `lPb`)
+    let (br, bg, bb) = (bRgb[0], bRgb[1], bRgb[2])
+    let (pr, pg, pb) = (puRgb[0], puRgb[1], puRgb[2])
+    surfStmts.addSetRgb(
+      quote do: mix(`br`, `pr`, cm_lT) * cm_lMul,
+      quote do: mix(`bg`, `pg`, cm_lT) * cm_lMul,
+      quote do: mix(`bb`, `pb`, cm_lT) * cm_lMul,
+    )
+    surfStmts.addAsgn("roughness", quote do: clamp(0.26'f32 + (1.0'f32 - `lPb`) * 0.18'f32 - `ewS` * 0.08'f32, 0.16'f32, 0.80'f32))
+    surfStmts.addAsgn("coat", newLit(0.38'f32))
 
   of "cathedralGlass":
     isStationary = false
@@ -492,32 +651,44 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let cB = kwOr(subArgs, "colorB", quote do: vec3(0.24'f32, 0.30'f32, 0.27'f32))
     let cC = kwOr(subArgs, "colorC", quote do: vec3(0.26'f32, 0.29'f32, 0.36'f32))
     let gs = kwOr(subArgs, "glowScale", newLit(0.48'f32))
-    let gIU = ident("cm_gIu"); let gIV = ident("cm_gIv"); let gLd = ident("cm_gLead"); let gEdge = ident("cm_gEdge")
-    baseBlock.add quote do:
+    let aRgb = splitVec3(cA); let bRgb = splitVec3(cB); let cRgb = splitVec3(cC); let gsSc = asScalar(gs)
+    addFlatStmts(baseBlock, quote do:
       albedo = `cA`; roughness = 0.08'f32; metal = 0.0'f32; coat = 0.94'f32; coatRoughness = 0.04'f32
-      refract = 0.76'f32; ior = 1.54'f32; abbe = 42.0'f32
-    fieldStmts.add quote do:
-      let gU = (`wS`[0] + `wS`[1]) * 4.2'f32
-      let gV = (`wS`[0] - `wS`[1]) * 4.2'f32
-      let `gIU` = floor(gU); let `gIV` = floor(gV)
-      let gFu = gU - `gIU`; let gFv = gV - `gIV`
-      let edgeD = min(min(gFu, 1.0'f32 - gFu), min(gFv, 1.0'f32 - gFv))
-      let `gLd` = 1.0'f32 - smoothstep(0.026'f32, 0.052'f32, edgeD)
-      let `gEdge` = 1.0'f32 - smoothstep(0.05'f32, 0.24'f32, edgeD)
-    reliefTerms.add quote do:
-      `gLd` * 0.0042'f32
-    reliefEps = newLit(0.0010'f32)
-    surfStmts.add quote do:
-      let cid = sin(`gIU` * 19.7'f32 + `gIV` * 43.1'f32) * 0.5'f32 + 0.5'f32
-      let glassCloud = fbm3(`wS` * 11.0'f32, 3, seed = uint32(`seedNode`) + 71'u32) * 0.5'f32 + 0.5'f32
-      let basePane = if cid < 0.45'f32: `cA` elif cid < 0.78'f32: `cB` else: `cC`
-      # Edge-darkened flashed antique patina & dust pooling near every oxidized lead came!
-      let pane = basePane * (0.76'f32 + 0.44'f32 * glassCloud) * (1.0'f32 - `gEdge` * 0.42'f32)
-      `iAlbedo` = lerp(pane, vec3(0.032'f32, 0.034'f32, 0.036'f32), `gLd`)
-      `iGlow` = pane * (1.0'f32 - `gLd`) * (0.28'f32 + 0.65'f32 * float32(`gs`)) * (0.72'f32 + 0.45'f32 * glassCloud)
-      `iMetal` = `gLd` * 0.82'f32
-      `iRough` = clamp(lerp(0.06'f32 + `gEdge` * 0.26'f32, 0.48'f32, `gLd`), 0.04'f32, 0.65'f32)
-      `iCoat` = clamp((1.0'f32 - `gLd` * 0.88'f32) * (1.0'f32 - `gEdge` * 0.45'f32), 0.04'f32, 0.95'f32)
+      refract = 0.76'f32; ior = 1.54'f32; abbe = 42.0'f32)
+    let gIU = ident("cm_gIu"); let gIV = ident("cm_gIv"); let gLd = ident("cm_gLead"); let gEdge = ident("cm_gEdge")
+    fieldStmts.addLet("cm_gU", quote do: (`wx` + `wy`) * 4.2'f32)
+    fieldStmts.addLet("cm_gV", quote do: (`wx` - `wy`) * 4.2'f32)
+    fieldStmts.addLet("cm_gIu", quote do: floor(cm_gU))
+    fieldStmts.addLet("cm_gIv", quote do: floor(cm_gV))
+    fieldStmts.addLet("cm_gFu", quote do: cm_gU - `gIU`)
+    fieldStmts.addLet("cm_gFv", quote do: cm_gV - `gIV`)
+    fieldStmts.addLet("cm_gEdgeD", quote do: min(min(cm_gFu, 1.0'f32 - cm_gFu), min(cm_gFv, 1.0'f32 - cm_gFv)))
+    fieldStmts.addLet("cm_gLead", quote do: 1.0'f32 - smoothstep(0.026'f32, 0.052'f32, cm_gEdgeD))
+    fieldStmts.addLet("cm_gEdge", quote do: 1.0'f32 - smoothstep(0.05'f32, 0.24'f32, cm_gEdgeD))
+    reliefTerms.add quote do: `gLd` * 0.0042'f32
+    let glassCloudN = shifted("fbm", 11.0'f32, 11.0'f32, 11.0'f32, 71'u32)
+    surfStmts.addLet("cm_gCid", quote do: sin(`gIU` * 19.7'f32 + `gIV` * 43.1'f32) * 0.5'f32 + 0.5'f32)
+    surfStmts.addLet("cm_gCloud", quote do: `glassCloudN` * 0.5'f32 + 0.5'f32)
+    surfStmts.addLet("cm_gIsB", quote do: step(0.45'f32, cm_gCid) * (1.0'f32 - step(0.78'f32, cm_gCid)))
+    surfStmts.addLet("cm_gIsC", quote do: step(0.78'f32, cm_gCid))
+    surfStmts.addLet("cm_gIsA", quote do: 1.0'f32 - cm_gIsB - cm_gIsC)
+    surfStmts.addLet("cm_gPaneMul", quote do: (0.76'f32 + 0.44'f32 * cm_gCloud) * (1.0'f32 - `gEdge` * 0.42'f32))
+    let (cAr, cAg, cAb) = (aRgb[0], aRgb[1], aRgb[2])
+    let (cBr, cBg, cBb) = (bRgb[0], bRgb[1], bRgb[2])
+    let (cCr, cCg, cCb) = (cRgb[0], cRgb[1], cRgb[2])
+    surfStmts.addLet("cm_gPaneR", quote do: (`cAr` * cm_gIsA + `cBr` * cm_gIsB + `cCr` * cm_gIsC) * cm_gPaneMul)
+    surfStmts.addLet("cm_gPaneG", quote do: (`cAg` * cm_gIsA + `cBg` * cm_gIsB + `cCg` * cm_gIsC) * cm_gPaneMul)
+    surfStmts.addLet("cm_gPaneB", quote do: (`cAb` * cm_gIsA + `cBb` * cm_gIsB + `cCb` * cm_gIsC) * cm_gPaneMul)
+    surfStmts.addSetRgb(
+      quote do: mix(cm_gPaneR, 0.032'f32, `gLd`),
+      quote do: mix(cm_gPaneG, 0.034'f32, `gLd`),
+      quote do: mix(cm_gPaneB, 0.036'f32, `gLd`),
+    )
+    surfStmts.addLet("cm_gGlowK", quote do: (1.0'f32 - `gLd`) * (0.28'f32 + 0.65'f32 * `gsSc`) * (0.72'f32 + 0.45'f32 * cm_gCloud))
+    surfStmts.addSetEmit(quote do: cm_gPaneR * cm_gGlowK, quote do: cm_gPaneG * cm_gGlowK, quote do: cm_gPaneB * cm_gGlowK)
+    surfStmts.addAsgn("metal", quote do: `gLd` * 0.82'f32)
+    surfStmts.addAsgn("roughness", quote do: clamp(mix(0.06'f32 + `gEdge` * 0.26'f32, 0.48'f32, `gLd`), 0.04'f32, 0.65'f32))
+    surfStmts.addAsgn("coat", quote do: clamp((1.0'f32 - `gLd` * 0.88'f32) * (1.0'f32 - `gEdge` * 0.45'f32), 0.04'f32, 0.95'f32))
 
   of "emberCoal":
     isStationary = false
@@ -526,115 +697,116 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let glC = kwOr(subArgs, "glowColor", quote do: vec3(1.0'f32, 0.34'f32, 0.04'f32))
     let glP = kwOr(subArgs, "glowPower", newLit(11.5'f32))
     let csN = kwOr(subArgs, "crackScale", newLit(28.0'f32))
+    let chRgb = splitVec3(chC); let glRgb = splitVec3(glC); let glPSc = asScalar(glP); let csSc = asScalar(csN)
+    addFlatStmts(baseBlock, quote do:
+      albedo = `chC`; roughness = 0.94'f32; metal = 0.0'f32)
     let eCrk = ident("cm_eCrack"); let eAsh = ident("cm_eAsh"); let eCh = ident("cm_eChunk")
-    baseBlock.add quote do:
-      albedo = `chC`; roughness = 0.94'f32; metal = 0.0'f32
-    fieldStmts.add quote do:
-      let `eCrk` = ridged3(`wS` * float32(`csN`), 3, seed = uint32(`seedNode`))
-      let `eCh` = fbm3(`wS` * float32(`csN`) * 0.55'f32, 3, seed = uint32(`seedNode`) + 37'u32) * 0.5'f32 + 0.5'f32
-      let `eAsh` = smoothstep(0.62'f32, 0.90'f32, fbm3(`wS` * float32(`csN`) * 1.4'f32, 2, seed = uint32(`seedNode`) + 79'u32) * 0.5'f32 + 0.5'f32)
-    reliefTerms.add quote do:
-      (1.0'f32 - smoothstep(0.58'f32, 0.92'f32, `eCrk`)) * 0.0028'f32 + `eCh` * 0.0014'f32
-    reliefEps = newLit(0.0009'f32)
-    surfStmts.add quote do:
-      let fissure = smoothstep(0.56'f32, 0.88'f32, `eCrk` * 0.82'f32 + `crS` * 0.32'f32)
-      let hotCore = smoothstep(0.76'f32, 0.96'f32, `eCrk` * 0.88'f32 + `crS` * 0.25'f32)
-      let ashCol = vec3(0.18'f32, 0.165'f32, 0.155'f32)
-      let crust = lerp(`chC` * (0.65'f32 + 0.65'f32 * `eCh`), ashCol, `eAsh` * 0.55'f32 * (1.0'f32 - fissure))
-      `iAlbedo` = lerp(crust, `glC` * 0.45'f32, fissure * 0.72'f32)
-      let glowTint = lerp(`glC`, vec3(1.0'f32, 0.74'f32, 0.26'f32), hotCore * 0.68'f32)
-      `iGlow` = glowTint * (pow(fissure, 1.55'f32) * float32(`glP`) * (0.45'f32 + 0.85'f32 * hotCore))
-      `iRough` = clamp(0.95'f32 - fissure * 0.22'f32, 0.68'f32, 0.98'f32)
+    fieldStmts.addLet("cm_eCrack", shiftedDyn("ridged", csSc, csSc, csSc, 5'u32))
+    let eChN = shiftedDyn("fbm", quote do: `csSc` * 0.55'f32, quote do: `csSc` * 0.55'f32, quote do: `csSc` * 0.55'f32, 37'u32)
+    fieldStmts.addLet("cm_eChunk", quote do: `eChN` * 0.5'f32 + 0.5'f32)
+    let eAshN = shiftedDyn("fbm", quote do: `csSc` * 1.4'f32, quote do: `csSc` * 1.4'f32, quote do: `csSc` * 1.4'f32, 79'u32)
+    fieldStmts.addLet("cm_eAsh", quote do: smoothstep(0.62'f32, 0.90'f32, `eAshN` * 0.5'f32 + 0.5'f32))
+    reliefTerms.add quote do: (1.0'f32 - smoothstep(0.58'f32, 0.92'f32, `eCrk`)) * 0.0028'f32 + `eCh` * 0.0014'f32
+    surfStmts.addLet("cm_eFiss", quote do: smoothstep(0.56'f32, 0.88'f32, `eCrk` * 0.82'f32 + `crS` * 0.32'f32))
+    surfStmts.addLet("cm_eHot", quote do: smoothstep(0.76'f32, 0.96'f32, `eCrk` * 0.88'f32 + `crS` * 0.25'f32))
+    surfStmts.addLet("cm_eAshT", quote do: `eAsh` * 0.55'f32 * (1.0'f32 - cm_eFiss))
+    surfStmts.addLet("cm_eChMul", quote do: 0.65'f32 + 0.65'f32 * `eCh`)
+    let (cr, cg, cb) = (chRgb[0], chRgb[1], chRgb[2])
+    let (gr, gg, gb) = (glRgb[0], glRgb[1], glRgb[2])
+    surfStmts.addSetRgb(
+      quote do: mix(mix(`cr` * cm_eChMul, 0.18'f32, cm_eAshT), `gr` * 0.45'f32, cm_eFiss * 0.72'f32),
+      quote do: mix(mix(`cg` * cm_eChMul, 0.165'f32, cm_eAshT), `gg` * 0.45'f32, cm_eFiss * 0.72'f32),
+      quote do: mix(mix(`cb` * cm_eChMul, 0.155'f32, cm_eAshT), `gb` * 0.45'f32, cm_eFiss * 0.72'f32),
+    )
+    surfStmts.addLet("cm_ePow", quote do: pow(cm_eFiss, 1.55'f32) * `glPSc` * (0.45'f32 + 0.85'f32 * cm_eHot))
+    surfStmts.addSetEmit(
+      quote do: mix(`gr`, 1.0'f32, cm_eHot * 0.68'f32) * cm_ePow,
+      quote do: mix(`gg`, 0.74'f32, cm_eHot * 0.68'f32) * cm_ePow,
+      quote do: mix(`gb`, 0.26'f32, cm_eHot * 0.68'f32) * cm_ePow,
+    )
+    surfStmts.addAsgn("roughness", quote do: clamp(0.95'f32 - cm_eFiss * 0.22'f32, 0.68'f32, 0.98'f32))
   else:
     error("Unknown substrate primitive `" & subKind & "`", subCall)
 
-  # --- Stage 2: Stackable Tooling Primitives (Contribute to `relief:` + micro-masks) ---
+  # --- Stage 2: Stackable Tooling Primitives (Contribute to `relief` + micro-masks) ---
   for idx, tc in toolCalls:
     let tk = tc[0].strVal
     let tArgs = extractKwArgs(tc)
     let salt = uint32(idx * 59 + 17)
+    let tag = "cm_t" & $idx & "_"
     case tk
     of "chiselPits":
       validateAllowedKws(tk, tArgs, ["depth", "freq"], tc)
-      let dp = kwOr(tArgs, "depth", newLit(0.0048'f32))
-      let fr = kwOr(tArgs, "freq", newLit(38.0'f32))
-      let pitSym = ident("cm_pitMask_" & $idx)
-      fieldStmts.add quote do:
-        let `pitSym` = smoothstep(0.60'f32, 0.89'f32, fbm3(`wS` * float32(`fr`), 3, seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32)
-      reliefTerms.add quote do:
-        -`pitSym` * float32(`dp`) * 2.2'f32
-      surfStmts.add quote do:
-        `iAlbedo` = `iAlbedo` * (1.0'f32 - `pitSym` * 0.42'f32)
-        `iRough` = clamp(`iRough` + `pitSym` * 0.16'f32, 0.06'f32, 0.98'f32)
+      let dp = asScalar(kwOr(tArgs, "depth", newLit(0.0048'f32)))
+      let fr = asScalar(kwOr(tArgs, "freq", newLit(38.0'f32)))
+      let pitName = tag & "pit"
+      let pitSym = ident(pitName)
+      let pitN = shiftedDyn("fbm2", fr, fr, fr, salt)
+      fieldStmts.addLet(pitName, quote do: smoothstep(0.60'f32, 0.89'f32, `pitN` * 0.5'f32 + 0.5'f32))
+      reliefTerms.add quote do: -`pitSym` * `dp` * 2.2'f32
+      surfStmts.addScaleRgb(quote do: 1.0'f32 - `pitSym` * 0.42'f32)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `pitSym` * 0.16'f32, 0.06'f32, 0.98'f32))
 
     of "hammerPeen":
       validateAllowedKws(tk, tArgs, ["scale", "depth", "strength"], tc)
-      let sc = kwOr(tArgs, "scale", newLit(34.0'f32))
-      let dp = kwOr(tArgs, "depth", newLit(0.0028'f32))
-      let st = kwOr(tArgs, "strength", newLit(0.85'f32))
-      let cellSym = ident("cm_peenCell_" & $idx)
-      let dimpSym = ident("cm_peenDimple_" & $idx)
-      fieldStmts.add quote do:
-        let `cellSym` = voronoi2((`wS`[0] + `wS`[2] * 0.7'f32) * float32(`sc`), (`wS`[1] + `wS`[2] * 0.5'f32) * float32(`sc`),
-                                 jitter = 0.82'f32, seed = uint32(`seedNode`) + `salt`)
-        let `dimpSym` = (1.0'f32 - `cellSym`.dist * `cellSym`.dist) * float32(`st`)
-      reliefTerms.add quote do:
-        -`dimpSym` * float32(`dp`) * 2.4'f32
+      let sc = asScalar(kwOr(tArgs, "scale", newLit(34.0'f32)))
+      let dp = asScalar(kwOr(tArgs, "depth", newLit(0.0028'f32)))
+      let st = asScalar(kwOr(tArgs, "strength", newLit(0.85'f32)))
+      let sh = seedShift(baseSeed, salt)
+      let (hx, hy, hz) = (sh[0], sh[1], sh[2])
+      let distName = tag & "pDist"; let dimpName = tag & "dimp"
+      let distSym = ident(distName); let dimpSym = ident(dimpName)
+      fieldStmts.addLet(distName, quote do: voronoi2((`wx` + `wz` * 0.7'f32) * `sc` + `hx`, (`wy` + `wz` * 0.5'f32) * `sc` + `hy`, `hz`))
+      fieldStmts.addLet(dimpName, quote do: (1.0'f32 - `distSym` * `distSym`) * `st`)
+      reliefTerms.add quote do: -`dimpSym` * `dp` * 2.4'f32
 
     of "kilnCraze":
       validateAllowedKws(tk, tArgs, ["scale", "strength"], tc)
-      let sc = kwOr(tArgs, "scale", newLit(58.0'f32))
-      let st = kwOr(tArgs, "strength", newLit(0.80'f32))
-      let crSym = ident("cm_crazeCrack_" & $idx)
-      fieldStmts.add quote do:
-        let `crSym` = smoothstep(0.84'f32, 0.97'f32, ridged3(`wS` * float32(`sc`), 2, seed = uint32(`seedNode`) + `salt`)) * float32(`st`)
-      reliefTerms.add quote do:
-        -`crSym` * 0.0014'f32
-      surfStmts.add quote do:
-        `iAlbedo` = lerp(`iAlbedo`, vec3(0.035'f32, 0.030'f32, 0.025'f32), `crSym` * 0.58'f32)
-        `iRough` = clamp(`iRough` + `crSym` * 0.24'f32, 0.06'f32, 0.95'f32)
+      let sc = asScalar(kwOr(tArgs, "scale", newLit(58.0'f32)))
+      let st = asScalar(kwOr(tArgs, "strength", newLit(0.80'f32)))
+      let crName = tag & "craze"
+      let crSym = ident(crName)
+      let crN = shiftedDyn("ridged2", sc, sc, sc, salt)
+      fieldStmts.addLet(crName, quote do: smoothstep(0.84'f32, 0.97'f32, `crN`) * `st`)
+      reliefTerms.add quote do: -`crSym` * 0.0014'f32
+      surfStmts.addMixRgb(newLit(0.035'f32), newLit(0.030'f32), newLit(0.025'f32), quote do: `crSym` * 0.58'f32)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `crSym` * 0.24'f32, 0.06'f32, 0.95'f32))
 
     of "openWoodPores":
       validateAllowedKws(tk, tArgs, ["strength"], tc)
-      let st = kwOr(tArgs, "strength", newLit(0.46'f32))
-      let poSym = ident("cm_woodPore_" & $idx)
-      fieldStmts.add quote do:
-        let `poSym` = smoothstep(0.58'f32, 0.88'f32,
-          valueNoise3(vec3(`wS`[0] * 175.0'f32, `wS`[1] * 28.0'f32, `wS`[2] * 175.0'f32), seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32)
-      reliefTerms.add quote do:
-        -`poSym` * 0.0018'f32
-      surfStmts.add quote do:
-        `iAlbedo` = `iAlbedo` * (1.0'f32 - `poSym` * float32(`st`))
-        `iRough` = clamp(`iRough` + `poSym` * 0.28'f32, 0.10'f32, 0.92'f32)
-        `iCoat` = clamp(`iCoat` * (1.0'f32 - `poSym` * 0.72'f32), 0.02'f32, 0.95'f32)
+      let st = asScalar(kwOr(tArgs, "strength", newLit(0.46'f32)))
+      let poName = tag & "pore"
+      let poSym = ident(poName)
+      let poN = shifted("noise", 175.0'f32, 28.0'f32, 175.0'f32, salt)
+      fieldStmts.addLet(poName, quote do: smoothstep(0.58'f32, 0.88'f32, `poN` * 0.5'f32 + 0.5'f32))
+      reliefTerms.add quote do: -`poSym` * 0.0018'f32
+      surfStmts.addScaleRgb(quote do: 1.0'f32 - `poSym` * `st`)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `poSym` * 0.28'f32, 0.10'f32, 0.92'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `poSym` * 0.72'f32), 0.02'f32, 0.95'f32))
 
     of "crownRipple":
       validateAllowedKws(tk, tArgs, ["scale", "depth"], tc)
-      let sc = kwOr(tArgs, "scale", newLit(14.0'f32))
-      let dp = kwOr(tArgs, "depth", newLit(0.0045'f32))
-      let ripSym = ident("cm_ripple_" & $idx)
-      fieldStmts.add quote do:
-        let `ripSym` = fbm3(`wS` * float32(`sc`), 3, seed = uint32(`seedNode`) + `salt`)
-      reliefTerms.add quote do:
-        `ripSym` * float32(`dp`) * 2.5'f32
+      let sc = asScalar(kwOr(tArgs, "scale", newLit(14.0'f32)))
+      let dp = asScalar(kwOr(tArgs, "depth", newLit(0.0045'f32)))
+      let ripName = tag & "ripple"
+      let ripSym = ident(ripName)
+      fieldStmts.addLet(ripName, shiftedDyn("fbm2", sc, sc, sc, salt))
+      reliefTerms.add quote do: `ripSym` * `dp` * 2.5'f32
 
     of "sandblast":
       validateAllowedKws(tk, tArgs, ["scale", "depth", "strength"], tc)
-      let sc = kwOr(tArgs, "scale", newLit(85.0'f32))
-      let dp = kwOr(tArgs, "depth", newLit(0.00055'f32))
-      let st = kwOr(tArgs, "strength", newLit(0.65'f32))
-      checkUnitBound("strength", st)
-      let sbGr = ident("cm_sbGrit_" & $idx)
-      let sbSc = ident("cm_sbScore_" & $idx)
-      fieldStmts.add quote do:
-        let `sbGr` = valueNoise3(`wS` * float32(`sc`), seed = uint32(`seedNode`) + `salt`)
-        let `sbSc` = fbm3(vec3(`wS`[0] * float32(`sc`) * 0.18'f32, `wS`[1] * float32(`sc`) * 1.35'f32, `wS`[2] * float32(`sc`) * 0.24'f32),
-                          2, seed = uint32(`seedNode`) + `salt` + 31'u32)
-      reliefTerms.add quote do:
-        (`sbGr` * 0.55'f32 + `sbSc` * 0.45'f32) * float32(`dp`) * float32(`st`)
-      surfStmts.add quote do:
-        let sbVar = (`sbGr` * 0.5'f32 + 0.5'f32) * float32(`st`)
-        `iRough` = clamp(`iRough` + sbVar * 0.16'f32 - `ewS` * 0.08'f32, 0.12'f32, 0.94'f32)
+      let sc = asScalar(kwOr(tArgs, "scale", newLit(85.0'f32)))
+      let dp = asScalar(kwOr(tArgs, "depth", newLit(0.00055'f32)))
+      let stRaw = kwOr(tArgs, "strength", newLit(0.65'f32))
+      checkUnitBound("strength", stRaw)
+      let st = asScalar(stRaw)
+      let grName = tag & "sbGrit"; let scName = tag & "sbScore"; let varName = tag & "sbVar"
+      let sbGr = ident(grName); let sbSc = ident(scName); let sbVar = ident(varName)
+      fieldStmts.addLet(grName, shiftedDyn("noise", sc, sc, sc, salt))
+      fieldStmts.addLet(scName, shiftedDyn("fbm2", quote do: `sc` * 0.18'f32, quote do: `sc` * 1.35'f32, quote do: `sc` * 0.24'f32, salt + 31'u32))
+      reliefTerms.add quote do: (`sbGr` * 0.55'f32 + `sbSc` * 0.45'f32) * `dp` * `st`
+      surfStmts.addLet(varName, quote do: (`sbGr` * 0.5'f32 + 0.5'f32) * `st`)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `sbVar` * 0.16'f32 - `ewS` * 0.08'f32, 0.12'f32, 0.94'f32))
     else:
       error("Unknown tooling primitive `" & tk & "`", tc)
 
@@ -643,189 +815,206 @@ macro craftMaterial*(head: untyped, body: untyped): untyped =
     let pk = pc[0].strVal
     let pArgs = extractKwArgs(pc)
     let salt = uint32(idx * 73 + 211)
+    let tag = "cm_p" & $idx & "_"
     case pk
     of "verdigris":
       validateAllowedKws(pk, pArgs, ["color", "strength", "age"], pc)
-      let colN = kwOr(pArgs, "color", quote do: vec3(0.085'f32, 0.31'f32, 0.24'f32))
-      let stN = kwOr(pArgs, "strength", newLit(0.74'f32))
-      let ageN = kwOr(pArgs, "age", newLit(0.84'f32))
-      checkUnitBound("strength", stN); checkUnitBound("age", ageN)
-      surfStmts.add quote do:
-        let vDrip = smoothstep(0.42'f32, 0.86'f32,
-          fbm3(vec3(`wS`[0] * 6.5'f32, `wS`[1] * 1.1'f32, `wS`[2] * 6.5'f32), 3, seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32)
-        let vBlotch = fbm3(`wS` * 8.5'f32, 3, seed = uint32(`seedNode`) + `salt` + 19'u32) * 0.5'f32 + 0.5'f32
-        let vMask = saturate((`crS` * 0.92'f32 + `ctS` * 0.62'f32 + `upS` * 0.22'f32 * vBlotch + vDrip * 0.26'f32) *
-                             float32(`stN`) * (0.40'f32 + 0.55'f32 * float32(`ageN`)) - `ewS` * 0.72'f32)
-        let vAmt = smoothstep(0.32'f32, 0.84'f32, vMask)
-        `iAlbedo` = lerp(`iAlbedo`, `colN` * (0.76'f32 + 0.36'f32 * vBlotch), vAmt * 0.88'f32)
-        `iMetal` = clamp(lerp(`iMetal`, 0.06'f32, vAmt), 0.04'f32, 0.96'f32)
-        `iRough` = clamp(lerp(`iRough`, 0.88'f32, vAmt), 0.10'f32, 0.95'f32)
-        `iCoat` = clamp(`iCoat` * (1.0'f32 - vAmt * 0.85'f32), 0.0'f32, 0.95'f32)
+      let colRgb = splitVec3(kwOr(pArgs, "color", quote do: vec3(0.085'f32, 0.31'f32, 0.24'f32)))
+      let stRaw = kwOr(pArgs, "strength", newLit(0.74'f32))
+      let ageRaw = kwOr(pArgs, "age", newLit(0.84'f32))
+      checkUnitBound("strength", stRaw); checkUnitBound("age", ageRaw)
+      let stN = asScalar(stRaw); let ageN = asScalar(ageRaw)
+      let vDripN = shifted("fbm2", 6.5'f32, 1.1'f32, 6.5'f32, salt)
+      let vBlotchN = shifted("fbm2", 8.5'f32, 8.5'f32, 8.5'f32, salt + 19'u32)
+      let drip = ident(tag & "vDrip"); let blotch = ident(tag & "vBlotch")
+      let mask = ident(tag & "vMask"); let amt = ident(tag & "vAmt"); let tone = ident(tag & "vTone")
+      surfStmts.addLet(tag & "vDrip", quote do: smoothstep(0.42'f32, 0.86'f32, `vDripN` * 0.5'f32 + 0.5'f32))
+      surfStmts.addLet(tag & "vBlotch", quote do: `vBlotchN` * 0.5'f32 + 0.5'f32)
+      surfStmts.addLet(tag & "vMask", quote do: saturate((`crS` * 0.92'f32 + `ctS` * 0.62'f32 + `upS` * 0.22'f32 * `blotch` + `drip` * 0.26'f32) * `stN` * (0.40'f32 + 0.55'f32 * `ageN`) - `ewS` * 0.72'f32))
+      surfStmts.addLet(tag & "vAmt", quote do: smoothstep(0.32'f32, 0.84'f32, `mask`))
+      surfStmts.addLet(tag & "vTone", quote do: 0.76'f32 + 0.36'f32 * `blotch`)
+      let (cr, cg, cb) = (colRgb[0], colRgb[1], colRgb[2])
+      surfStmts.addMixRgb(quote do: `cr` * `tone`, quote do: `cg` * `tone`, quote do: `cb` * `tone`, quote do: `amt` * 0.88'f32)
+      surfStmts.addAsgn("metal", quote do: clamp(mix(metal, 0.06'f32, `amt`), 0.04'f32, 0.96'f32))
+      surfStmts.addAsgn("roughness", quote do: clamp(mix(roughness, 0.88'f32, `amt`), 0.10'f32, 0.95'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `amt` * 0.85'f32), 0.0'f32, 0.95'f32))
 
     of "cupriteTarnish":
       validateAllowedKws(pk, pArgs, ["color", "strength"], pc)
-      let colN = kwOr(pArgs, "color", quote do: vec3(0.28'f32, 0.11'f32, 0.095'f32))
-      let stN = kwOr(pArgs, "strength", newLit(0.68'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        let cTarn = saturate((`crS` * 0.82'f32 + `ctS` * 0.76'f32) * float32(`stN`))
-        `iAlbedo` = lerp(`iAlbedo`, `colN`, cTarn * 0.68'f32)
-        `iRough` = clamp(`iRough` + cTarn * 0.32'f32, 0.10'f32, 0.92'f32)
+      let colRgb = splitVec3(kwOr(pArgs, "color", quote do: vec3(0.28'f32, 0.11'f32, 0.095'f32)))
+      let stRaw = kwOr(pArgs, "strength", newLit(0.68'f32))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let cTarn = ident(tag & "cTarn")
+      surfStmts.addLet(tag & "cTarn", quote do: saturate((`crS` * 0.82'f32 + `ctS` * 0.76'f32) * `stN`))
+      surfStmts.addMixRgb(colRgb[0], colRgb[1], colRgb[2], quote do: `cTarn` * 0.68'f32)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `cTarn` * 0.32'f32, 0.10'f32, 0.92'f32))
 
     of "sulfurSoot":
       validateAllowedKws(pk, pArgs, ["strength"], pc)
-      let stN = kwOr(pArgs, "strength", newLit(0.75'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        let sDrip = smoothstep(0.46'f32, 0.86'f32,
-          fbm3(vec3(`wS`[0] * 3.8'f32, `wS`[1] * 0.42'f32, `wS`[2] * 3.8'f32), 3, seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32)
-        let sMask = saturate((`dnS` * 0.54'f32 + `crS` * 0.80'f32 + `ctS` * 0.72'f32 + sDrip * 0.28'f32) * float32(`stN`))
-        let sAmt = clamp(pow(sMask, 1.15'f32) * 0.82'f32, 0.0'f32, 0.86'f32)
-        `iAlbedo` = lerp(`iAlbedo`, vec3(0.06'f32, 0.056'f32, 0.052'f32), sAmt)
-        `iRough` = clamp(`iRough` + sAmt * 0.34'f32, 0.10'f32, 0.98'f32)
-        `iCoat` = clamp(`iCoat` * (1.0'f32 - sAmt * 0.78'f32), 0.0'f32, 0.95'f32)
+      let stRaw = kwOr(pArgs, "strength", newLit(0.75'f32))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let sDripN = shifted("fbm2", 3.8'f32, 0.42'f32, 3.8'f32, salt)
+      let sDrip = ident(tag & "sDrip"); let sMask = ident(tag & "sMask"); let sAmt = ident(tag & "sAmt")
+      surfStmts.addLet(tag & "sDrip", quote do: smoothstep(0.46'f32, 0.86'f32, `sDripN` * 0.5'f32 + 0.5'f32))
+      surfStmts.addLet(tag & "sMask", quote do: saturate((`dnS` * 0.54'f32 + `crS` * 0.80'f32 + `ctS` * 0.72'f32 + `sDrip` * 0.28'f32) * `stN`))
+      surfStmts.addLet(tag & "sAmt", quote do: clamp(pow(`sMask`, 1.15'f32) * 0.82'f32, 0.0'f32, 0.86'f32))
+      surfStmts.addMixRgb(newLit(0.06'f32), newLit(0.056'f32), newLit(0.052'f32), sAmt)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `sAmt` * 0.34'f32, 0.10'f32, 0.98'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `sAmt` * 0.78'f32), 0.0'f32, 0.95'f32))
 
     of "lichenMoss":
       validateAllowedKws(pk, pArgs, ["color", "strength"], pc)
-      let colN = kwOr(pArgs, "color", quote do: vec3(0.14'f32, 0.21'f32, 0.095'f32))
-      let stN = kwOr(pArgs, "strength", newLit(0.58'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        block:
-          let mPatch = fbm3(`wS` * 7.5'f32 + vec3(1.7'f32, 0.0'f32, -2.3'f32), 3, seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32
-          let mHost = saturate(`upS` * 0.85'f32 + `crS` * 0.90'f32 + `ctS` * 0.70'f32)
-          let mAmt = smoothstep(0.38'f32, 0.74'f32, mPatch * 0.85'f32 + mHost * 0.55'f32) * mHost * float32(`stN`)
-          `iAlbedo` = lerp(`iAlbedo`, `colN` * (0.72'f32 + 0.45'f32 * mPatch), mAmt)
-          `iRough` = clamp(lerp(`iRough`, 0.95'f32, mAmt), 0.10'f32, 0.98'f32)
-          `iCoat` = clamp(`iCoat` * (1.0'f32 - mAmt * 0.94'f32), 0.0'f32, 0.95'f32)
-          `iMetal` = clamp(`iMetal` * (1.0'f32 - mAmt * 0.94'f32), 0.0'f32, 0.96'f32)
+      let colRgb = splitVec3(kwOr(pArgs, "color", quote do: vec3(0.14'f32, 0.21'f32, 0.095'f32)))
+      let stRaw = kwOr(pArgs, "strength", newLit(0.58'f32))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let mPatchN = shifted("fbm2", 7.5'f32, 7.5'f32, 7.5'f32, salt)
+      let mPatch = ident(tag & "mPatch"); let mHost = ident(tag & "mHost"); let mAmt = ident(tag & "mAmt"); let mTone = ident(tag & "mTone")
+      surfStmts.addLet(tag & "mPatch", quote do: `mPatchN` * 0.5'f32 + 0.5'f32)
+      surfStmts.addLet(tag & "mHost", quote do: saturate(`upS` * 0.85'f32 + `crS` * 0.90'f32 + `ctS` * 0.70'f32))
+      surfStmts.addLet(tag & "mAmt", quote do: smoothstep(0.38'f32, 0.74'f32, `mPatch` * 0.85'f32 + `mHost` * 0.55'f32) * `mHost` * `stN`)
+      surfStmts.addLet(tag & "mTone", quote do: 0.72'f32 + 0.45'f32 * `mPatch`)
+      let (cr, cg, cb) = (colRgb[0], colRgb[1], colRgb[2])
+      surfStmts.addMixRgb(quote do: `cr` * `mTone`, quote do: `cg` * `mTone`, quote do: `cb` * `mTone`, mAmt)
+      surfStmts.addAsgn("roughness", quote do: clamp(mix(roughness, 0.95'f32, `mAmt`), 0.10'f32, 0.98'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `mAmt` * 0.94'f32), 0.0'f32, 0.95'f32))
+      surfStmts.addAsgn("metal", quote do: clamp(metal * (1.0'f32 - `mAmt` * 0.94'f32), 0.0'f32, 0.96'f32))
 
     of "glazeBreak":
       validateAllowedKws(pk, pArgs, ["glaze", "highlight", "breakEdge"], pc)
-      let glN = kwOr(pArgs, "glaze", quote do: vec3(0.016'f32, 0.145'f32, 0.105'f32))
-      let hiN = kwOr(pArgs, "highlight", quote do: vec3(0.045'f32, 0.24'f32, 0.17'f32))
-      let brN = kwOr(pArgs, "breakEdge", newLit(0.80'f32))
-      checkUnitBound("breakEdge", brN)
-      surfStmts.add quote do:
-        let gWave = fbm3(`wS` * 14.0'f32, 2, seed = uint32(`seedNode`) + `salt`)
-        let rawSubMask = smoothstep(0.36'f32, 0.82'f32, `ewS` * (0.72'f32 + 0.45'f32 * float32(`brN`)) + gWave * 0.12'f32)
-        let poolThick = saturate(`crS` * 0.85'f32 + `ctS` * 0.72'f32)
-        let midGlaze = lerp(`glN`, `hiN`, 0.25'f32 + 0.35'f32 * (gWave * 0.5'f32 + 0.5'f32))
-        let glazeCol = lerp(midGlaze, `glN` * 0.28'f32, poolThick * 0.82'f32)
-        let glazeCov = 1.0'f32 - rawSubMask * 0.90'f32
-        `iAlbedo` = lerp(`iAlbedo`, glazeCol, glazeCov)
-        `iRough` = clamp(lerp(`iRough`, 0.11'f32, glazeCov), 0.07'f32, 0.94'f32)
-        `iCoat` = clamp(lerp(`iCoat`, 0.95'f32, glazeCov), 0.04'f32, 0.96'f32)
-        `iCoatRough` = clamp(lerp(0.34'f32, 0.045'f32, glazeCov), 0.03'f32, 0.45'f32)
-        `iMetal` = clamp(`iMetal` * (1.0'f32 - glazeCov * 0.95'f32), 0.0'f32, 0.96'f32)
+      let glRgb = splitVec3(kwOr(pArgs, "glaze", quote do: vec3(0.016'f32, 0.145'f32, 0.105'f32)))
+      let hiRgb = splitVec3(kwOr(pArgs, "highlight", quote do: vec3(0.045'f32, 0.24'f32, 0.17'f32)))
+      let brRaw = kwOr(pArgs, "breakEdge", newLit(0.80'f32))
+      checkUnitBound("breakEdge", brRaw)
+      let brN = asScalar(brRaw)
+      let gWave = ident(tag & "gWave"); let rawSub = ident(tag & "rawSub")
+      let poolT = ident(tag & "poolThick"); let midT = ident(tag & "midT"); let cov = ident(tag & "glazeCov")
+      surfStmts.addLet(tag & "gWave", shifted("fbm2", 14.0'f32, 14.0'f32, 14.0'f32, salt))
+      surfStmts.addLet(tag & "rawSub", quote do: smoothstep(0.36'f32, 0.82'f32, `ewS` * (0.72'f32 + 0.45'f32 * `brN`) + `gWave` * 0.12'f32))
+      surfStmts.addLet(tag & "poolThick", quote do: saturate(`crS` * 0.85'f32 + `ctS` * 0.72'f32))
+      surfStmts.addLet(tag & "midT", quote do: 0.25'f32 + 0.35'f32 * (`gWave` * 0.5'f32 + 0.5'f32))
+      surfStmts.addLet(tag & "glazeCov", quote do: 1.0'f32 - `rawSub` * 0.90'f32)
+      let (gr, gg, gb) = (glRgb[0], glRgb[1], glRgb[2])
+      let (hr, hg, hb) = (hiRgb[0], hiRgb[1], hiRgb[2])
+      surfStmts.addMixRgb(
+        quote do: mix(mix(`gr`, `hr`, `midT`), `gr` * 0.28'f32, `poolT` * 0.82'f32),
+        quote do: mix(mix(`gg`, `hg`, `midT`), `gg` * 0.28'f32, `poolT` * 0.82'f32),
+        quote do: mix(mix(`gb`, `hb`, `midT`), `gb` * 0.28'f32, `poolT` * 0.82'f32),
+        cov,
+      )
+      surfStmts.addAsgn("roughness", quote do: clamp(mix(roughness, 0.11'f32, `cov`), 0.07'f32, 0.94'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(mix(coat, 0.95'f32, `cov`), 0.04'f32, 0.96'f32))
+      surfStmts.addAsgn("coatRoughness", quote do: clamp(mix(0.34'f32, 0.045'f32, `cov`), 0.03'f32, 0.45'f32))
+      surfStmts.addAsgn("metal", quote do: clamp(metal * (1.0'f32 - `cov` * 0.95'f32), 0.0'f32, 0.96'f32))
 
     of "boleWear":
       validateAllowedKws(pk, pArgs, ["bole", "strength"], pc)
-      let boN = kwOr(pArgs, "bole", quote do: vec3(0.32'f32, 0.11'f32, 0.06'f32))
-      let stN = kwOr(pArgs, "strength", newLit(0.45'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        let bRub = fbm3(`wS` * 18.0'f32, 2, seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32
-        let bMask = smoothstep(0.62'f32, 0.94'f32, `ewS` * (0.75'f32 + 0.35'f32 * bRub)) * float32(`stN`)
-        `iAlbedo` = lerp(`iAlbedo`, `boN`, bMask)
-        `iMetal` = clamp(`iMetal` * (1.0'f32 - bMask * 0.85'f32), 0.0'f32, 0.96'f32)
-        `iRough` = clamp(lerp(`iRough`, 0.72'f32, bMask), 0.10'f32, 0.92'f32)
+      let boRgb = splitVec3(kwOr(pArgs, "bole", quote do: vec3(0.32'f32, 0.11'f32, 0.06'f32)))
+      let stRaw = kwOr(pArgs, "strength", newLit(0.45'f32))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let bRubN = shifted("fbm2", 18.0'f32, 18.0'f32, 18.0'f32, salt)
+      let bRub = ident(tag & "bRub"); let bMask = ident(tag & "bMask")
+      surfStmts.addLet(tag & "bRub", quote do: `bRubN` * 0.5'f32 + 0.5'f32)
+      surfStmts.addLet(tag & "bMask", quote do: smoothstep(0.62'f32, 0.94'f32, `ewS` * (0.75'f32 + 0.35'f32 * `bRub`)) * `stN`)
+      surfStmts.addMixRgb(boRgb[0], boRgb[1], boRgb[2], bMask)
+      surfStmts.addAsgn("metal", quote do: clamp(metal * (1.0'f32 - `bMask` * 0.85'f32), 0.0'f32, 0.96'f32))
+      surfStmts.addAsgn("roughness", quote do: clamp(mix(roughness, 0.72'f32, `bMask`), 0.10'f32, 0.92'f32))
 
     of "beeswaxCrevice":
       validateAllowedKws(pk, pArgs, ["strength", "highlight"], pc)
-      let stN = kwOr(pArgs, "strength", newLit(0.74'f32))
-      let hiN = kwOr(pArgs, "highlight", quote do: vec3(0.24'f32, 0.11'f32, 0.042'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        `iAlbedo` = lerp(`iAlbedo`, `hiN`, `ewS` * 0.44'f32)
-        let wax = saturate(`crS` * 0.82'f32 + `ctS` * 0.76'f32) * float32(`stN`)
-        `iAlbedo` = `iAlbedo` * (1.0'f32 - wax * 0.74'f32)
-        `iRough` = clamp(`iRough` + wax * 0.36'f32 - `ewS` * 0.07'f32, 0.14'f32, 0.84'f32)
-        `iCoat` = clamp(`iCoat` * (1.0'f32 - wax * 0.75'f32), 0.04'f32, 0.80'f32)
+      let stRaw = kwOr(pArgs, "strength", newLit(0.74'f32))
+      let hiRgb = splitVec3(kwOr(pArgs, "highlight", quote do: vec3(0.24'f32, 0.11'f32, 0.042'f32)))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let wax = ident(tag & "wax")
+      surfStmts.addMixRgb(hiRgb[0], hiRgb[1], hiRgb[2], quote do: `ewS` * 0.44'f32)
+      surfStmts.addLet(tag & "wax", quote do: saturate(`crS` * 0.82'f32 + `ctS` * 0.76'f32) * `stN`)
+      surfStmts.addScaleRgb(quote do: 1.0'f32 - `wax` * 0.74'f32)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `wax` * 0.36'f32 - `ewS` * 0.07'f32, 0.14'f32, 0.84'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `wax` * 0.75'f32), 0.04'f32, 0.80'f32))
 
     of "pullupCrease":
       validateAllowedKws(pk, pArgs, ["dark", "strength"], pc)
-      let dkN = kwOr(pArgs, "dark", quote do: vec3(0.018'f32, 0.005'f32, 0.004'f32))
-      let stN = kwOr(pArgs, "strength", newLit(0.82'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        let fold = saturate(`crS` * 0.85'f32 + `ctS` * 0.80'f32) * float32(`stN`)
-        `iAlbedo` = lerp(`iAlbedo`, `dkN`, fold)
-        `iRough` = clamp(`iRough` + fold * 0.42'f32, 0.14'f32, 0.86'f32)
-        `iCoat` = clamp(`iCoat` * (1.0'f32 - fold * 0.78'f32), 0.04'f32, 0.48'f32)
+      let dkRgb = splitVec3(kwOr(pArgs, "dark", quote do: vec3(0.018'f32, 0.005'f32, 0.004'f32)))
+      let stRaw = kwOr(pArgs, "strength", newLit(0.82'f32))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let fold = ident(tag & "fold")
+      surfStmts.addLet(tag & "fold", quote do: saturate(`crS` * 0.85'f32 + `ctS` * 0.80'f32) * `stN`)
+      surfStmts.addMixRgb(dkRgb[0], dkRgb[1], dkRgb[2], fold)
+      surfStmts.addAsgn("roughness", quote do: clamp(roughness + `fold` * 0.42'f32, 0.14'f32, 0.86'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `fold` * 0.78'f32), 0.04'f32, 0.48'f32))
 
     of "sandDust":
       validateAllowedKws(pk, pArgs, ["color", "strength"], pc)
-      let colN = kwOr(pArgs, "color", quote do: vec3(0.64'f32, 0.42'f32, 0.22'f32))
-      let stN = kwOr(pArgs, "strength", newLit(0.72'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        block:
-          let dCloud = fbm3(`wS` * 16.0'f32, 3, seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32
-          let dTrap = saturate(`crS` * 0.92'f32 + `ctS` * 0.86'f32 + `upS` * 0.36'f32 * dCloud - `ewS` * 0.65'f32)
-          let dAmt = smoothstep(0.24'f32, 0.82'f32, dTrap) * float32(`stN`)
-          `iAlbedo` = lerp(`iAlbedo`, `colN` * (0.82'f32 + 0.30'f32 * dCloud), dAmt * 0.86'f32)
-          `iMetal` = clamp(`iMetal` * (1.0'f32 - dAmt * 0.92'f32), 0.0'f32, 0.96'f32)
-          `iRough` = clamp(lerp(`iRough`, 0.92'f32, dAmt), 0.10'f32, 0.96'f32)
-          `iCoat` = clamp(`iCoat` * (1.0'f32 - dAmt * 0.88'f32), 0.0'f32, 0.95'f32)
+      let colRgb = splitVec3(kwOr(pArgs, "color", quote do: vec3(0.64'f32, 0.42'f32, 0.22'f32)))
+      let stRaw = kwOr(pArgs, "strength", newLit(0.72'f32))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let dCloudN = shifted("fbm2", 16.0'f32, 16.0'f32, 16.0'f32, salt)
+      let dCloud = ident(tag & "dCloud"); let dTrap = ident(tag & "dTrap")
+      let dAmt = ident(tag & "dAmt"); let dTone = ident(tag & "dTone")
+      surfStmts.addLet(tag & "dCloud", quote do: `dCloudN` * 0.5'f32 + 0.5'f32)
+      surfStmts.addLet(tag & "dTrap", quote do: saturate(`crS` * 0.92'f32 + `ctS` * 0.86'f32 + `upS` * 0.36'f32 * `dCloud` - `ewS` * 0.65'f32))
+      surfStmts.addLet(tag & "dAmt", quote do: smoothstep(0.24'f32, 0.82'f32, `dTrap`) * `stN`)
+      surfStmts.addLet(tag & "dTone", quote do: 0.82'f32 + 0.30'f32 * `dCloud`)
+      let (cr, cg, cb) = (colRgb[0], colRgb[1], colRgb[2])
+      surfStmts.addMixRgb(quote do: `cr` * `dTone`, quote do: `cg` * `dTone`, quote do: `cb` * `dTone`, quote do: `dAmt` * 0.86'f32)
+      surfStmts.addAsgn("metal", quote do: clamp(metal * (1.0'f32 - `dAmt` * 0.92'f32), 0.0'f32, 0.96'f32))
+      surfStmts.addAsgn("roughness", quote do: clamp(mix(roughness, 0.92'f32, `dAmt`), 0.10'f32, 0.96'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `dAmt` * 0.88'f32), 0.0'f32, 0.95'f32))
 
     of "ironRust":
       validateAllowedKws(pk, pArgs, ["color", "strength"], pc)
-      let colN = kwOr(pArgs, "color", quote do: vec3(0.24'f32, 0.082'f32, 0.032'f32))
-      let stN = kwOr(pArgs, "strength", newLit(0.62'f32))
-      checkUnitBound("strength", stN)
-      surfStmts.add quote do:
-        block:
-          let rPatch = fbm3(`wS` * 14.0'f32, 3, seed = uint32(`seedNode`) + `salt`) * 0.5'f32 + 0.5'f32
-          let rFlake = fbm3(`wS` * 36.0'f32, 2, seed = uint32(`seedNode`) + `salt` + 41'u32) * 0.5'f32 + 0.5'f32
-          let rMask = saturate((`crS` * 0.80'f32 + `ctS` * 0.72'f32 + rPatch * 0.55'f32 - `ewS` * 0.42'f32) * float32(`stN`))
-          let rAmt = smoothstep(0.30'f32, 0.78'f32, rMask)
-          let rustTint = lerp(`colN`, vec3(0.36'f32, 0.135'f32, 0.042'f32), rFlake * 0.65'f32)
-          `iAlbedo` = lerp(`iAlbedo`, rustTint, rAmt * 0.88'f32)
-          `iMetal` = clamp(lerp(`iMetal`, 0.08'f32, rAmt), 0.04'f32, 0.96'f32)
-          `iRough` = clamp(lerp(`iRough`, 0.93'f32, rAmt), 0.12'f32, 0.97'f32)
-          `iCoat` = clamp(`iCoat` * (1.0'f32 - rAmt * 0.90'f32), 0.0'f32, 0.95'f32)
+      let colRgb = splitVec3(kwOr(pArgs, "color", quote do: vec3(0.24'f32, 0.082'f32, 0.032'f32)))
+      let stRaw = kwOr(pArgs, "strength", newLit(0.62'f32))
+      checkUnitBound("strength", stRaw)
+      let stN = asScalar(stRaw)
+      let rPatchN = shifted("fbm2", 14.0'f32, 14.0'f32, 14.0'f32, salt)
+      let rFlakeN = shifted("fbm2", 36.0'f32, 36.0'f32, 36.0'f32, salt + 41'u32)
+      let rPatch = ident(tag & "rPatch"); let rFlake = ident(tag & "rFlake")
+      let rMask = ident(tag & "rMask"); let rAmt = ident(tag & "rAmt"); let rFlkT = ident(tag & "rFlkT")
+      surfStmts.addLet(tag & "rPatch", quote do: `rPatchN` * 0.5'f32 + 0.5'f32)
+      surfStmts.addLet(tag & "rFlake", quote do: `rFlakeN` * 0.5'f32 + 0.5'f32)
+      surfStmts.addLet(tag & "rMask", quote do: saturate((`crS` * 0.80'f32 + `ctS` * 0.72'f32 + `rPatch` * 0.55'f32 - `ewS` * 0.42'f32) * `stN`))
+      surfStmts.addLet(tag & "rAmt", quote do: smoothstep(0.30'f32, 0.78'f32, `rMask`))
+      surfStmts.addLet(tag & "rFlkT", quote do: `rFlake` * 0.65'f32)
+      let (cr, cg, cb) = (colRgb[0], colRgb[1], colRgb[2])
+      surfStmts.addMixRgb(
+        quote do: mix(`cr`, 0.36'f32, `rFlkT`),
+        quote do: mix(`cg`, 0.135'f32, `rFlkT`),
+        quote do: mix(`cb`, 0.042'f32, `rFlkT`),
+        quote do: `rAmt` * 0.88'f32,
+      )
+      surfStmts.addAsgn("metal", quote do: clamp(mix(metal, 0.08'f32, `rAmt`), 0.04'f32, 0.96'f32))
+      surfStmts.addAsgn("roughness", quote do: clamp(mix(roughness, 0.93'f32, `rAmt`), 0.12'f32, 0.97'f32))
+      surfStmts.addAsgn("coat", quote do: clamp(coat * (1.0'f32 - `rAmt` * 0.90'f32), 0.0'f32, 0.95'f32))
     else:
       error("Unknown patina primitive `" & pk & "`", pc)
 
-  # Combine all additive relief height terms cleanly
+  # Assemble final `material` block backed by `paired:` (`dualSurface`) for CPU + GPU parity!
   var matBody = newStmtList()
   if isStationary:
     matBody.add ident("stationary")
   var flatBase = newStmtList()
   for ch in baseBlock:
-    if ch.kind == nnkStmtList:
-      for s in ch:
-        if s.kind == nnkAsgn:
-          flatBase.add newTree(nnkAsgn, ident(s[0].strVal), s[1])
-        else:
-          flatBase.add s
-    elif ch.kind == nnkAsgn:
+    if ch.kind == nnkAsgn:
       flatBase.add newTree(nnkAsgn, ident(ch[0].strVal), ch[1])
     else:
       flatBase.add ch
-  var flatField = newStmtList()
-  for ch in fieldStmts:
-    if ch.kind == nnkStmtList:
-      for s in ch: flatField.add s
-    else:
-      flatField.add ch
-  var flatSurf = newStmtList()
-  for ch in surfStmts:
-    if ch.kind == nnkStmtList:
-      for s in ch: flatSurf.add s
-    else:
-      flatSurf.add ch
-  matBody.add newTree(nnkCall, ident("base"), flatBase)
-  matBody.add newTree(nnkCall, ident("field"), flatField)
+  var pairedStmts = newStmtList()
+  addFlatStmts(pairedStmts, fieldStmts)
   if reliefTerms.len > 0:
     var sumExpr = reliefTerms[0]
     for i in 1..<reliefTerms.len:
       sumExpr = infix(sumExpr, "+", reliefTerms[i])
-    matBody.add quote do:
-      relief(eps = `reliefEps`):
-        `sumExpr`
-  matBody.add newTree(nnkCall, ident("surface"), flatSurf)
+    pairedStmts.addAsgn("relief", sumExpr)
+  addFlatStmts(pairedStmts, surfStmts)
+  matBody.add newTree(nnkCall, ident("base"), flatBase)
+  matBody.add newTree(nnkCall, ident("paired"), pairedStmts)
 
   result = newTree(nnkCall, ident("material"), matHeader, matBody)
 

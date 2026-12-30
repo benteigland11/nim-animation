@@ -130,3 +130,48 @@ suite "Prepared contact queries":
       expect ValueError:discard a.firstContact(tip,limit,hit)
     expect ValueError:discard contactSurface(base,[])
     expect ValueError:discard a.firstContact(nil,0,hit)
+
+suite "Continuous surface clearance":
+  func slide(z:float32):array[3,Vertex] =
+    result=base
+    for p in result.mitems:p[2]=z
+  let plane=sweptSurface(base,base,one)
+  test "instantaneous pass at one third, including both directions":
+    let tool=sweptSurface(slide(-1),slide(2),one)
+    var hit:SweepHit
+    check sweepContact(tool,plane,1e-7,hit)
+    check abs(hit.sample-1.0/3)<1e-6
+    check hit.pair.faceA==0 and hit.pair.faceB==0
+    check sweepContact(plane,tool,0,hit)
+    check not hit.witnessed and hit.first<=1.0/3 and hit.last>=1.0/3
+    check not sweepContact(tool,plane,0,hit,first=0.34)
+    check not sweepContact(tool,plane,0,hit,last=0.33)
+    check sweepContact(tool,plane,0,hit,maxDepth=0) and not hit.witnessed
+  test "matching motion, coplanar slide and grazing end stop":
+    var hit:SweepHit
+    let moving=sweptSurface(slide(-2),slide(2),one)
+    let other=sweptSurface(slide(-1),slide(3),one)
+    check not sweepContact(moving,other,0.99,hit)
+    check sweepContact(moving,other,1,hit) and hit.witnessed
+    let stop=sweptSurface(slide(1),base,one)
+    check sweepContact(stop,plane,0,hit,first=1,last=1) and hit.witnessed
+    var a,b=base
+    for p in a.mitems:p[0]-=7
+    for p in b.mitems:p[0]+=7
+    check sweepContact(sweptSurface(a,b,one),plane,0,hit) and hit.witnessed
+    expect ValueError: discard sweepContact(plane,plane,0,hit,first=0.6,last=0.5)
+    expect ValueError: discard sweptSurface(base,base[0..1],one)
+
+  test "swept hierarchy finds a single moving face among stationary leaves":
+    var a,b:seq[Vertex]
+    var faces:seq[array[3,int32]]
+    for i in 0..11:
+      let k=i.int32*3
+      faces.add [k,k+1,k+2]
+      for p in slide(1+i.float32):
+        a.add p
+        b.add (if i==7:[p[0],p[1],-2'f32] else:p)
+    var hit:SweepHit
+    check sweepContact(sweptSurface(a,b,faces),plane,1e-5,hit)
+    check hit.pair.faceA==7 and abs(hit.sample-0.8)<1e-5
+    check not sweepContact(sweptSurface(a,b,faces),plane,0,hit,last=0.75)

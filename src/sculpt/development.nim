@@ -15,12 +15,6 @@ from ./actorplan import ActorProfile, actorProfile, withTemperament, Emotion, Em
 export expressiveSpeech, settledPlan, dialoguePlan, Temperament
 export ActorProfile, actorProfile, withTemperament, Emotion, EmotionCue, feeling, during
 
-func carrySpeech*(pose:ActingPose,performance:PerformanceSample,nodShare=1'f32):ActingPose =
-  ## Preserve the director's facial accents while following the same reading
-  ## for tongue, head and shoulders.
-  result=pose.carrySpeech(performance.posture,nodShare)
-  result.body.tongue=performance.speech.tongue
-
 from ./surface import material,dualSurface,withSurface
 export material,dualSurface,withSurface
 import ./render_device

@@ -1207,7 +1207,7 @@ const
     ),
     ApiPrimitiveDoc(
       name: "field / lower / dispatch / packScene",
-      module: "src/kernel/api.nim, src/emitter/api.nim, src/device/api.nim, src/layout/api.nim",
+      module: "src/kernel/api.nim, src/emitter/api.nim, src/layout/api.nim",
       signature: "field(id, expr): Kernel | lower(k): Report[Shader] | dispatch(s, samples): Report[seq[Jet]]",
       coordinateSpace: "Scalar field R^4 (x, y, z, t) -> value + 4 partials (dx, dy, dz, dt)",
       units: "metres (x,y,z), seconds (t), IEEE float32 (GPU std430/std140)",
@@ -1215,7 +1215,7 @@ const
       allowedDomain: "x, y, z, t, finite float32 literals, +, -, *, unary -; <= 4,096 ops; <= 1 MiB GLSL",
       complexity: "O(ops) per sample (forward-mode AD)",
       bounds: "abs(err) <= 2e-5 + 3e-6*|ref|; zero GL leaks verified",
-      dependencies: "OpenGL 4.3+ / EGL only in -d:animWithGl full build",
+      dependencies: "CPU field evaluation and GLSL text lowering; the OpenGL dispatch path was removed",
       editableParameters: "scalar expression tree, input Vec4 samples",
       diagnosticCodes: @["KERN001", "KERN002", "LAYOUT001", "GL001", "NUM001", "CAP001"],
       validExample: "let d = field(\"disk\", x * x + y * y - 1.0'f32)",

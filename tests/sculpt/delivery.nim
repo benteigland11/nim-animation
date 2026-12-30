@@ -1,5 +1,5 @@
 ## Same input times for raw and coarticulated versions. All times are samples.
-import sculpt/subtext
+import sculpt/[subtext,actorplan]
 import ../../examples/performance/[direction,budget]
 
 template rejected(op:untyped) =
@@ -74,6 +74,9 @@ block interaction:
     for actor in Role:
       let body=actors[actor].pose.body
       body.face.validate()
-      doAssert body.response.voicing==s.deliveryAt(actor,int(t)).voice
+      # The staged actor measures PCM directly. The score's reference RMS
+      # was rounded to five decimals before the stem was saved as PCM16.
+      doAssert body.response.voicing==playersPlan[actor].playAt(int(t)).speech.voice
+      doAssert abs(body.response.voicing-s.deliveryAt(actor,int(t)).voice)<0.0002
   doAssert blocking(Tick(mid))[professor].pose==original[professor].pose
   echo "PASS overlap, suppressed answer, 360 reverse seeks and vocal drive"

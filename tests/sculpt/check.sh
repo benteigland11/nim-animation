@@ -23,6 +23,7 @@ export TMPDIR="$(resolve_tmpdir)"
 run_catalog() {
   ./sculpt check --nim
   python3 -B -m unittest discover -s tests -p test_sculpt_finder.py
+  python3 -B -m unittest discover -s tests/sculpt -p test_harness_links.py -v
   python3 -B -m unittest discover -s cg/universal_bm25_rank_python/tests
 }
 
@@ -32,7 +33,7 @@ format_ms() {
 }
 
 case ${1:-all} in
-  all) suites=(dynamics face_sphere folds run backplate cinematic optical_print finalrender production stability direction transport bridge replay story screenplay filmmaking feature camerawork surface wake power anatomy portrait eyewear vault optics outskirts lighting portlight stride walk_suit human_compiler skeletal_dynamics recovery inertia regain dynamic_walk stride_posture arm_motion upper_arm girdle unified_human body_first last_light route_pickup stage_office stage_mug stage_pass round_past step_response body_acting stage_loads stage_cast handling_move set_marks planted round_dance gait leg_tissue records acting expressions ocular eye_light epidermis lids follicles salon hair_rest audition casting casting_call facialfit facialtissue cheeks coupling feedback complexion skinfinish dermis creases subtext delivery diction dual_surface render_device dental-identity speechmotion prosody actorplan sightlines ensemble followthrough reflex screen_cues embodiment laughter tailoring costume fit_profiles outfits separates seasons fitted_cast shaping daywear bodices fold_response shirt_layers sleeve_layers field_collar collars necks neckwear shoulders reach_span shoulder_support torso_drape coat_contact sleeve_response finger_torque portraitcast contacts foley backlight textile alpine flight pelt ground_marks wicker bouquet grasp snatch rolling sliding_loads rigid_replay powered_hinge landinggear folding gearwork industrial impact_reaction) ;;
+  all) suites=(brawl ragdoll mocap roadwreck sparks drivebank suspension passwake resonance platesound candle candlesound voicetake dynamics face_sphere folds run backplate cinematic optical_print finalrender production stability direction transport bridge replay story screenplay filmmaking feature camerawork surface wake power anatomy portrait eyewear vault optics outskirts lighting portlight stride walk_suit human_compiler skeletal_dynamics recovery inertia regain dynamic_walk stride_posture arm_motion upper_arm girdle unified_human body_first last_light route_pickup stage_office stage_mug stage_pass round_past step_response body_acting stage_loads stage_cast handling_move set_marks planted round_dance gait leg_tissue records acting expressions ocular eye_light epidermis lids follicles salon hair_rest audition casting casting_call facialfit facialtissue cheeks coupling feedback complexion skinfinish dermis creases subtext delivery diction speech_sync recorded_scene dual_surface render_device dental-identity speechmotion prosody actorplan sightlines ensemble followthrough reflex screen_cues embodiment laughter tailoring costume fit_profiles outfits separates seasons fitted_cast shaping daywear bodices fold_response shirt_layers sleeve_layers field_collar collars necks neckwear shoulders reach_span shoulder_support torso_drape coat_contact sleeve_response finger_torque portraitcast contacts foley backlight textile alpine flight pelt ground_marks motorist citycar wicker bouquet grasp snatch rolling sliding_loads rigid_replay powered_hinge landinggear folding gearwork industrial impact_reaction) ;;
   --catalog)
     run_catalog
     exit 0 ;;
@@ -48,7 +49,7 @@ case ${1:-all} in
     python3 -B -m unittest discover -s tests/sculpt -p test_sculpt_cli_ux.py
     t1=$(date +%s%3N)
     echo "PASS cli_ux ($(format_ms $((t1 - t0))))"
-    suites=(spectral optics_p3 living_p4 calibrate_p5 optical_print armorclearance assemblyaudit rescuedeck foley room_dsl spatial_grammar environment actionscore scene_stage prop_affordance fracture_vfx stage_affordance world_scene_bridge grounded_rig morph_plan ironclad compose class_a_surface auto_body ford_gt ux_core_ergonomics palette_ergonomics compose_unified surface_network mech_kit preflight realism facelight idle_life default_people openair natural buildings livedin story_plan momentum_choreo) ;;
+    suites=(spectral optics_p3 living_p4 calibrate_p5 optical_print armorclearance assemblyaudit rescuedeck foley room_dsl spatial_grammar environment actionscore scene_stage prop_affordance fracture_vfx stage_affordance world_scene_bridge grounded_rig morph_plan ironclad compose class_a_surface auto_body ford_gt ux_core_ergonomics palette_ergonomics compose_unified surface_network mech_kit preflight realism facelight lamp_glow many_lights saltflat dunes canyon raceway duststorm chasecam shutterblur rows stars crest_edge storm_sun standout shadow_world shapes plating chaindrive lamp_drift idle_life default_people openair natural buildings livedin story_plan momentum_choreo studio_pipeline aov_comp gpu_fallback_tier gpu_volumetrics_compile scene_cli_and_cues dual_surface_relief cavity_ao_wear hdr_optics_camera_rig aov_lpe_vectorblur world_physics_cohesion) ;;
   --gpu|--gl-only|--ray-query|--wavefront|--compact-rays|--gpu-deform)
     flags=()
     if [[ $1 == --gl-only ]]; then flags+=(-d:sculptGlOnly)
@@ -57,7 +58,7 @@ case ${1:-all} in
     if [[ $1 == --wavefront || $1 == --compact-rays ]]; then flags+=(-d:sculptWavefront); fi
     if [[ $1 == --gpu-deform ]]; then flags+=(-d:sculptGpuDeform); fi
     build=$(mktemp -d "${TMPDIR:-/tmp}/sculpt-device.XXXXXXXX")
-    for suite in dual_surface render_device eye_light epidermis; do
+    for suite in dual_surface render_device many_lights eye_light epidermis candle; do
       nim c --hints:off --threads:on -d:release -d:sculptDevelopment -d:animWithGl "${flags[@]}" --path:src \
         --nimcache:"$build/cache-$suite" -o:"$build/$suite" "tests/sculpt/$suite.nim"
       "$build/$suite" "${2:?provide a discrete GPU model}" "${@:3}"

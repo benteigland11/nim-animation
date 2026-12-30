@@ -52,6 +52,7 @@ type
     wristPitch*:array[2,float32] # bending relative to the solved forearm
     palmUp*:array[2,bool] # supinate an open-handed invitation
     greeting*:array[2,float32] # blend from relaxed fingers to an open palm
+    grasp*:array[2,float32] # blend from relaxed fingers to a closed cylindrical power grip
 
 func gait*(kind:GaitKind,posture=1'f32,arms=1'f32,steps=1'f32,rhythm=1'f32):Gait =
   ## Mix each part of a performance from neutral (0) to full (1).
@@ -1210,10 +1211,12 @@ proc walkingHands*(art:var Sculpture,site:Mount,beat:WalkBeat,frame:HandAnchors,
     hand.pinkyDist=joint(14)
     let wave=beat.greeting[i]
     if wave notin 0'f32..1'f32:raise newException(ValueError,"Invalid greeting")
+    let hold=beat.grasp[i]
+    if hold notin 0'f32..1'f32:raise newException(ValueError,"Invalid grasp")
     # Free fingers follow the palm at different rates. The closed grip
-    # above and a fully authored greeting below retain complete control.
-    if beat.wristWeight>0 and wave<1:
-      hand=beat.trailingDigits(hand,i,beat.wristWeight*(1-wave))
+    # above and a fully authored greeting/grasp below retain complete control.
+    if beat.wristWeight>0 and wave<1 and hold<1:
+      hand=beat.trailingDigits(hand,i,beat.wristWeight*(1-wave)*(1-hold))
     var wrist=beat.swingingWrist(frame,i==1)
     if wave>0:
       let relax=1-wave
@@ -1227,6 +1230,27 @@ proc walkingHands*(art:var Sculpture,site:Mount,beat:WalkBeat,frame:HandAnchors,
       hand.pinkyProx=joint(21*relax,11+4*wave)
       hand.pinkyMid=joint(30*relax)
       wrist=wrist*yaw(radians((if beat.palmUp[i]: -1.46 else:1.46)*wave))
+    if hold>0:
+      var fist=defaultHumanHandPose()
+      fist.thumbMeta=joint(34,-7,35)
+      fist.thumbProx=joint(4)
+      fist.thumbDist=joint(39)
+      fist.indexProx=joint(44,-11,-9)
+      fist.indexMid=joint(62)
+      fist.indexDist=joint(37)
+      fist.middleProx=joint(60,2,-11)
+      fist.middleMid=joint(53)
+      fist.middleDist=joint(54)
+      fist.ringProx=joint(57,9,-6)
+      fist.ringMid=joint(40)
+      fist.ringDist=joint(56)
+      fist.pinkyProx=joint(34,12,-10)
+      fist.pinkyMid=joint(42)
+      fist.pinkyDist=joint(32)
+      for _,a,b in fieldPairs(hand,fist):
+        a=joint(a.flex+(b.flex-a.flex)*hold,
+                a.spread+(b.spread-a.spread)*hold,
+                a.twist+(b.twist-a.twist)*hold)
     let model=castHand(hand,1)
     if not exposedWrist and (trouserGuard or beat.chain.hz==0):tuckWrist(model.flesh)
     else:bareWrist(model.flesh)

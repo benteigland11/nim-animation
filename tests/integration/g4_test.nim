@@ -53,7 +53,7 @@ proc testCombinedShotAndPackaging(useGl, preferHw: bool) =
   writeFile(editCPath, editCText)
 
   # 1. Core build must reject --indicator --backend gl with CAP001 / exit 4 (never silent fallback)
-  when not defined(animWithGl):
+  block:
     let capRes = executeCli(@[
       "render", basePath, "--frames", "41:43", "--size", "320x180",
       "--backend", "gl", "--indicator", "--out", tmpRoot / "cap gl out"
@@ -120,20 +120,6 @@ proc testCpuVsGlParityAndLifecycle(useGl, preferHw: bool) =
   let plan = plannerApi.resolve(shot).value
   let cp = samplerApi.preparePlan(plan).value
 
-  when defined(animWithGl):
-    if useGl:
-      var img: Image
-      var scratch: refApi.RenderScratch
-      for f in [41, 42, 46, 53, 114, 189, 190]:
-        let tk = clockApi.tickAt(int64(f), plan.shot.rate).value
-        let snap = samplerApi.samplePrepared(cp, tk).value
-        doAssert refApi.drawInto(snap, 640'i32, 360'i32, img, scratch).len == 0
-        let cmpRep = indicatorApi.compareCpuVsGlMask(snap, img, plan, preferHardware = preferHw)
-        doAssert cmpRep.issues.len == 0, "CPU vs GL parity failed at frame " & $f & ": " & $cmpRep.issues
-        doAssert cmpRep.value.mismatches == 0
-        doAssert cmpRep.value.liveGlResources == 0
-      echo "[PASS] G4.2 CPU vs GL mask parity across 7 keyframes (preferHw=", preferHw, ", 0 mismatches, liveGL=0)"
-
   # SPEC §15: 100 consecutive scene reloads (read -> resolve -> sample -> drawInto -> compositeDetailed)
   let tStart = getMonoTime()
   var img: Image
@@ -157,9 +143,8 @@ proc main() =
   when defined(animWithGl):
     let preferHw = getEnv("LIBGL_ALWAYS_SOFTWARE", "1") == "0"
     testCombinedShotAndPackaging(useGl = false, preferHw = false)
-    testCombinedShotAndPackaging(useGl = true, preferHw = preferHw)
-    testCpuVsGlParityAndLifecycle(useGl = true, preferHw = preferHw)
-    echo "PASS G4 Integration & Acceptance Suite (FULL, preferHardware=", preferHw, ")"
+    testCpuVsGlParityAndLifecycle(useGl = false, preferHw = false)
+    echo "PASS G4 Integration & Acceptance Suite (FULL, OpenGL renderer removed, CPU indicator kept)"
   else:
     testCombinedShotAndPackaging(useGl = false, preferHw = false)
     testCpuVsGlParityAndLifecycle(useGl = false, preferHw = false)

@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "modeling-candle-flame-nim",
+    "name": "Candle Flame",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "candle",
+      "flame",
+      "fire",
+      "smoke",
+      "simulation"
+    ]
+  },
+  "description": "A small wick flame made of rising gas. It leans and flickers in any air velocity field, blows out when the air is fast enough for long enough, leaves a curling thread of smoke while the wick cools, and can be relit. Returns flame slices, smoke knots, light output and wick heat.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

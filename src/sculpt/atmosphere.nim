@@ -6,6 +6,8 @@ import ../mesh/pbr as pbr
 
 type
   MistField* = proc(p: Point[World], t: Tick): float32 {.nimcall, raises: [], gcsafe.}
+  MistShape* = proc(p: Point[World]): float32 {.closure, raises: [], gcsafe.}
+    ## A density that carries its own data and moment, such as a cloud over a moving slide.
   Lamp = object
     pos, axis, power: Vec3
     outer, inner, radius: float32
@@ -20,6 +22,7 @@ type
     sunScatter*: float32   ## Optional directional solar single-scattering gain (terrain- + self-shadowed).
     modulation: MistField
     puffField*: MistField  ## Modulate puff extinction and emission together, independently of background mist.
+    shape*: MistShape      ## Multiplies the mist's density, on top of `modulation`.
     lamps: seq[Lamp]
     clouds: seq[Puff]
   LightGrid* = object
@@ -85,7 +88,17 @@ proc spotlight*(a: var Atmosphere, at, target: Point[World], power: Vec3,
   a.lamps.add l
 
 func bounded*(a: Atmosphere): bool {.inline.} = a.step > 0
+func span*(a: Atmosphere): tuple[low, high: Vec3] = (a.low, a.high)  ## The corners of the box it fills.
 func lit*(a: Atmosphere): bool {.inline.} = a.lamps.len != 0
+func lampLanes*(a: Atmosphere): seq[array[4,Vec4]] =
+  ## Every lamp as four GPU lanes: position and radius, axis and outer cone,
+  ## power and inner cone, then 1 in the last lane for a spotlight.
+  for l in a.lamps:
+    result.add [[l.pos[0],l.pos[1],l.pos[2],l.radius],[l.axis[0],l.axis[1],l.axis[2],l.outer],
+                [l.power[0],l.power[1],l.power[2],l.inner],[l.spot.float32,0,0,0]]
+func hazeBounds*(a: Atmosphere): array[2,Vec4] =
+  ## The box that dims light on its way from a lamp, with its extinction.
+  [[a.low[0],a.low[1],a.low[2],a.extinction],[a.high[0],a.high[1],a.high[2],0'f32]]
 func occupied*(g: LightGrid): bool {.inline.} = g.data.len > 0
 
 func clip(low, high, o, d: Vec3, first, last: var float32): bool {.inline.} =
@@ -112,7 +125,7 @@ proc incident(a: Atmosphere, l: Lamp, world: ptr WorldMesh, p, n: Vec3): Directi
     let c = -dot(dir,l.axis)
     if c <= l.outer: return
     strength = ease(l.outer,l.inner,c)
-  if dist > l.radius+0.00025'f32 and world.blocked(p,dir,dist-l.radius): return
+  if world != nil and dist > l.radius+0.00025'f32 and world.blocked(p,dir,dist-l.radius): return
   # Homogeneous estimate on light paths. Camera paths integrate the actual field.
   var near = 0'f32
   var far = dist
@@ -125,7 +138,94 @@ iterator illumination*(a: Atmosphere, world: ptr WorldMesh, h: Hit): Directional
     let light = a.incident(l,world,h.pos+h.geomNormal*0.00032'f32,h.geomNormal)
     if light.radiance != default(Vec3): yield light
 
+proc gathered(a: Atmosphere, l: Lamp, world: ptr WorldMesh, p, cell: Vec3): Vec3 =
+  ## Lamp light reaching the dust round one node. Close to a lamp, or where a beam is
+  ## narrower than the grid, the light changes a lot inside one cell. Reading only its
+  ## centre makes the glow flash as a moving lamp crosses the grid, so take the mean.
+  let wide = max(cell[0],max(cell[1],cell[2]))
+  let delta = p-l.pos
+  let dist = length(delta)
+  var reach = 2.5'f32*wide
+  if l.spot:
+    let slope = sqrt(max(0'f32,1-l.outer*l.outer))/l.outer
+    let along = dot(delta,l.axis)
+    let off = sqrt(max(0'f32,dist*dist-along*along))
+    if dist > length(cell) and (off-max(0'f32,along)*slope)*l.outer > length(cell): return
+    reach = max(reach,2*wide/slope)
+  if l.radius >= wide or dist > reach: return a.incident(l,world,p,default(Vec3)).radiance
+  # The start of a beam is far thinner than a cell, so look closer there.
+  let n = if l.spot and dist < 2*wide: 20 else: 8
+  let side = 2'f32/n.float32
+  for i in 0..<n:
+    for j in 0..<n:
+      for k in 0..<n:
+        # Weighted as the grid itself spreads a node between its neighbours.
+        let o = vec3((i.float32+0.5'f32)*side-1, (j.float32+0.5'f32)*side-1, (k.float32+0.5'f32)*side-1)
+        let w = (1-abs(o[0]))*(1-abs(o[1]))*(1-abs(o[2]))*(side*side*side)
+        result = result+a.incident(l,world,p+vec3(o[0]*cell[0],o[1]*cell[1],o[2]*cell[2]),default(Vec3)).radiance*w
+
+type SliceJob = object
+  ## A run of z slices for one thread. Slices never touch each other's nodes.
+  air: ptr Atmosphere
+  grid: ptr LightGrid
+  world: ptr WorldMesh
+  time: Tick
+  axis, radiance: Vec3
+  first, past: int
+  fault: int  ## 1 bad density, 2 bad puff density, 3 nonfinite volume.
+
+proc sliced(work: proc(j: ptr SliceJob) {.thread, nimcall.}, job: SliceJob, slices, nodes: int): int =
+  ## Runs `work` over every slice, on several threads when the grid is worth it.
+  let hands = if nodes < 40000: 1 else: min(slices, 12)
+  var jobs = newSeq[SliceJob](hands)
+  for k in 0..<hands:
+    jobs[k] = job
+    jobs[k].first = slices*k div hands
+    jobs[k].past = slices*(k+1) div hands
+  if hands == 1: work(addr jobs[0])
+  else:
+    var pool = newSeq[Thread[ptr SliceJob]](hands)
+    for k in 0..<hands: createThread(pool[k],work,addr jobs[k])
+    joinThreads(pool)
+  for j in jobs:
+    if j.fault != 0: return j.fault
+
+proc bakeSlices(j: ptr SliceJob) {.thread, nimcall.} =
+  template a: untyped = j.air[]
+  template g: untyped = j.grid[]
+  let (nx,ny) = (g.size[0],g.size[1])
+  var spacing: Vec3
+  for k in 0..2: spacing[k] = (a.high[k]-a.low[k])/float32(a.size[k]-1)
+  for z in j.first..<j.past:
+    for y in 0..<ny:
+      for x in 0..<nx:
+        let i = (z*ny+y)*nx+x
+        let p = a.low+vec3(x.float32*spacing[0], y.float32*spacing[1], z.float32*spacing[2])
+        var modulation = if a.modulation == nil: 1'f32 else: a.modulation(Point[World](p),j.time)
+        if a.shape != nil: modulation *= a.shape(Point[World](p))
+        if modulation < 0 or not isFinite(modulation):
+          j.fault = 1
+          return
+        if a.puffField != nil and g.data[i][3] > 0:
+          let weight = a.puffField(Point[World](p),j.time)
+          if weight < 0 or not isFinite(weight):
+            j.fault = 2
+            return
+          for k in 0..3: g.data[i][k] *= weight
+        let sigma = g.data[i][3]+a.extinction*modulation
+        if sigma == 0: continue
+        var source = a.ambient
+        for l in a.lamps:
+          source = source+a.gathered(l,j.world,p,spacing)*(0.5'f32/Turn)
+        g.data[i][3] = sigma
+        for k in 0..2: g.data[i][k] += source[k]*(sigma*a.albedo)
+        if not isFinite(g.data[i]):
+          j.fault = 3
+          return
+
 proc bake*(a: Atmosphere, world: ptr WorldMesh, time: Tick): LightGrid =
+  ## Fills the grid. `modulation`, `puffField` and `shape` are called from several
+  ## threads at once, so they may only read what they carry.
   if a.step == 0: return
   result = LightGrid(low: a.low, high: a.high, size: a.size, step: a.step)
   let (nx,ny,nz) = (a.size[0],a.size[1],a.size[2])
@@ -153,27 +253,9 @@ proc bake*(a: Atmosphere, world: ptr WorldMesh, time: Tick): LightGrid =
           let s = f*f*cloud.density
           result.data[i][3] += s
           for k in 0..2: result.data[i][k] += s*cloud.glow[k]
-  for z in 0..<nz:
-    for y in 0..<ny:
-      for x in 0..<nx:
-        let i = (z*ny+y)*nx+x
-        let p = pos(x,y,z)
-        let modulation = if a.modulation == nil: 1'f32 else: a.modulation(Point[World](p),time)
-        if modulation < 0 or not isFinite(modulation):
-          raise newException(ValueError, "Invalid density field")
-        if a.puffField != nil and result.data[i][3] > 0:
-          let weight = a.puffField(Point[World](p),time)
-          if weight < 0 or not isFinite(weight):
-            raise newException(ValueError, "Invalid puff density field")
-          for k in 0..3: result.data[i][k] *= weight
-        let sigma = result.data[i][3]+a.extinction*modulation
-        if sigma == 0: continue
-        var source = a.ambient
-        for l in a.lamps:
-          source = source+a.incident(l,world,p,default(Vec3)).radiance*(0.5'f32/Turn)
-        result.data[i][3] = sigma
-        for k in 0..2: result.data[i][k] += source[k]*(sigma*a.albedo)
-        if not isFinite(result.data[i]): raise newException(ValueError, "Nonfinite volume")
+  let fault = bakeSlices.sliced(SliceJob(air: unsafeAddr a, grid: addr result, world: world, time: time), nz, nx*ny*nz)
+  if fault != 0:
+    raise newException(ValueError, ["","Invalid density field","Invalid puff density field","Nonfinite volume"][fault])
 
 func blend(a,b: Vec4, t: float32): Vec4 {.inline.} =
   for k in 0..3: result[k] = a[k]+(b[k]-a[k])*t
@@ -213,6 +295,22 @@ func integrate*(g: LightGrid, eye, unitDir: Vec3, near, far: float32): Transfer 
     result.transmission *= 1-absorb
     if result.transmission < 0.000001: break
 
+proc sunSlices(j: ptr SliceJob) {.thread, nimcall.} =
+  # Other threads change only RGB, and the march reads only the density.
+  template g: untyped = j.grid[]
+  let diagonal = length(g.high-g.low)
+  let (nx,ny) = (g.size[0],g.size[1])
+  for z in j.first..<j.past:
+    for y in 0..<ny:
+      for x in 0..<nx:
+        let i = (z*ny+y)*nx+x
+        let sigma = g.data[i][3]
+        if sigma <= 1e-6'f32: continue
+        let pos = g.low+vec3(x.float32/g.scale[0], y.float32/g.scale[1], z.float32/g.scale[2])
+        if j.world != nil and j.world.blocked(pos, j.axis, diagonal): continue
+        let weight = sigma*g.integrate(pos,j.axis,0,diagonal).transmission
+        for k in 0..2: g.data[i][k] += j.radiance[k]*weight
+
 proc lightFromSun*(g: var LightGrid, towardsSun: Direction[World], radiance: Vec3,
                    world: ptr WorldMesh = nil) =
   ## Add a directional in-scattering source, attenuated through both the 3D scene
@@ -221,27 +319,15 @@ proc lightFromSun*(g: var LightGrid, towardsSun: Direction[World], radiance: Vec
   ## Only RGB changes, so the optical depth is independent of scan order.
   if not g.occupied or not validColor(radiance):
     raise newException(ValueError,"Expected a baked medium and nonnegative light")
-  let axis = unit(towardsSun.rawVec3)
-  let diagonal = length(g.high-g.low)
-  let nx = g.size[0]
-  let ny = g.size[1]
-  let nz = g.size[2]
-  for z in 0..<nz:
-    for y in 0..<ny:
-      for x in 0..<nx:
-        let i = (z*ny+y)*nx+x
-        let sigma = g.data[i][3]
-        if sigma <= 1e-6'f32: continue
-        let pos = g.low+vec3(x.float32/g.scale[0], y.float32/g.scale[1], z.float32/g.scale[2])
-        if world != nil and world.blocked(pos, axis, diagonal): continue
-        let weight = sigma*g.integrate(pos,axis,0,diagonal).transmission
-        for k in 0..2: g.data[i][k] += radiance[k]*weight
+  discard sunSlices.sliced(SliceJob(grid: addr g, world: world, axis: unit(towardsSun.rawVec3), radiance: radiance),
+                           g.size[2], g.data.len)
 
 proc regrid*(a: var Atmosphere, low, high: Point[World], resolution: array[3,int], step: Metres) =
   ## Refocus the scattering budget for another camera, preserving all emitters.
   var next = mist(low,high,a.extinction,a.ambient,resolution,step,a.albedo,a.modulation)
   next.sunScatter = a.sunScatter
   next.puffField = a.puffField
+  next.shape = a.shape
   next.lamps = move(a.lamps)
   next.clouds = move(a.clouds)
   a = move(next)

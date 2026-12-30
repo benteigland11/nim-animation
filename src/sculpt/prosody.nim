@@ -12,6 +12,8 @@ type
   Prosody* = object
     accents*:seq[VocalAccent]
     motion*:SpeechMotion
+    samples*:int
+    levels*,frication*:seq[float32]
     pause*:tuple[first,past:int]
 
 func median(values:var seq[float32]):float32 =
@@ -26,6 +28,25 @@ func inferSpeech*(pcm:openArray[float32],mirror=false,spacingMs=460,
   if spacingMs notin 200..5000 or not (strength>0 and strength<=1):
     raise newException(ValueError,"Invalid gesture spacing or strength")
   let frames=voiceFrames(pcm,48000)
+  # Measure on the original PCM, before pitch analysis discards the high
+  # frequencies. The first difference separates hiss from a voiced vowel
+  # even when both have the same RMS. Preserve the final partial hop.
+  result.samples=pcm.len
+  for at in countup(0,pcm.len-1,480):
+    let lo=max(0,at-600)
+    let hi=min(pcm.len,at+600)
+    let n=float64(hi-lo)
+    var sum,power,change:float64
+    for k in lo..<hi:
+      let x=pcm[k].float64
+      sum+=x
+      power+=x*x
+      if k>lo:
+        let delta=x-pcm[k-1].float64
+        change+=delta*delta
+    let energy=max(0.0,power-sum*sum/n)
+    result.levels.add float32(sqrt(energy/n))
+    result.frication.add float32(clamp((sqrt(change/max(energy,1e-12))-0.22)/0.46,0.0,1.0))
   var pitches,levels:seq[float32]
   for f in frames:
     if f.hz>0 and f.rms>0.003:

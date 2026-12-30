@@ -595,6 +595,31 @@ dualSurface markIVClearcoatDual:
   coat = coat*(1-wear)
   coatRoughness = coatRoughness+wear*0.42
   roughness = roughness+wear*0.34
+  # What a fight leaves, by param1. Marks do not fade in: they start small where it is hit
+  # first, at the corners, and spread. Scrapes go through to primer and then steel.
+  let corner = max(max(ease(0.78, 0.99, ax), ease(0.98, 1.10, y)), ease(1.95, 2.35, abs(z)))
+  let bend = 0.5*noise(5*x, 6*y, 4*z+2.7)
+  let where = 0.55*noise(1.7*x+3.1, 2.3*y, 1.3*z)+0.34*noise(6.1*x, 7.3*y, 4.7*z+1.9)+0.44*corner-0.20-0.62*(1.0-param1)
+  let struck = ease(0.02, 0.46, where)*ease(0.0, 0.04, param1)
+  let line = noise(31*x, 290*y+70*x+9*bend, 2.6*z+bend)+0.5*noise(83*x, 760*y+40*z, 7*z)
+  let flakes = noise(41*x+bend, 47*y, 38*z)+0.5*noise(137*x, 151*y, 129*z)
+  let raw = clamp(max(ease(0.56, 0.80, line+0.16*struck), ease(0.70, 0.84, flakes+0.16*struck))*struck, 0.0, 1.0)
+  let bared = ease(0.45, 0.80, raw)
+  let undercoat = raw*(1.0-bared)
+  let settled = 0.5+0.5*noise(2.9*x, 3.7*y+1.3, 2.3*z)+0.22*noise(17*x, 19*y, 13*z)+0.25*noise(3*x, 9*y, 140*z)*struck
+  let film = clamp(param1*(0.10+0.42*settled+0.12*(1.0-ease(0.2, 0.8, y))), 0.0, 0.55)
+  # And paint off whatever it went through, dragged back from the nose.
+  let rubbed = param2*ease(1.55, 2.15, z)*ease(0.10, 0.44, noise(9*x, 74*y+6*x, 1.9*z)+0.4*noise(2.6*x, 3.4*y, 2.2*z))*(1.0-bared)
+  red = mix(mix(mix(red, 0.23, undercoat), 0.40, bared), 0.24, 0.72*rubbed)
+  green = mix(mix(mix(green, 0.23, undercoat), 0.39, bared), 0.018, 0.72*rubbed)
+  blue = mix(mix(mix(blue, 0.22, undercoat), 0.37, bared), 0.012, 0.72*rubbed)
+  red = mix(red, 0.150, film)
+  green = mix(green, 0.134, film)
+  blue = mix(blue, 0.112, film)
+  metal = mix(metal, 0.88, bared)*(1.0-0.8*undercoat)*(1.0-film)
+  roughness = mix(mix(roughness, 0.62, undercoat), 0.34, bared)+0.42*film
+  coat = coat*(1.0-raw)*(1.0-0.78*rubbed)*(1.0-film)
+  coatRoughness = coatRoughness+0.30*film+0.05*param1
   deepRed = 0.0
   deepGreen = 0.0
   deepBlue = 0.0
@@ -614,11 +639,14 @@ const markIVClearcoatProgram* = SurfaceProgram(
 func markIVClearcoat*(stripeHalfWidth = 0.145'f32,
                       stripeGap = 0.045'f32,
                       rockerYMax = 0.24'f32,
-                      roadWear = 0'f32): Finish =
+                      roadWear = 0'f32, battle = 0'f32, rubbed = 0'f32): Finish =
   ## True automotive Mark IV clearcoat crimson (`vec3(0.26, 0.014, 0.008)`,
   ## mirror-sharp `coat = 1.0`, `coatRoughness = 0.018`) with razor-sharp twin
   ## pearl-white Le Mans center stripes and authentic pin-bordered white rocker stripe.
-  ## Increase roadWear from 0 to 1 for rest-space grime, rubber and scratches.
+  ## Increase roadWear from 0 to 1 for rest-space grime, rubber and scratches. `battle`, 0 to
+  ## 1, is what a fight leaves: scrapes to bare metal, dull lacquer and dust, all fixed to the
+  ## panels. Raise it at each blow, see `scarred`. `rubbed` is red paint from what the nose
+  ## went through.
   if not (roadWear in 0'f32..1'f32):
     raise newException(ValueError, "roadWear must be between zero and one")
   if stripeHalfWidth < 0'f32 or stripeGap < 0'f32 or rockerYMax < 0'f32:
@@ -633,6 +661,15 @@ func markIVClearcoat*(stripeHalfWidth = 0.145'f32,
     sssRadius = vec3(stripeHalfWidth, stripeGap, rockerYMax),
   ).withSurface(markIVClearcoatProgram)
   result.params[0] = roadWear
+  result.params[1] = clamp(battle, 0'f32, 1'f32)
+  result.params[2] = clamp(rubbed, 0'f32, 1'f32)
+
+func scarred*(paint: Finish, battle: float32, rubbed = 0'f32): Finish =
+  ## The same Mark IV paint this far into a fight. Other finishes come back as they were.
+  result = paint
+  if paint.program.glsl == markIVClearcoatProgram.glsl:
+    result.params[1] = clamp(battle, 0'f32, 1'f32)
+    result.params[2] = clamp(rubbed, 0'f32, 1'f32)
 
 dualSurface weatheredAsphaltDual:
   let broad = noise(0.32 * x, 0.32 * y, 0.32 * z) + 0.45 * noise(1.1 * x, 1.1 * y, 1.1 * z)

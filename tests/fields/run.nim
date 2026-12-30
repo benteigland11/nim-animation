@@ -12,9 +12,6 @@ import ../../contracts/v1
 import ../../src/kernel/api as kernelApi
 import ../../src/fields/api as fieldsApi
 
-when defined(animWithGl):
-  import ../../src/device/api as deviceApi
-
 proc approxEq(a: float32, expected: float64, absTol = 3e-5, relTol = 5e-6): bool =
   if not fieldsApi.isFiniteField32(a):
     return false
@@ -417,35 +414,6 @@ proc testExperimentAndGpuParity() =
 
   stdout.write(fieldsApi.formatExperimentTable(expDeep))
   stdout.write(fieldsApi.formatExperimentTable(expMorph))
-
-  when defined(animWithGl):
-    for g in [diskG, morphG, deepG]:
-      var ledger: deviceApi.ResourceCounters
-      let gpuRep = fieldsApi.dispatchField(g, samples, preferHardware = preferHw, ledger = ledger)
-      doAssert kernelApi.isOk(gpuRep), "GPU dispatch failed for " & string(g.id) & ": " & $gpuRep.issues
-      doAssert deviceApi.liveTotal(ledger) == 0'i32, "GPU resource leak! liveTotal=" & $deviceApi.liveTotal(ledger)
-      let cpuJets = fieldsApi.evalForwardBatch(g, samples).value
-      let gpuJets = gpuRep.value.jets
-      doAssert gpuJets.len == samples.len
-
-      var maxErr = 0.0
-      for i in 0 ..< samples.len:
-        let cj = cpuJets[i]
-        let gj = gpuJets[i]
-        let ev = abs(float64(cj.value) - float64(gj.value))
-        let tolV = 2e-5 + 3e-6 * abs(float64(cj.value))
-        doAssert ev <= tolV, string(g.id) & " GPU val mismatch at " & $i & ": cpu=" & $cj.value & " gpu=" & $gj.value
-        maxErr = max(maxErr, ev)
-        for ax in 0 .. 3:
-          let ed = abs(float64(cj.d[ax]) - float64(gj.d[ax]))
-          let tolD = 3e-5 + 5e-6 * abs(float64(cj.d[ax]))
-          doAssert ed <= tolD,
-            string(g.id) & " GPU d[" & $ax & "] mismatch at " & $i & ": cpu=" & $cj.d[ax] & " gpu=" & $gj.d[ax]
-          maxErr = max(maxErr, ed)
-
-      echo "[PASS GPU ", $gpuRep.value.device.mode, " / ", gpuRep.value.device.renderer, "] ",
-           string(g.id), " N=", samples.len, " 5-lane CPU vs GL maxErr=", formatFloat(maxErr, ffScientific, 2),
-           " liveTotal=", deviceApi.liveTotal(ledger)
 
 when isMainModule:
   testAllOpsAnalyticOracles()

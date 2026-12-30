@@ -67,3 +67,45 @@ for index,actor in studyCast:
   let speaking=visibleMouth(index,expression(jaw=0.355).shareAperture())
   echo studyNames[index]," visible interior pixels pressed / speaking ",closed," / ",speaking
   doAssert closed<10 and speaking>40
+
+# Same jaw stroke and smile on both vowels. A rounded lip should cover
+# the incisors without losing the aperture or changing the skeleton.
+proc visibleArch(index:int,pose:Expression,stock:bool):tuple[teeth,inside:int] =
+  proc shot(t:Tick):Exposure =
+    result=studyShot(index,t,pose,true,stock=stock)
+    result.light=atelier()
+    result.light.aperture=0
+  let frame=expose(shot,0,take(280,1,4,height=278))
+  for id in frame.image.labels:
+    if id==0:continue
+    let label=frame.names[id.int-1].string
+    if "/mouth/upper" in label:inc result.teeth
+    if "/mouth/" in label:inc result.inside
+
+for i,name in studyNames:
+  for stock in [true,false]:
+    when not defined(sculptDevelopment):
+      if not stock:continue
+    let spread=visibleArch(i,expression(jaw=0.19,smile=0.54),stock)
+    let rounded=visibleArch(i,expression(jaw=0.19,purse=0.58,smile=0.54),stock)
+    let closed=visibleArch(i,expression(jaw=0.19,press=lipContact,smile=0.54),stock)
+    echo name," stock=",stock," smile, rounded, contact ",spread," ",rounded," ",closed
+    doAssert spread.teeth>25 and rounded.teeth*3<spread.teeth
+    doAssert rounded.inside>15 and closed.teeth<10
+
+# A wide jaw can carry the chin behind the bottom corners of an incorrectly
+# fitted oral lining. Nothing from that lining should emerge below the tongue.
+for i,name in studyNames:
+  proc wide(t:Tick):Exposure =
+    result=studyShot(i,t,expression(jaw=0.55,smile=0.46),true)
+    result.light=atelier()
+    result.light.aperture=0
+  let frame=expose(wide,0,take(300,1,4,height=298))
+  var floor,lining= -1
+  for idx,id in frame.image.labels:
+    if id==0:continue
+    let label=frame.names[id.int-1].string
+    if label.endsWith("/tongue"):floor=idx div 300
+    if label.endsWith("/vault"):lining=idx div 300
+  echo name," lowest vault / tongue row ",lining," / ",floor
+  doAssert lining>=0 and lining<=floor+2

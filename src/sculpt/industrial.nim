@@ -1,7 +1,8 @@
 ## Finishing and plumbing for working machinery. Lengths in metres.
-from std/math import cos, sin, exp
+from std/math import cos, sin, exp, floor
 import ./[asset_craft, landinggear, surface, cinema]
 import ../../cg/modeling_service_loop_nim/src/service_loop_lib
+from ../../cg/modeling_actuator_cascade_nim/src/actuator_cascade_lib import StrokeWindow
 
 # Both the host tracer and GPU evaluate the finish in the part's own frame.
 dualSurface turning:
@@ -64,7 +65,7 @@ dualSurface coachFinish:
   let rim=1-ease(0.008,0.096,seam)
   let pits=noise(43*x,46*y,39*z)+0.49*peel+0.34*wash
   let rub=noise(8*x,276*y+30*x,101*z)
-  let damage=pits+0.81*rim+0.58*max(0,rub)
+  let damage=pits+0.81*rim+0.58*max(0,rub)+0.5*param0 # More of it for a machine that has been in a fight.
   let primer=ease(0.97,1.18,damage)
   let cut=ease(1.18,1.38,damage)
   let haze=ease(0.31,0.92,streak+0.32*wash)
@@ -91,9 +92,11 @@ dualSurface drawnFinish:
   blue=blue*gain
   roughness=clamp(roughness+0.05*tool+0.026*drag+0.104*smudge+0.11*oil,0.09,0.59)
 
+let coachPaintProgram* = coachFinish ## To know a panel by.
 func coachPaint*(base:Finish):Finish =
   ## Clear lacquer on normalized body panels. Set the film and its
-  ## roughness on the base enamel. Edges wear through to bare metal.
+  ## roughness on the base enamel. Edges wear through to bare metal, further as
+  ## `params[0]` goes from 0 to 1.
   base.withSurface(coachFinish)
 
 func brushedStock*(base:Finish):Finish =
@@ -109,6 +112,102 @@ func sandCast*(base:Finish):Finish =
 func chippedPaint*(base:Finish):Finish =
   ## For panel fronts with local X and Y between -0.5 and +0.5.
   base.withSurface(scuffed)
+
+# Geometry-agnostic `varying`-driven weathering finishers for curved, revolved,
+# subdivided, or hard-surface meshes (CPU & GPU compatible via `dualSurface`).
+# Expects `varying = [edgeConvexity, cavityAo, contactAo]` from `bakeMeshCurvature`
+# or `bakeSceneEntropy`.
+dualSurface varyingChipFinish:
+  let edge = clamp(varyingX, 0.0, 1.0)
+  let cavity = clamp(varyingY, 0.0, 1.0)
+  let contact = clamp(varyingZ, 0.0, 1.0)
+  let chipStr = clamp(param0, 0.0, 2.0)
+  let grimeStr = clamp(param1, 0.0, 2.0)
+  let bmR = floor(param2) / 1023.0
+  let bmG = (param2 - floor(param2)) * 2.0
+  let bmB = clamp(param3, 0.0, 1.0)
+
+  let wash = noise(7*x, 7*y, 7*z)
+  let flake = noise(37*x, 37*y, 37*z)
+  let micro = noise(113*x, 113*y, 97*z)
+  let breakup = clamp(0.5 + 0.30*flake + 0.20*wash, 0.0, 1.0)
+
+  let chipDrive = edge * (0.65 + 0.55*breakup) * chipStr
+  let primer = ease(0.18, 0.42, chipDrive)
+  let chip = ease(0.28, 0.58, chipDrive)
+
+  let occ = clamp(max(cavity, contact) + 0.25*min(cavity, contact), 0.0, 1.0)
+  let dirtNoise = 0.72 + 0.28*clamp(0.5 + 0.5*noise(19*x, 19*y, 19*z), 0.0, 1.0)
+  let grime = clamp(ease(0.10, 0.85, occ) * dirtNoise * grimeStr, 0.0, 0.92)
+
+  let paintTint = (0.96 + 0.05*wash + 0.025*micro) * (1.0 - 0.38*primer*(1.0 - chip))
+  let chippedR = (red * paintTint) * (1.0 - chip) + bmR * chip
+  let chippedG = (green * paintTint) * (1.0 - chip) + bmG * chip
+  let chippedB = (blue * paintTint) * (1.0 - chip) + bmB * chip
+
+  let grimeKeep = 1.0 - 0.72*grime
+  red = clamp(chippedR * grimeKeep + 0.045*grime, 0.0, 1.0)
+  green = clamp(chippedG * grimeKeep + 0.038*grime, 0.0, 1.0)
+  blue = clamp(chippedB * grimeKeep + 0.030*grime, 0.0, 1.0)
+
+  let chippedMetal = metal * (1.0 - chip) + 0.92*chip
+  metal = clamp(chippedMetal * (1.0 - 0.85*grime), 0.0, 1.0)
+
+  let baseRough = clamp(roughness + 0.03*wash + 0.02*micro + 0.16*primer*(1.0 - chip), 0.06, 0.92)
+  let metalRough = baseRough * (1.0 - chip) + 0.26*chip
+  roughness = clamp(metalRough * (1.0 - grime) + 0.88*grime, 0.06, 0.95)
+
+  coat = clamp(coat * (1.0 - primer) * (1.0 - grime), 0.0, 1.0)
+  coatRoughness = clamp(coatRoughness + 0.03*micro + 0.22*grime, 0.04, 0.65)
+
+dualSurface varyingPatinaFinish:
+  let edge = clamp(varyingX, 0.0, 1.0)
+  let cavity = clamp(varyingY, 0.0, 1.0)
+  let contact = clamp(varyingZ, 0.0, 1.0)
+  let cavDark = clamp(param0, 0.0, 2.0)
+  let edgePol = clamp(param1, 0.0, 2.0)
+
+  let grain = noise(23*x, 23*y, 23*z) + 0.45*noise(67*x, 67*y, 67*z)
+  let occ = clamp(max(cavity, contact) + 0.22*min(cavity, contact), 0.0, 1.0)
+
+  let polishMod = 0.78 + 0.22*clamp(0.5 + 0.35*grain, 0.0, 1.0)
+  let polish = clamp(ease(0.14, 0.85, edge) * polishMod * edgePol, 0.0, 0.90)
+
+  let tarnishMod = 0.76 + 0.24*clamp(0.5 - 0.35*grain, 0.0, 1.0)
+  let tarnish = clamp(ease(0.10, 0.85, occ) * tarnishMod * cavDark, 0.0, 0.92)
+
+  let bright = (1.0 + 0.24*polish) * (1.0 - 0.68*tarnish)
+  red = clamp(red * bright + 0.026*tarnish, 0.0, 1.0)
+  green = clamp(green * bright + 0.030*tarnish, 0.0, 1.0)
+  blue = clamp(blue * bright + 0.024*tarnish, 0.0, 1.0)
+
+  let polishedRough = roughness * (1.0 - 0.55*polish)
+  roughness = clamp(polishedRough * (1.0 - tarnish) + 0.86*tarnish, 0.06, 0.95)
+  metal = clamp(metal * (1.0 - 0.65*tarnish), 0.0, 1.0)
+  coat = clamp((coat + 0.20*polish) * (1.0 - tarnish), 0.0, 1.0)
+  coatRoughness = clamp(coatRoughness * (1.0 - 0.35*polish) + 0.20*tarnish, 0.04, 0.65)
+
+func varyingChippedPaint*(base: Finish, chipStrength = 0.65'f32, grimeStrength = 0.50'f32,
+                          bareMetalColor = vec3(0.42, 0.44, 0.46)): Finish =
+  ## Geometry-agnostic chipped paint and crevice grime driven by `varying = [edgeConvexity, cavityAo, contactAo]`.
+  ## Works automatically on any curved, revolved, subdivided, or hard-surface mesh on both CPU and GPU.
+  if not isFinite(chipStrength) or chipStrength < 0'f32 or
+     not isFinite(grimeStrength) or grimeStrength < 0'f32 or
+     not isFinite(bareMetalColor) or
+     min(bareMetalColor[0], min(bareMetalColor[1], bareMetalColor[2])) < 0'f32 or
+     max(bareMetalColor[0], max(bareMetalColor[1], bareMetalColor[2])) > 1'f32:
+    raise newException(ValueError, "Invalid varyingChippedPaint strength or bareMetalColor")
+  let rQ = floor(clamp(bareMetalColor[0], 0'f32, 1'f32) * 1023'f32 + 0.5'f32)
+  let gFrac = clamp(bareMetalColor[1], 0'f32, 1'f32) * 0.5'f32
+  base.withSurface(varyingChipFinish, [chipStrength, grimeStrength, rQ + gFrac, bareMetalColor[2]])
+
+func varyingPatina*(base: Finish, cavityDarken = 0.55'f32, edgePolish = 0.45'f32): Finish =
+  ## Geometry-agnostic patina driven by `varying = [edgeConvexity, cavityAo, contactAo]`.
+  ## Polishes raised convex ridges and accumulates dust/tarnish in recessed cavities on both CPU and GPU.
+  if not isFinite(cavityDarken) or cavityDarken < 0'f32 or
+     not isFinite(edgePolish) or edgePolish < 0'f32:
+    raise newException(ValueError, "Invalid varyingPatina parameters")
+  base.withSurface(varyingPatinaFinish, [cavityDarken, edgePolish, 0'f32, 0'f32])
 
 type HoseRoute* = object
   origin,along,side:Vec3
@@ -167,6 +266,10 @@ func stopRecoil*(elapsed,frequency,damping:float32):float32 =
 
 type RamStroke* = object
   start,seat,ramp,speed:float32
+
+func strokeWindow*(r:RamStroke):StrokeWindow =
+  ## Read the actual endpoints without exposing mutable drive parameters.
+  StrokeWindow(release:r.start,seat:r.seat)
 
 func ramStroke*(start,seat:Seconds,runUp=0.22'f32):RamStroke =
   ## Accelerate for a fraction of the stroke time, then run at constant
@@ -235,18 +338,9 @@ dualSurface silt:
   coat=coat*(1-dust)
   coatRoughness=coatRoughness+0.15*dust
 
-template overlaid(under,over:untyped):SurfaceProgram =
-  block:
-    proc host(p:ShadingPoint,r:var SurfaceResponse) {.nimcall,gcsafe,raises:[].} =
-      under.host(p,r)
-      over.host(p,r)
-    func code():string {.nimcall,gcsafe,raises:[].} =
-      "{\n" & under.glsl() & "}\n{\n" & over.glsl() & "}\n"
-    SurfaceProgram(host:host,glsl:code,independentOfUV:under.independentOfUV and over.independentOfUV)
-
 const
-  dustyPaint=overlaid(coachFinish,silt)
-  dustyMetal=overlaid(drawnFinish,silt)
+  dustyPaint=stackSurface(coachFinish,silt)
+  dustyMetal=stackSurface(drawnFinish,silt)
 
 func sandPacked*(m:Finish):Finish =
   ## Apply once to coach paint or brushed metal. Leave lamps and glazing alone.

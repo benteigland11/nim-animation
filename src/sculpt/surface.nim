@@ -49,25 +49,32 @@ func hashFloat(ix, iy, iz: int32, seed: uint32): float32 {.inline, raises: [].} 
 func quintic(t: float32): float32 {.inline, raises: [].} =
   t * t * t * (t * (t * 6'f32 - 15'f32) + 10'f32)
 
-func valueNoise3*(p: Vec3, seed: uint32 = 0'u32): float32 {.raises: [].} =
+func valueNoise3*(p: Vec3, seed: uint32 = 0'u32): float32 {.inline, raises: [].} =
   ## Smooth C2 value noise in [-1, 1], deterministic across platforms and threads.
   let fx = floor(p[0]); let fy = floor(p[1]); let fz = floor(p[2])
   let ix = int32(fx); let iy = int32(fy); let iz = int32(fz)
   let ux = quintic(p[0] - fx)
   let uy = quintic(p[1] - fy)
   let uz = quintic(p[2] - fz)
-  let n000 = hashFloat(ix, iy, iz, seed)
-  let n100 = hashFloat(ix + 1, iy, iz, seed)
-  let n010 = hashFloat(ix, iy + 1, iz, seed)
-  let n110 = hashFloat(ix + 1, iy + 1, iz, seed)
-  let n001 = hashFloat(ix, iy, iz + 1, seed)
-  let n101 = hashFloat(ix + 1, iy, iz + 1, seed)
-  let n011 = hashFloat(ix, iy + 1, iz + 1, seed)
-  let n111 = hashFloat(ix + 1, iy + 1, iz + 1, seed)
-  let x00 = lerp(n000, n100, ux)
-  let x10 = lerp(n010, n110, ux)
-  let x01 = lerp(n001, n101, ux)
-  let x11 = lerp(n011, n111, ux)
+  let s = seed * 0x9e3779b9'u32
+  let x0 = cast[uint32](ix) * 0x27d4eb2d'u32 xor s
+  let x1 = cast[uint32](ix + 1) * 0x27d4eb2d'u32 xor s
+  let y0 = cast[uint32](iy) * 0x165667b1'u32
+  let y1 = cast[uint32](iy + 1) * 0x165667b1'u32
+  let z0 = cast[uint32](iz) * 0xd3a2646c'u32
+  let z1 = cast[uint32](iz + 1) * 0xd3a2646c'u32
+  template mixCorner(h0: uint32): float32 =
+    block:
+      var h = h0
+      h = (h xor (h shr 16)) * 0x7feb352d'u32
+      h = (h xor (h shr 15)) * 0x846ca68b'u32
+      float32((h xor (h shr 16)) shr 8) * (1'f32 / 16777216'f32)
+  let x0y0 = x0 xor y0; let x1y0 = x1 xor y0
+  let x0y1 = x0 xor y1; let x1y1 = x1 xor y1
+  let x00 = lerp(mixCorner(x0y0 xor z0), mixCorner(x1y0 xor z0), ux)
+  let x10 = lerp(mixCorner(x0y1 xor z0), mixCorner(x1y1 xor z0), ux)
+  let x01 = lerp(mixCorner(x0y0 xor z1), mixCorner(x1y0 xor z1), ux)
+  let x11 = lerp(mixCorner(x0y1 xor z1), mixCorner(x1y1 xor z1), ux)
   lerp(lerp(x00, x10, uy), lerp(x01, x11, uy), uz) * 2'f32 - 1'f32
 
 func fbm3*(p: Vec3, octaves: int = 4, seed: uint32 = 0'u32,
@@ -864,8 +871,8 @@ macro material*(header: untyped, body: untyped): untyped =
       for child in node:checkFixed(child)
     for stmt in body:
       if stmt.kind==nnkIdent:continue
-      if stmt[0].strVal notin ["base","field","surface","relief"]:
-        error("Stationary material accepts base, field, surface and relief",stmt)
+      if stmt[0].strVal notin ["base","field","surface","relief","paired"]:
+        error("Stationary material accepts base, field, surface, relief and paired",stmt)
       checkFixed(stmt)
     link.add quote do:
       result.stationaryShader=result.shader
@@ -879,15 +886,23 @@ macro material*(header: untyped, body: untyped): untyped =
         result=result.withHitProgram(result.shader,hitBody(`fibreHook`))
   if pairedBody!=nil:
     for stmt in body:
+      if stmt.kind==nnkIdent:continue
       if stmt[0].strVal notin ["base","paired"]:
-        error("A paired material accepts only base and paired sections",stmt)
+        error("A paired material accepts only base, stationary and paired sections",stmt)
     programSetup.add newCall(bindSym"dualSurface",paired,pairedBody)
     finishCall.add quote do:
       `paired`.host(`pSym`,`sSym`)
     link.add quote do:
-      if result.transmission!=0 or result.sheen!=0:
-        raise newException(ValueError,"Paired materials require an opaque base without sheen")
-      result.program=SurfaceProgram(host:result.shader,glsl:`paired`.glsl)
+      if result.transmission!=0:
+        raise newException(ValueError,"Paired materials require an opaque base")
+      result.program=SurfaceProgram(
+        host:result.shader,
+        glsl:`paired`.glsl,
+        independentOfUV:`paired`.independentOfUV,
+        readsVarying:`paired`.readsVarying,
+        writesOpacity:`paired`.writesOpacity,
+        writesTissue:`paired`.writesTissue,
+      )
 
   if finishHook!=nil:
     finishHook.insert(1,pSym)
@@ -914,17 +929,17 @@ macro material*(header: untyped, body: untyped): untyped =
         `fieldCopy`
         float32(`reliefCopy`)
       let `epsSym` = float32(`reliefEps`)
-      let `frameSym` = tangentFrame(`iNormal`)
       let `h0Sym` = `evalSym`(`iWorld`, `iLocal`, `iVarying`, `iUv`, `iNormal`, `iFacing`, `iTime`, `iTick`)
-      let `wTSym` = `iWorld` + `frameSym`.t * `epsSym`
-      let `wBSym` = `iWorld` + `frameSym`.b * `epsSym`
-      let `lTSym` = apply(`pSym`.worldToLocal, Point[World](`wTSym`)).rawVec3
-      let `lBSym` = apply(`pSym`.worldToLocal, Point[World](`wBSym`)).rawVec3
-      let `hTSym` = `evalSym`(`wTSym`, `lTSym`, `iVarying`, `iUv`, `iNormal`, `iFacing`, `iTime`, `iTick`)
-      let `hBSym` = `evalSym`(`wBSym`, `lBSym`, `iVarying`, `iUv`, `iNormal`, `iFacing`, `iTime`, `iTick`)
       let `iReliefHeight` {.used.} = `h0Sym`
     reliefApply.add quote do:
-      if `iReliefScale` > 0'f32 and `epsSym` > 0'f32:
+      if not `pSym`.skipRelief and `iReliefScale` > 0'f32 and `epsSym` > 0'f32:
+        let `frameSym` = tangentFrame(`iNormal`)
+        let `wTSym` = `iWorld` + `frameSym`.t * `epsSym`
+        let `wBSym` = `iWorld` + `frameSym`.b * `epsSym`
+        let `lTSym` = apply(`pSym`.worldToLocal, Point[World](`wTSym`)).rawVec3
+        let `lBSym` = apply(`pSym`.worldToLocal, Point[World](`wBSym`)).rawVec3
+        let `hTSym` = `evalSym`(`wTSym`, `lTSym`, `iVarying`, `iUv`, `iNormal`, `iFacing`, `iTime`, `iTick`)
+        let `hBSym` = `evalSym`(`wBSym`, `lBSym`, `iVarying`, `iUv`, `iNormal`, `iFacing`, `iTime`, `iTick`)
         let dHdT = (`hTSym` - `h0Sym`) / `epsSym`
         let dHdB = (`hBSym` - `h0Sym`) / `epsSym`
         `sSym`.normal = Normal[World](perturbNormal(`iNormal`, `frameSym`.t, `frameSym`.b, dHdT, dHdB, `iReliefScale`))
@@ -932,66 +947,83 @@ macro material*(header: untyped, body: untyped): untyped =
     reliefSetup.add quote do:
       let `iReliefHeight` {.used.} = 0'f32
 
+  let hasDynamicShader = fieldStmts.len > 0 or surfaceStmts.len > 0 or hasRelief or
+    layerStmts.len > 0 or finishHook != nil or fibreHook != nil or pairedBody != nil
+  let boundShaderExpr = if hasDynamicShader: shaderName else: newNilLit()
+
   let exportedShader = maybeExport(shaderName, isExported)
   let exportedCtor = maybeExport(matName, isExported)
+
+  let shaderBody =
+    if pairedBody != nil and finishHook == nil:
+      if stationary:
+        quote do:
+          {.cast(noSideEffect).}:
+            `paired`.host(`pSym`, `sSym`)
+      else:
+        quote do:
+          `paired`.host(`pSym`, `sSym`)
+    else:
+      quote do:
+        let `iWorld` {.used.} = `pSym`.position.rawVec3
+        let `iLocal` {.used.} = `pSym`.local.rawVec3
+        let `iVarying` {.used.} = `pSym`.varying
+        let `iUv` {.used.} = [`pSym`.u, `pSym`.v]
+        let `iNormal` {.used.} = `pSym`.normal.rawVec3
+        let `iFacing` {.used.} = `pSym`.facing
+        let `iTick` {.used.} = `pSym`.tick
+        let `iTime` {.used.} = float32(int64(`pSym`.tick)) * (1'f32 / 48000'f32)
+        var `iAlbedo` {.used.} = `sSym`.dye
+        var `iRough` {.used.} = `sSym`.roughness
+        var `iMetal` {.used.} = `sSym`.metal
+        var `iCoat` {.used.} = `sSym`.coat
+        var `iCoatRough` {.used.} = `sSym`.coatRoughness
+        var `iSheen` {.used.} = `sSym`.sheen
+        var `iSss` {.used.} = `sSym`.sss
+        var `iSssRadius` {.used.} = `sSym`.sssRadius
+        var `iRefract` {.used.} = `sSym`.refract
+        var `iIor` {.used.} = `sSym`.ior
+        var `iAbbe` {.used.} = `sSym`.abbe
+        var `iFilmThick` {.used.} = `sSym`.filmThicknessNm
+        var `iFilmIor` {.used.} = `sSym`.filmIor
+        var `iMelanin` {.used.} = `sSym`.melanin
+        var `iHemoglobin` {.used.} = `sSym`.hemoglobin
+        var `iOxygenSat` {.used.} = `sSym`.oxygenSat
+        var `iEmitterKelvin` {.used.} = `sSym`.emitterKelvin
+        var `iGlow` {.used.} = `sSym`.emission
+        var `iOpacity` {.used.} = `sSym`.opacity
+        var `iPorosity` {.used.} = float32(`basePorosity`)
+        var `iReliefScale` {.used.} = 1'f32
+        `fieldStmts`
+        `reliefSetup`
+        `surfaceStmts`
+        `layerStmts`
+        `sSym`.dye = [max(`iAlbedo`[0], 0'f32), max(`iAlbedo`[1], 0'f32), max(`iAlbedo`[2], 0'f32)]
+        `sSym`.roughness = saturate(`iRough`)
+        `sSym`.metal = saturate(`iMetal`)
+        `sSym`.coat = saturate(`iCoat`)
+        `sSym`.coatRoughness = saturate(`iCoatRough`)
+        `sSym`.sheen = saturate(`iSheen`)
+        `sSym`.sss = saturate(`iSss`)
+        `sSym`.sssRadius = [max(`iSssRadius`[0], 0'f32), max(`iSssRadius`[1], 0'f32), max(`iSssRadius`[2], 0'f32)]
+        `sSym`.refract = saturate(`iRefract`)
+        `sSym`.ior = max(`iIor`, 1'f32)
+        `sSym`.abbe = max(`iAbbe`, 0'f32)
+        `sSym`.filmThicknessNm = max(`iFilmThick`, 0'f32)
+        `sSym`.filmIor = max(`iFilmIor`, 1'f32)
+        `sSym`.melanin = saturate(`iMelanin`)
+        `sSym`.hemoglobin = saturate(`iHemoglobin`)
+        `sSym`.oxygenSat = saturate(`iOxygenSat`)
+        `sSym`.emitterKelvin = max(`iEmitterKelvin`, 0'f32)
+        `sSym`.emission = [max(`iGlow`[0], 0'f32), max(`iGlow`[1], 0'f32), max(`iGlow`[2], 0'f32)]
+        `sSym`.opacity = saturate(`iOpacity`)
+        `reliefApply`
+        `finishCall`
 
   result = quote do:
     `programSetup`
     proc `exportedShader`(`pSym`: ShadingPoint, `sSym`: var SurfaceResponse) {.nimcall, gcsafe, raises: [].} =
-      let `iWorld` {.used.} = `pSym`.position.rawVec3
-      let `iLocal` {.used.} = `pSym`.local.rawVec3
-      let `iVarying` {.used.} = `pSym`.varying
-      let `iUv` {.used.} = [`pSym`.u, `pSym`.v]
-      let `iNormal` {.used.} = `pSym`.normal.rawVec3
-      let `iFacing` {.used.} = `pSym`.facing
-      let `iTick` {.used.} = `pSym`.tick
-      let `iTime` {.used.} = float32(int64(`pSym`.tick)) * (1'f32 / 48000'f32)
-      var `iAlbedo` {.used.} = `sSym`.dye
-      var `iRough` {.used.} = `sSym`.roughness
-      var `iMetal` {.used.} = `sSym`.metal
-      var `iCoat` {.used.} = `sSym`.coat
-      var `iCoatRough` {.used.} = `sSym`.coatRoughness
-      var `iSheen` {.used.} = `sSym`.sheen
-      var `iSss` {.used.} = `sSym`.sss
-      var `iSssRadius` {.used.} = `sSym`.sssRadius
-      var `iRefract` {.used.} = `sSym`.refract
-      var `iIor` {.used.} = `sSym`.ior
-      var `iAbbe` {.used.} = `sSym`.abbe
-      var `iFilmThick` {.used.} = `sSym`.filmThicknessNm
-      var `iFilmIor` {.used.} = `sSym`.filmIor
-      var `iMelanin` {.used.} = `sSym`.melanin
-      var `iHemoglobin` {.used.} = `sSym`.hemoglobin
-      var `iOxygenSat` {.used.} = `sSym`.oxygenSat
-      var `iEmitterKelvin` {.used.} = `sSym`.emitterKelvin
-      var `iGlow` {.used.} = `sSym`.emission
-      var `iOpacity` {.used.} = `sSym`.opacity
-      var `iPorosity` {.used.} = float32(`basePorosity`)
-      var `iReliefScale` {.used.} = 1'f32
-      `fieldStmts`
-      `reliefSetup`
-      `surfaceStmts`
-      `layerStmts`
-      `sSym`.dye = [max(`iAlbedo`[0], 0'f32), max(`iAlbedo`[1], 0'f32), max(`iAlbedo`[2], 0'f32)]
-      `sSym`.roughness = saturate(`iRough`)
-      `sSym`.metal = saturate(`iMetal`)
-      `sSym`.coat = saturate(`iCoat`)
-      `sSym`.coatRoughness = saturate(`iCoatRough`)
-      `sSym`.sheen = saturate(`iSheen`)
-      `sSym`.sss = saturate(`iSss`)
-      `sSym`.sssRadius = [max(`iSssRadius`[0], 0'f32), max(`iSssRadius`[1], 0'f32), max(`iSssRadius`[2], 0'f32)]
-      `sSym`.refract = saturate(`iRefract`)
-      `sSym`.ior = max(`iIor`, 1'f32)
-      `sSym`.abbe = max(`iAbbe`, 0'f32)
-      `sSym`.filmThicknessNm = max(`iFilmThick`, 0'f32)
-      `sSym`.filmIor = max(`iFilmIor`, 1'f32)
-      `sSym`.melanin = saturate(`iMelanin`)
-      `sSym`.hemoglobin = saturate(`iHemoglobin`)
-      `sSym`.oxygenSat = saturate(`iOxygenSat`)
-      `sSym`.emitterKelvin = max(`iEmitterKelvin`, 0'f32)
-      `sSym`.emission = [max(`iGlow`[0], 0'f32), max(`iGlow`[1], 0'f32), max(`iGlow`[2], 0'f32)]
-      `sSym`.opacity = saturate(`iOpacity`)
-      `reliefApply`
-      `finishCall`
+      `shaderBody`
 
     proc `exportedCtor`(
         albedo: Vec3 = `baseAlbedo`,
@@ -1022,7 +1054,7 @@ macro material*(header: untyped, body: untyped): untyped =
              abbe = abbe, filmThicknessNm = filmThicknessNm, filmIor = filmIor,
              melanin = melanin, hemoglobin = hemoglobin, oxygenSat = oxygenSat,
              emitterKelvin = emitterKelvin, emitterDischarge = emitterDischarge)
-        .coated(opacity = opacity, shader = `shaderName`)
+        .coated(opacity = opacity, shader = `boundShaderExpr`)
       `link`
   if stationary:
     for decl in result:

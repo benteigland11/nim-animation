@@ -18,6 +18,10 @@ type
     ## Same ordered landmarks at each tick. No mesh build or shading needed.
   LinearFinish* = proc(image: var Image, guides: Guides) {.closure.}
     ## Called once after shutter integration, before display mapping.
+  LinearOverlay* = proc(image: var Image, frame: int, open, close: Tick) {.closure.}
+    ## Draws light onto the finished linear picture, at delivery size, after the
+    ## denoiser and history and before bloom. `depthM` holds axial metres for
+    ## occlusion, 0 where there is only sky. Open and close bound the shutter.
   LinearTracer* = proc(scene:Exposure,width,height,samples:int,
                        salt:uint32,guides:ptr Guides):Image {.closure.}
     ## Alternative linear capture only. Shutter integration, history and film
@@ -31,6 +35,10 @@ type
     linearPath*:string
     rgb8*:ptr seq[byte]  ## Optional synchronous RGB8 destination for file-only delivery.
     duringTrace*:proc() {.closure.}  ## Synchronous host work between GPU submit and wait.
+    upcoming*:proc():ptr Exposure {.closure.}  ## After duringTrace: the scene the next capture will bring, or nil.
+    slice*,slices*:int  ## Shutter slice of this capture. Only the last one returns a picture.
+    salt*:uint32  ## Sample seed of this slice.
+    overlay*:proc(image:var Image) {.closure.}  ## Draw on the finished linear picture before bloom.
   DeviceCapture* = proc(scene:Exposure,width,height,samples:int,request:DeviceFrame):Image {.closure.}
   Take* = object
     width*, height*, samples*, workers*, slices*: int
@@ -44,6 +52,7 @@ type
       overlap:bool
     sensorFinish: LinearFinish
     doubleSensor: bool  ## Filter a 2x capture before linear resolve.
+    overlay: LinearOverlay
   RenderedFrame* = object
     image*: Image
     rgb8:seq[byte]  # Only set by a fused, display-only exposure.
@@ -75,6 +84,7 @@ func composeShot*(tick: Tick, eye, target: Point[World], fov = degrees(35),
 func checkedTake*(settings: Take): Take =
   result = take(settings.width, settings.samples, settings.workers, settings.slices,
                 settings.height, settings.fps, settings.shutter)
+  result.overlay = settings.overlay
   when defined(sculptDevelopment) and defined(animWithGl):
     result.captureLinear = settings.captureLinear
     result.traceId=settings.traceId
@@ -144,6 +154,12 @@ func supersampled*(settings: Take, filter: LinearFinish): Take =
   result.doubleSensor = true
   result.sensorFinish = filter
   result = result.checkedTake
+
+func overlaid*(settings: Take, overlay: LinearOverlay): Take =
+  ## Add fine light a path tracer cannot resolve, such as sparks thinner than a
+  ## pixel. It blooms like the rest of the picture and is never denoised or smeared.
+  result = settings.checkedTake
+  result.overlay = overlay
 
 iterator exposureTicks*(frame: int, cfg: Take): tuple[slice: int, nominal, time: Tick] =
   ## Shared shutter midpoints for a checked take. Choose cuts at the nominal tick.
@@ -242,7 +258,8 @@ proc readLinear*(path: string): Image =
 proc expose*(shot: Composition, frame: int, settings: Take, linearOutput = false,
              finish: LinearFinish = nil, linearPath = "", timeMap: TimeMap = nil,
              history: Stabilizer = nil, cutTick = Tick(0),
-             duringTrace: proc() {.closure.} = nil, displayOnly=false): RenderedFrame =
+             duringTrace: proc() {.closure.} = nil, displayOnly=false,
+             upcoming: proc(): ptr Exposure {.closure.} = nil): RenderedFrame =
   ## displayOnly allows a GPU pipeline to return packed bytes for writeFrame.
   ## Leave it off for callers that inspect the image or request extra passes.
   ## A retimed frame reports the scene tick of its middle slice.
@@ -251,18 +268,34 @@ proc expose*(shot: Composition, frame: int, settings: Take, linearOutput = false
   let scale = if cfg.doubleSensor: 2 else: 1
   var process = if finish == nil: cfg.sensorFinish else: finish
   when defined(sculptDevelopment) and defined(animWithGl):
-    if cfg.pipeline!=nil and (cfg.slices!=1 or finish!=nil):
-      raise newException(ValueError,"GPU pipeline needs one shutter sample and its own HIP finish")
+    if cfg.pipeline!=nil and finish!=nil:
+      raise newException(ValueError,"GPU pipeline needs its own HIP finish")
     if finish==nil and cfg.deviceFinish!=nil:process=cfg.deviceFinish
   let needGuides = process != nil or history != nil
   var state: PrevSceneState
   let middle = cfg.slices div 2
   var bloom, halation, grain: float32
   var filmMode = fmAcesLegacy
+  var gradeActive = false
+  var gradeLift, gradeGamma, gradeGain: Vec3
+  var gradeContrast, gradeSaturation, gradeBloomThreshold: float32
   var guides, sampleGuides: Guides
-  for slice, _, screenTime in exposureTicks(frame, cfg):
-    let time = if timeMap == nil: screenTime else: timeMap(screenTime)
-    var scene = shot(time)
+  let nominal = clock.tickAt(frame, cfg.fps).value
+  let half = int64(24000.0*cfg.fps.den.float64/cfg.fps.num.float64*cfg.shutter.toFloat64/360)
+  var times: seq[Tick]
+  for _, _, screenTime in exposureTicks(frame, cfg):
+    times.add(if timeMap == nil: screenTime else: timeMap(screenTime))
+  when defined(sculptDevelopment) and defined(animWithGl):
+    let draw = if cfg.overlay==nil:nil else:(proc(image:var Image) =
+      cfg.overlay(image,frame,Tick(int64(nominal)-half),Tick(int64(nominal)+half)))
+    var ahead: Exposure  # The next slice, composed while the card traces this one.
+    var ready = false
+  for slice, time in times:
+    when defined(sculptDevelopment) and defined(animWithGl):
+      var scene = if ready: move(ahead) else: shot(time)
+      ready = false
+    else:
+      var scene = shot(time)
     if int64(scene.art.tick) != int64(time): raise newException(ValueError, "Shot lost the requested tick")
     let attributes = if not needGuides: nil elif slice == 0: addr guides else: addr sampleGuides
     let salt = uint32(slice)*29507
@@ -272,18 +305,27 @@ proc expose*(shot: Composition, frame: int, settings: Take, linearOutput = false
     when defined(sculptDevelopment) and defined(animWithGl):
       let fused=cfg.pipeline!=nil
       # The finish shader packs R first in the least significant byte.
-      let packed=if cpuEndian==littleEndian and fused and displayOnly and not linearOutput and linearPath.len==0 and
+      let last=slice==cfg.slices-1
+      let packed=if cpuEndian==littleEndian and fused and last and displayOnly and not linearOutput and linearPath.len==0 and
                     int64(cfg.width)*cfg.height<=writer.MaxImagePixels:addr result.rgb8 else:nil
+      let meanwhile = if last:duringTrace elif not cfg.overlap:nil else:(proc() =
+        ahead=shot(times[slice+1])
+        ready=true)
+      let following = if last:upcoming elif not cfg.overlap:nil else:(proc():ptr Exposure =
+        if ready:addr ahead else:nil)
       var image = if fused:
                     cfg.pipeline(scene,cfg.width*scale,cfg.height*scale,cfg.samples,
                       DeviceFrame(frame:frame,cut:cutTick,history:history,doubleSensor:cfg.doubleSensor,
-                                  linearOutput:linearOutput,linearPath:linearPath,duringTrace:duringTrace,rgb8:packed))
+                                  linearOutput:linearOutput,linearPath:linearPath,duringTrace:meanwhile,upcoming:following,rgb8:packed,
+                                  slice:slice,slices:cfg.slices,salt:salt,overlay:draw))
                   elif cfg.captureLinear == nil: studioCapture()
                   else: cfg.captureLinear(scene,cfg.width*scale,cfg.height*scale,cfg.samples,salt,attributes)
       let returnedScale=if fused:1 else:scale
-      if image.width!=cfg.width*returnedScale or image.height!=cfg.height*returnedScale:
+      if fused and not last:discard # Still adding up on the card.
+      elif image.width!=cfg.width*returnedScale or image.height!=cfg.height*returnedScale:
         raise newException(ValueError,"Unexpected capture dimensions from " & cfg.traceId)
-      if result.rgb8.len>0:
+      if fused and not last:discard
+      elif result.rgb8.len>0:
         if result.rgb8.len!=cfg.width*cfg.height*3:
           raise newException(ValueError,"Incomplete packed capture from " & cfg.traceId)
       elif image.rgba.len!=cfg.width*cfg.height*returnedScale*returnedScale or image.depthM.len!=image.rgba.len or
@@ -301,12 +343,20 @@ proc expose*(shot: Composition, frame: int, settings: Take, linearOutput = false
       halation = scene.light.halation
       grain = scene.light.grain
       filmMode = scene.light.film
+      gradeActive = scene.light.gradeActive
+      gradeLift = scene.light.gradeLift
+      gradeGamma = scene.light.gradeGamma
+      gradeGain = scene.light.gradeGain
+      gradeContrast = scene.light.gradeContrast
+      gradeSaturation = scene.light.gradeSaturation
+      gradeBloomThreshold = scene.light.gradeBloomThreshold
       for p in scene.art.pieces:
         result.names.add p.id
         result.sources.add p.source
         result.faces += p.mesh.triangles.len
     when defined(sculptDevelopment) and defined(animWithGl):
       if fused:
+        if not last:continue
         result.image=move(image)
         return
     if slice == 0:
@@ -334,10 +384,16 @@ proc expose*(shot: Composition, frame: int, settings: Take, linearOutput = false
     resolve2x(cfg.width*2, cfg.height*2, result.image.rgba, result.image.labels, result.image.depthM)
     result.image.width = cfg.width.int32
     result.image.height = cfg.height.int32
+  if cfg.overlay != nil:
+    cfg.overlay(result.image, frame, Tick(int64(nominal)-half), Tick(int64(nominal)+half))
   if linearPath.len > 0: result.image.writeLinear(linearPath)
   if not linearOutput:
     result.image.develop(bloom, film = filmMode, halation = halation,
-                         grain = grain, grainSeed = uint32(frame) * 7919'u32)
+                         grain = grain, grainSeed = uint32(frame) * 7919'u32,
+                         gradeActive = gradeActive, gradeLift = gradeLift,
+                         gradeGamma = gradeGamma, gradeGain = gradeGain,
+                         gradeContrast = gradeContrast, gradeSaturation = gradeSaturation,
+                         bloomThreshold = (if gradeBloomThreshold > 0'f32: gradeBloomThreshold else: 0.95'f32))
 
 proc writeFrame*(frame: RenderedFrame, stem: string, passes = false) =
   if frame.rgb8.len>0:

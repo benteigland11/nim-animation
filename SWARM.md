@@ -32,7 +32,7 @@ Implement every proc in the listed module using its type in contracts/ports.nim.
 | src/output/api.nim | save → Save, encode → Encode | O |
 | src/kernel/api.nim | validate → Validate, evaluate → Evaluate | K |
 | src/emitter/api.nim | lower → Lower | E |
-| src/device/api.nim | dispatch → Dispatch | D |
+| src/device/api.nim | removed with the OpenGL renderer | D |
 | src/layout/api.nim | packScene → PackScene | L |
 
 The math and clock helpers below complement these ports. Keep separate aliases for the severity enum's error member and any compiler error helper. The integration owner owns src/driver/, src/anim.nim, tests/integration/, all root scripts and configuration, contracts/, examples/ and the release notes. For tests importing ports, use a direct assignment such as `let check: ports.Resolve = planner.resolve`. A missing port is an incomplete gate.
@@ -107,7 +107,7 @@ Own src/layout/ and tests/layout/. Use an ordered descriptor for the example blo
 
 ### D — device and readback
 
-Own src/device/ and tests/device/. Handle context creation, capability output, resources, logs, dispatch, barriers, cleanup and test doubles. Use E's exact buffer format and validate D independently with an identity kernel and N spanning a workgroup edge. Read all five result numbers per sample. A software run and physical-device run must have separate manifests. Capture renderer identity from GL itself. When hardware is unavailable, continue software verification and leave that gate open.
+src/device/ and tests/device/ were removed with the OpenGL renderer. Historical ownership: Handle context creation, capability output, resources, logs, dispatch, barriers, cleanup and test doubles. Use E's exact buffer format and validate D independently with an identity kernel and N spanning a workgroup edge. Read all five result numbers per sample. A software run and physical-device run must have separate manifests. Capture renderer identity from GL itself. When hardware is unavailable, continue software verification and leave that gate open.
 
 ### J — combined light and final edit
 

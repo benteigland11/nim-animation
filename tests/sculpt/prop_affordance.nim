@@ -175,3 +175,112 @@ suite "prop_affordance":
     for p in art.pieces:
       p.mesh.validate()
       check p.mesh.triangles.len >= 12
+
+  test "measureOuterRadiusAtY and planGlassClink compute exact crystal-to-crystal contact":
+    # Revolve a realistic stemmed wine glass (belly radius = 0.041 m at y = 0.165 m)
+    let profile: seq[Profile] = @[
+      (0.001'f32, 0.000'f32),
+      (0.036'f32, 0.000'f32),
+      (0.035'f32, 0.004'f32),
+      (0.006'f32, 0.012'f32),
+      (0.0045'f32, 0.068'f32),
+      (0.005'f32, 0.105'f32),
+      (0.018'f32, 0.118'f32),
+      (0.035'f32, 0.140'f32),
+      (0.041'f32, 0.165'f32),
+      (0.038'f32, 0.195'f32),
+      (0.032'f32, 0.225'f32),
+      (0.030'f32, 0.225'f32),
+      (0.036'f32, 0.195'f32),
+      (0.039'f32, 0.165'f32),
+      (0.016'f32, 0.120'f32),
+      (0.001'f32, 0.112'f32),
+    ]
+    let glassA = revolve(profile, 48)
+    let glassB = revolve(profile, 48)
+
+    let meas = measureOuterRadiusAtY(glassA, 0.10'f32, 0.24'f32)
+    check abs(meas.maxRadius - 0.041'f32) < 1e-4'f32
+    check abs(meas.contactY - 0.165'f32) < 1e-4'f32
+
+    let restA = vec3(-0.24'f32, 0.763'f32, 0.05'f32)
+    let restB = vec3(0.24'f32, 0.763'f32, 0.05'f32)
+    let clinkCenter = vec3(0.0'f32, 1.06'f32, 0.02'f32)
+
+    # Full clink (lift = 1.0, clinkImpulse = 0.0): exact 1 mm crystal-to-crystal kiss
+    let plan = planGlassClink(
+      glassA, glassB, restA, restB, clinkCenter,
+      lift = 1.0'f32, tiltRad = 0.105'f32, clinkImpulse = 0.0'f32,
+      gripLocalY = 0.068'f32, contactGapM = 0.001'f32,
+      bowlYMin = 0.10'f32, bowlYMax = 0.24'f32
+    )
+    check isFinite(plan.poseA) and isFinite(plan.poseB)
+    check abs(plan.bowlGapM - 0.001'f32) < 0.002'f32
+
+    # Independently verify brute-force world-space bowl-to-bowl minimum distance (zero interpenetration!)
+    var bowlWorldA, bowlWorldB: seq[Vec3]
+    for v in glassA.vertices:
+      if v.y >= 0.10'f32 and v.y <= 0.24'f32:
+        bowlWorldA.add apply(plan.poseA, v).rawVec3
+    for v in glassB.vertices:
+      if v.y >= 0.10'f32 and v.y <= 0.24'f32:
+        bowlWorldB.add apply(plan.poseB, v).rawVec3
+
+    var maxXA = -Inf.float32
+    for a in bowlWorldA:
+      if a[0] > maxXA: maxXA = a[0]
+    var minXB = Inf.float32
+    for b in bowlWorldB:
+      if b[0] < minXB: minXB = b[0]
+    check minXB - maxXA >= 0.0009'f32  # zero X-overlap / zero interpenetration
+
+    var bruteMin = Inf.float32
+    for a in bowlWorldA:
+      for b in bowlWorldB:
+        let d = length(b - a)
+        if d < bruteMin: bruteMin = d
+    check abs(bruteMin - plan.bowlGapM) < 1e-5'f32
+    check bruteMin >= 0.0005'f32 and bruteMin <= 0.003'f32
+    check length(plan.contactPoint - clinkCenter) < 0.005'f32
+
+    # At rest (lift = 0.0), poses sit exactly on restA/restB and gripWorld matches stem height
+    let atRest = planGlassClink(glassA, glassB, restA, restB, clinkCenter, lift = 0.0'f32)
+    check length(atRest.poseA.translationPart - restA) < 1e-5'f32
+    check length(atRest.poseB.translationPart - restB) < 1e-5'f32
+    check length(atRest.gripWorldA - (restA + vec3(0'f32, 0.068'f32, 0'f32))) < 1e-5'f32
+    check length(atRest.gripWorldB - (restB + vec3(0'f32, 0.068'f32, 0'f32))) < 1e-5'f32
+
+    # Post-impact recoil separates the bowls symmetrically by ~6 mm at clinkImpulse = 1.0
+    let recoiled = planGlassClink(glassA, glassB, restA, restB, clinkCenter, lift = 1.0'f32, clinkImpulse = 1.0'f32)
+    check recoiled.bowlGapM > plan.bowlGapM + 0.005'f32
+    check recoiled.bowlGapM < plan.bowlGapM + 0.007'f32
+
+  test "wristPoseForPropGrip locks pinch point to gripWorld for left and right hands":
+    let gripWorld = vec3(0.14'f32, 0.96'f32, -0.05'f32)
+    let forearmDir = vec3(-0.65'f32, 0.35'f32, 0.67'f32)
+    let palmHintDir = vec3(0.25'f32, 0.85'f32, -0.45'f32)
+    let pinchLocal = vec3(-0.028'f32, 0.072'f32, 0.024'f32)
+
+    for isLeft in [true, false]:
+      let wrist = wristPoseForPropGrip(gripWorld, forearmDir, palmHintDir, pinchLocal, leftHand = isLeft)
+      check isFinite(wrist)
+      check inverse(wrist).issues.len == 0
+
+      let mapped = apply(wrist, localPoint(pinchLocal[0], pinchLocal[1], pinchLocal[2])).rawVec3
+      check length(mapped - gripWorld) < 1e-4'f32
+
+      # Verify local +Y aligns with unit(forearmDir) and local +Z is orthogonal with positive dot to palmHintDir
+      let origin = wrist.translationPart
+      let yWorld = apply(wrist, localPoint(0'f32, 1'f32, 0'f32)).rawVec3 - origin
+      let zWorld = apply(wrist, localPoint(0'f32, 0'f32, 1'f32)).rawVec3 - origin
+      let xWorld = apply(wrist, localPoint(1'f32, 0'f32, 0'f32)).rawVec3 - origin
+      check length(yWorld - unit(forearmDir)) < 1e-5'f32
+      check abs(dot(yWorld, zWorld)) < 1e-5'f32
+      check abs(dot(xWorld, yWorld)) < 1e-5'f32
+      check abs(dot(xWorld, zWorld)) < 1e-5'f32
+      check dot(zWorld, palmHintDir) > 0.0'f32
+      let det = dot(cross(xWorld, yWorld), zWorld)
+      if isLeft:
+        check abs(det - 1.0'f32) < 1e-5'f32
+      else:
+        check abs(det + 1.0'f32) < 1e-5'f32

@@ -5,13 +5,22 @@
     "version": "1.0.0",
     "domain": "modeling",
     "tags": [
-      "[TODO: add 3-5 tags]"
+      "sand",
+      "granular",
+      "vibration",
+      "particles",
+      "chladni"
     ]
   },
-  "description": "[TODO] Describe what Bouncing Grains does",
+  "description": "Deterministic loose grains that bounce on a vibrating table, gather along its still lines, pile up, avoid obstacles and fall off the edge.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
   },
-  "custom_notes": ""
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T21:53:53.168589+00:00",
+    "runtime": "nim 2.2.10"
+  }
 }

@@ -319,3 +319,109 @@ func firstContact*(a,b:ContactSurface,margin:float64,hit:var Clearance):bool =
     raise newException(ValueError,"Expected prepared surfaces and a finite nonnegative margin")
   hit=Clearance(distance:Inf,faceA: -1,faceB: -1)
   contact(a,b,0,0,margin*margin,hit)
+
+type
+  SweptSurface* = ref object
+    ## A fixed triangle roster. Each vertex moves linearly from start to finish.
+    tree: Tree
+    start, finish: seq[Triangle]
+  SweepHit* = object
+    ## A candidate interval in normalized motion time, not a global first hit.
+    ## Only witnessed hits have a sampled pair at or inside the margin.
+    first*, last*, sample*: float64
+    witnessed*: bool
+    pair*: Clearance
+
+func sweptSurface*(start, finish: openArray[array[3,float32]],
+                   faces: openArray[Face]): SweptSurface =
+  ## Both endpoints use the same datum and length units as meshClearance.
+  if start.len != finish.len: raise newException(ValueError,"Changed vertex count")
+  validate(start,faces)
+  validate(finish,faces)
+  new result
+  for i,f in faces:
+    let a = triangle(start,f)
+    let b = triangle(finish,f)
+    result.start.add a
+    result.finish.add b
+    var box = bounds(a)
+    let other = bounds(b)
+    for k in 0..2:
+      box.low[k] = min(box.low[k],other.low[k])
+      box.high[k] = max(box.high[k],other.high[k])
+    result.tree.order.add i
+    result.tree.boxes.add box
+  discard result.tree.build(0,faces.len)
+
+func atTime(a,b:Triangle,t:float64):Triangle =
+  if t==0:return a
+  if t==1:return b
+  for i in 0..2:result[i]=along(a[i],b[i]-a[i],t)
+
+func separated(a,b:Triangle,axis:Position,limit:float64):bool =
+  # The same oriented plane normal must separate all nine vertex pairs
+  # at both endpoints. Each projected difference is affine in time.
+  for p in a:
+    for q in b:
+      if dot(p-q,axis)<=limit:return false
+  true
+
+func triangleSweep(a0,a1,b0,b1:Triangle,lo,hi,margin:float64,depth:int,
+                   hit:var SweepHit):bool =
+  let mid=(lo+hi)*0.5
+  let a=atTime(a0,a1,0.5)
+  let b=atTime(b0,b1,0.5)
+  var pair=Clearance(distance:Inf)
+  closest(a,b,pair)
+  pair.distance=sqrt(pair.distance)
+  if pair.distance>margin:
+    let axis=pair.pointA-pair.pointB
+    # Round towards uncertainty for nearly coincident or grazing surfaces.
+    var scale=1.0
+    for p in [a0,a1,b0,b1]:
+      for v in p:
+        for c in v:scale=max(scale,abs(c))
+    let limit=(margin+scale*1.5e-14)*pair.distance
+    if separated(a0,b0,axis,limit) and separated(a1,b1,axis,limit):
+      return false
+  if pair.distance<=margin or depth==0 or lo==hi:
+    hit=SweepHit(first:lo,last:hi,sample:mid,witnessed:pair.distance<=margin,pair:pair)
+    return true
+  triangleSweep(a0,a,b0,b,lo,mid,margin,depth-1,hit) or
+    triangleSweep(a,a1,b,b1,mid,hi,margin,depth-1,hit)
+
+func sweepNodes(a,b:SweptSurface,i,j:int,lo,hi,margin:float64,depth:int,
+                hit:var SweepHit):bool =
+  let x=a.tree.nodes[i]
+  let y=b.tree.nodes[j]
+  let limit=margin*margin
+  if lowerBound(x.box,y.box)>limit:return false
+  if x.left!=0 and (y.left==0 or x.past-x.first>=y.past-y.first):
+    return sweepNodes(a,b,x.left,j,lo,hi,margin,depth,hit) or
+           sweepNodes(a,b,x.right,j,lo,hi,margin,depth,hit)
+  if y.left!=0:
+    return sweepNodes(a,b,i,y.left,lo,hi,margin,depth,hit) or
+           sweepNodes(a,b,i,y.right,lo,hi,margin,depth,hit)
+  for u in x.first..<x.past:
+    let m=a.tree.order[u]
+    if lowerBound(a.tree.boxes[m],y.box)>limit:continue
+    for v in y.first..<y.past:
+      let n=b.tree.order[v]
+      if lowerBound(a.tree.boxes[m],b.tree.boxes[n])>limit:continue
+      if triangleSweep(atTime(a.start[m],a.finish[m],lo),atTime(a.start[m],a.finish[m],hi),
+                       atTime(b.start[n],b.finish[n],lo),atTime(b.start[n],b.finish[n],hi),
+                       lo,hi,margin,depth,hit):
+        hit.pair.faceA=m
+        hit.pair.faceB=n
+        return true
+
+func sweepContact*(a,b:SweptSurface,margin:float64,hit:var SweepHit,
+                   first=0.0,last=1.0,maxDepth=22):bool =
+  ## Conservative continuous surface query on [first,last] within [0,1].
+  ## Margin is nonnegative in model units. Depth 0..48 bounds bisection.
+  ## An unresolved interval returns true. Enclosed stock needs a separate fit.
+  if a==nil or b==nil or not (margin>=0 and margin<Inf and
+      first>=0 and first<=last and last<=1) or maxDepth notin 0..48:
+    raise newException(ValueError,"Invalid surface sweep or time window")
+  hit=default(SweepHit)
+  sweepNodes(a,b,0,0,first,last,margin,maxDepth,hit)

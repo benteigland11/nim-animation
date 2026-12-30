@@ -24,12 +24,15 @@ proc attach(batch,shape:Mesh,axis:Pose,size,tint:float32) =
   for face in shape.triangles:
     batch.triangles.add [first+face[0],first+face[1],first+face[2]]
 
-func tissue(p:ShadingPoint,r:var SurfaceResponse) {.raises:[].} =
-  let edge=abs(p.v-0.5)
-  let fold=1-ease(0.012,0.065,edge)
-  let veins=pow(max(0'f32,cos(64*p.u-11*edge)),13)
-  let fleck=valueNoise3(p.local.rawVec3*513,91)
-  r.dye=r.dye*(0.66+0.44*p.u+0.13*veins+0.35*fold+0.19*fleck)*p.varying[0]
+dualSurface tissue:
+  let edge = abs(v - 0.5)
+  let fold = 1.0 - ease(0.012, 0.065, edge)
+  let veins = pow(max(0.0, cos(64.0 * u - 11.0 * edge)), 13.0)
+  let fleck = noise(x * 513.0 + 13.7, y * 513.0 - 9.2, z * 513.0 + 5.3)
+  let mul = (0.66 + 0.44 * u + 0.13 * veins + 0.35 * fold + 0.19 * fleck) * varyingX
+  red = red * mul
+  green = green * mul
+  blue = blue * mul
 
 proc bunch*(height:Metres,colour:Vec3,seed=19'u32,stems=32,
             rays:static[int]=11,florets:static[int]=17):Bouquet =
@@ -41,9 +44,9 @@ proc bunch*(height:Metres,colour:Vec3,seed=19'u32,stems=32,
   if not (length in 0.05'f32..3'f32 and stems in 1..256 and isFinite(colour) and
       min(colour[0],min(colour[1],colour[2]))>=0):
     raise newException(ValueError,"Invalid bunch size or colour")
-  result.ray=enamel(colour,0,0.64,sheen=0.12).backlit(0.42).coated(shader=tissue)
-  result.seed=enamel(vec3(colour[0]*0.64,colour[1]*0.39,colour[2]*0.21),0,0.81).backlit(0.17).coated(shader=tissue)
-  result.leaf=enamel(vec3(0.061,0.102,0.021),0,0.68).backlit(0.33).coated(shader=tissue)
+  result.ray=enamel(colour,0,0.64,sheen=0.12).backlit(0.42).withSurface(tissue)
+  result.seed=enamel(vec3(colour[0]*0.64,colour[1]*0.39,colour[2]*0.21),0,0.81).backlit(0.17).withSurface(tissue)
+  result.leaf=enamel(vec3(0.061,0.102,0.021),0,0.68).backlit(0.33).withSurface(tissue)
   let leaf=patch(7,4,proc(u,v:float32):Point[Local]=
     let x=2*v-1
     let w=0.026*(0.03+sin(u*PI))*(1.3-u*0.61)

@@ -222,7 +222,7 @@ import std/macros
 type
   HairCut* = enum classicCut, buzzCut, pixie, roundedCrop, chinBob, shoulderLength,
     waistLength, highBun, ponytail, braid, taperCut
-  CombFlow* = enum sweptBack, parted, brushedForward
+  CombFlow* = enum sweptBack, parted, brushedForward, curtains
   BarberProfile* = object
     guardMm*,crownMm*,frontMm*,fade*,templeGrey*,whorl*:float32
     flow*:CombFlow
@@ -334,11 +334,13 @@ include hairlocks
 type
   HeadPath* = proc(t:Tick):Mount {.closure.}
   HairWind* = proc(t:Tick):Vec3 {.closure.}
+  HairWindField* = proc(t:Tick,at:Point[World]):Vec3 {.closure.} ## Air velocity in world m/s.
   HairLoad* = object
     ## Filtered world-space accelerations across the head, in m/s².
     left,right,nape:Vec3
     ends:array[3,Vec3]
     contact:ColliderSdf
+    fringeLift,fringeClock:float32
 
 func hairLoad*(wind=vec3(0,0,0),acceleration=vec3(0,0,0),contact:ColliderSdf=nil):HairLoad =
   ## A steady wind in m/s. Supply an optional signed-distance boundary
@@ -348,10 +350,12 @@ func hairLoad*(wind=vec3(0,0,0),acceleration=vec3(0,0,0),contact:ColliderSdf=nil
   let force=wind*(0.39*length(wind))-acceleration
   HairLoad(left:force,right:force,nape:force,ends:[force,force,force],contact:contact)
 
-proc hairResponse*(at:Tick,head:HeadPath,wind:HairWind=nil,contact:ColliderSdf=nil):HairLoad =
+proc hairResponse*(at:Tick,head:HeadPath,wind:HairWind=nil,contact:ColliderSdf=nil,
+                   field:HairWindField=nil):HairLoad =
   ## Reintegrate a damped guide at three anchors on a fixed 120 Hz clock.
   ## No mutable simulation cursor. A shutter may seek in either direction.
   if head==nil:raise newException(ValueError,"Expected a head trajectory")
+  if wind!=nil and field!=nil:raise newException(ValueError,"Choose a wind track or a spatial field")
   const
     step=400'i64
     dt=1'f32/120
@@ -360,7 +364,11 @@ proc hairResponse*(at:Tick,head:HeadPath,wind:HairWind=nil,contact:ColliderSdf=n
   for frame in -98..0:
     let t=Tick(int64(at)+frame.int64*step)
     let site=head(t)
-    let air=if wind==nil:vec3(0,0,0) else:wind(t)
+    # Sample the field along the actual history, including pre-roll. The
+    # anchor velocities below already account for head motion through air.
+    let air=if field!=nil:field(t,site.worldPoint(localPoint(0,0,0)))
+            elif wind!=nil:wind(t)
+            else:vec3(0,0,0)
     for j,p in anchors:
       let q=site.worldPoint(p).rawVec3
       let v=(q-pos[j])*(1/dt)
@@ -376,6 +384,16 @@ proc hairResponse*(at:Tick,head:HeadPath,wind:HairWind=nil,contact:ColliderSdf=n
       velocity[j]=v
       pos[j]=q
   result=HairLoad(left:filtered[0],right:filtered[1],nape:filtered[2],ends:ends,contact:contact)
+
+func liftFringe*(load:HairLoad,lift,sec:float32):HairLoad =
+  ## Blow the fringe up off the forehead, as an upward breath does. Lift is
+  ## the angle its ends reach, 0..2 radians. Seconds drive the flutter. The
+  ## rest of the hair keeps its own load.
+  if lift notin 0'f32..2'f32 or not isFinite(sec):
+    raise newException(ValueError,"Expected 0..2 radians of fringe lift")
+  result=load
+  result.fringeLift=lift
+  result.fringeClock=sec
 
 proc guardSegment*(load:HairLoad,prev:Vec3,p:var Vec3,len:float32) =
   ## Constrain one free point against the head-space guard without stretching.
@@ -422,7 +440,7 @@ proc swayedHair*(rest:Mesh,plan:HairPlan,site:Mount,load=HairLoad()):Mesh =
   let right=tilt(load.right)
   let nape=tilt(load.nape)
   let tips=[tilt(load.ends[0]),tilt(load.ends[1]),tilt(load.ends[2])]
-  if load.contact==nil and max(length(nape),max(length(left),length(right)))<0.00001 and
+  if load.fringeLift==0 and load.contact==nil and max(length(nape),max(length(left),length(right)))<0.00001 and
       max(length(tips[2]),max(length(tips[0]),length(tips[1])))<0.00001:return rest
   new result
   result[]=rest[]
@@ -460,6 +478,33 @@ proc swayedHair*(rest:Mesh,plan:HairPlan,site:Mount,load=HairLoad()):Mesh =
       load.guardSegment(prev,p,length(delta))
       for d in 0..2:result.curveVertices[k][d]=p[d]
       prev=p
+  if load.fringeLift>0:
+    # A fringe is combed down and carries no free span. Find its strands by
+    # where they end, above the eyes, and roll them up from the hairline.
+    var free=newSeq[bool](rest.curveVertices.len)
+    for span in rest.curveMotion:free[span.b]=true
+    var root=0
+    for i,n in rest.curveSegments:
+      let v=n.int
+      if i==0 or rest.curveSegments[i-1].int!=v-1:root=v
+      if i<rest.curveSegments.high and rest.curveSegments[i+1].int==v+1:continue
+      let last=v+1
+      let tip=at(last)
+      if free[last] or tip[2]<0.045 or tip[1]< -0.105 or abs(tip[0])>0.085:continue
+      # Neighbouring hairs share a gust, then each tip shivers on its own.
+      let lock=variation(5417,int(floor((tip[0]+0.1)*110)))
+      let hair=variation(977,root)
+      let shiver=0.13*sin(load.fringeClock*(38+9*hair.draw(0))+Turn*lock.draw(1))
+      let peak=load.fringeLift*lock.draw(0,0.55,1.05)*hair.draw(1,0.72,1.12)*(1+shiver)
+      let axis=cross(vec3(0,-1,0),unit(vec3(tip[0],0,tip[2])))
+      var prev=at(root)
+      for k in root+1..last:
+        let delta=at(k)-at(k-1)
+        let angle=peak*ease(0.40,0.86,float32(k-root)/float32(last-root))
+        let c=cos(angle)
+        let p=prev+delta*c+cross(axis,delta)*sin(angle)+axis*((1-c)*dot(axis,delta))
+        for d in 0..2:result.curveVertices[k][d]=p[d]
+        prev=p
 
 proc watchCap*(head:Mesh,foldMm=38'f32,loftMm=24'f32):tuple[crown,band:Mesh] =
   ## Fit once in the rest head's crown frame. The turned brim descends

@@ -192,7 +192,109 @@ func barkGrain(p: ShadingPoint, s: var SurfaceResponse) {.gcsafe, raises: [].} =
   s.dye=vec3(0.12,0.075,0.046)*max(0.18'f32,1+grain*1.45)+
     vec3(0.16,0.176,0.078)*max(0'f32,lichen-0.2)
 
-proc addOliveBronzeTree*(art: var Sculpture, site: Mount, seed: uint32, scale = 1.0'f32, t = Tick(0), limbs = 14, closeBark = false) =
+# Resolve metre-scale colour and centimetre-scale bark plates in the same
+# material on CPU and GPU. Fluting alone reads as polished wood in a low sun.
+dualSurface oakRind:
+  let warp=fbm(5.0*worldX,2.7*worldY,5.0*worldZ)
+  let barkX=worldX+0.021*warp
+  let barkZ=worldZ-0.018*warp
+  let fissure=ridged(38.0*barkX,4.5*worldY,38.0*barkZ)
+  let chip=fbm(110.0*barkX,29.0*worldY,110.0*barkZ)
+  let plate=ease(0.32,0.76,fissure+0.18*chip)
+  let moss=ease(0.24,0.58,fbm(7.0*barkX,6.0*worldY,7.0*barkZ)+0.19*chip)
+  let value=clamp(0.46+0.9*plate+0.58*chip+0.4*warp,0.16,1.8)
+  relief=0.0027*plate+0.00075*chip+0.0006*moss
+  red=0.092*value+0.062*moss
+  green=0.061*value+0.081*moss
+  blue=0.039*value+0.034*moss
+  roughness=0.91
+
+proc oakSpray(seed:uint32):Mesh =
+  # A spray pivots about the origin of its parent twig. Alternate leaves
+  # down six shoots and sample each petiole at an actual stem ring.
+  let cluster=Mesh()
+  proc append(piece:Mesh) =
+    let base=int32(cluster.vertices.len)
+    cluster.vertices.add piece.vertices
+    cluster.normals.add piece.normals
+    cluster.uv.add piece.uv
+    for tri in piece.triangles:
+      cluster.triangles.add [base+tri[0],base+tri[1],base+tri[2]]
+  let up=vec3(0,1,0)
+  for arm in scatter(6,seed):
+    let a=arm.index.float32*2.4+arm.draw(0,-0.26,0.26)
+    let outwards=vec3(cos(a),0,sin(a))
+    let across=vec3(-sin(a),0,cos(a))
+    let reach=arm.draw(1,0.34,0.58)
+    let lift=arm.draw(2,-0.28,0.48)
+    proc stem(v:float32):Point[Local] =
+      Point[Local](outwards*(v*reach)+up*(v*lift+0.067*sin(3.1*v))+across*(0.046*sin(4.6*v)))
+    append(sweep(stem,proc(v:float32):float32=0.005-0.0036*v,7,3))
+    for leaf in scatter(6,seed+uint32(arm.index*47+91)):
+      let root=stem(float32(leaf.index+2)/7).rawVec3
+      let direction=if leaf.index mod 2==0:1'f32 else: -1'f32
+      let axis=unit(outwards*leaf.draw(0,0.45,1.1)+across*(direction*leaf.draw(1,0.32,1.08))+
+                    up*leaf.draw(2,-0.70,0.85))
+      let width=unit(cross(axis,up)+up*leaf.draw(3,-0.8,0.8))
+      let len=leaf.draw(4,0.133,0.236)
+      append(patch(2,5,proc(u,v:float32):Point[Local] =
+        let edge=2*u-1
+        let half=0.018+0.30*sin(v*Turn*0.5)*(0.78+0.4*v)
+        let arc=0.35*v*(0.61-v)+0.053*abs(edge)*sin(v*Turn*0.5)
+        Point[Local](root+(axis*v+width*(edge*half)+up*arc)*len)))
+  cluster
+
+let oakSprays=[oakSpray(531),oakSpray(783),oakSpray(223)]
+
+proc spreadingCrown(art:var Sculpture,tree:Mount,spine:Curve,seed:uint32,limbs:int,time:float32) =
+  # Stagger branch collars up the leader. A lower limb grows farther
+  # sideways, with its own elbow, forks and fine pendulous branch tips.
+  let wood=matBark.withSurface(oakRind)
+  let up=vec3(0,1,0)
+  for b in scatter(limbs,seed):
+    let tier=(b.index.float32+b.draw(0,0.1,0.9))/limbs.float32
+    let angle=b.index.float32*2.39996+b.draw(1,-0.38,0.38)+float32(seed mod 13)
+    let outwards=vec3(sin(angle),0,cos(angle))
+    let side=vec3(cos(angle),0,-sin(angle))
+    let start=spine(0.46+0.53*tier).rawVec3
+    let span=b.draw(2,2.25,3.39)*(1-0.57*tier*tier)
+    let rise=b.draw(3,0.98,1.64)+0.66*tier
+    let twist=b.draw(4,-0.46,0.46)
+    let breeze=0.052*sin(1.75*time+angle)
+    let thick=b.draw(5,0.092,0.126)*(1-0.51*tier)
+    let limb=tree.child("limb" & $b.index,identity[Local,Local]())
+    proc branch(u:float32):Point[Local] =
+      let lateral=twist*sin(3.1*u)+0.085*sin(u*8.6)+breeze*u*u
+      let climb=rise*(u+0.16*sin(u*Turn))+0.084*sin(u*11.2)
+      Point[Local](start+outwards*(span*u*(0.67+0.33*u))+side*lateral+up*climb)
+    proc gauge(u:float32):float32 = thick*(1-0.89*u+0.32*exp(-18*u))
+    art.put(limb,"arm",sweep(branch,gauge,22,12),wood)
+    for f in scatter(6,seed+uint32(b.index*641+18)):
+      let at=0.24+0.139*f.index.float32+f.draw(0,-0.045,0.045)
+      let fork=limb.child("fork" & $f.index,identity[Local,Local]())
+      let joint=branch(at).rawVec3
+      let hand=if f.index mod 2==0:1'f32 else: -1'f32
+      let spread=f.draw(1,0.51,1.09)*hand
+      let along=f.draw(2,0.26,0.87)
+      let loft=f.draw(3,0.06,0.96)+0.28*tier
+      let flutter=0.06*sin(time*2.6+angle+at*5)
+      proc twig(u:float32):Point[Local] =
+        Point[Local](joint+outwards*(along*u+0.09*sin(5*u))+
+          side*(u*spread+flutter*u*u)+up*(loft*u+0.18*sin(3.9*u)))
+      let r=gauge(at)*0.53
+      art.put(fork,"twig",sweep(twig,proc(u:float32):float32=r*(1-0.90*u),9,6),wood)
+      for s in scatter(6,seed+uint32((b.index*6+f.index)*341+9)):
+        let u=0.29+0.131*s.index.float32+s.draw(0,-0.05,0.05)
+        let p=twig(u).rawVec3
+        let a=s.draw(3,0.69,1.01)
+        let tone=clamp(0.21*tier+0.33*u+0.57*s.draw(4),0'f32,1'f32)
+        let hue=vec3(0.021,0.073,0.013)+vec3(0.143,0.197,0.021)*tone
+        let pose=moveBy(p[0],p[1],p[2])*yaw(radians(s.draw(5)*Turn))*
+          pitch(radians(s.draw(6,-0.88,0.72)+flutter*2))*stretch(a,a*0.83,a)
+        art.put(fork,"spray" & $s.index,oakSprays[(b.index+f.index+s.index) mod 3],
+          enamel(hue,0,0.84).backlit(0.40),pose)
+
+proc addOliveBronzeTree*(art: var Sculpture, site: Mount, seed: uint32, scale = 1.0'f32, t = Tick(0), limbs = 14, closeBark = false, spreading = false) =
   ## Photorealistic branching tree with curved swept trunk, spreading boughs, forks,
   ## and hundreds of individual veined olive-bronze-crimson leaf blades (zero spheres!).
   let time = secs(t)
@@ -202,7 +304,7 @@ proc addOliveBronzeTree*(art: var Sculpture, site: Mount, seed: uint32, scale = 
                u * 5.2'f32,
                0.11'f32 * cos(u * 2.9'f32 + float32(seed mod 5'u32)))
   proc radius(u:float32):float32 = 0.24'f32 * (1.0'f32 - 0.68'f32 * u)
-  if closeBark:
+  if closeBark or spreading:
     # Fluted root flare and lengthwise fissures share the branch spine.
     proc profile(u,v:float32):array[2,float32] =
       let a=u*Turn
@@ -211,7 +313,11 @@ proc addOliveBronzeTree*(art: var Sculpture, site: Mount, seed: uint32, scale = 
       let roots=(0.11+0.071*cos(7*a+v*5)+0.027*cos(4*a))*exp(-v*15)
       let r=radius(v)*(1+0.084*furrow+0.046*sin(11*a+v*7))+roots
       [(r*cos(a)).float32,(r*sin(a)).float32]
-    art.put(tree,"bole",skin(spine,profile,144,144),matBark.coated(shader=barkGrain))
+    let bark=if spreading:matBark.withSurface(oakRind) else:matBark.coated(shader=barkGrain)
+    art.put(tree,"bole",skin(spine,profile,144,144),bark)
+    if spreading:
+      art.spreadingCrown(tree,spine,seed,limbs,time)
+      return
   else:
     art.put(tree,"bole",sweep(spine,radius,10,8),matBark)
 

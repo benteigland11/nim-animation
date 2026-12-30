@@ -7,14 +7,15 @@ const
   phones = [(0,"_"),(4800,"m"),(7440,"'aU"),(21360,"p"),(24720,"i:"),
             (32880,"v"),(37200,"'aI"),(48000,"b"),(49920,"oU"),(60240,"_")]
   length=76800
-  original=speechTrack(phones,length)
-  enhanced=expressiveSpeech(phones,length)
+  original=expressiveSpeech(phones,length,0)
+  enhanced=speechTrack(phones,length)
   plain=original.phrase(10000,emphatic)
   spoken=enhanced.phrase(10000,emphatic)
-  zero=expressiveSpeech(phones,length,0).phrase(10000,emphatic)
+  zero=original.phrase(10000,emphatic)
   half=expressiveSpeech(phones,length,0.5).phrase(10000,emphatic)
 
 static:
+  doAssert enhanced==expressiveSpeech(phones,length)
   doAssert not compiles(block:
     const bad=expressiveSpeech(phones,length,1.5)
     discard bad)

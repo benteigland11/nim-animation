@@ -6,6 +6,7 @@ static:
   doAssert preset.renderChannel == (when defined(sculptDevelopment): RenderChannel.development
                                     else: RenderChannel.production)
   doAssert declared(prepareCast) and declared(hearOut) and declared(addReaction)
+  doAssert declared(recordedSpeech) and declared(recordedTrack) and declared(RecordedSpeech)
   doAssert declared(ensembleTargets) and declared(carrySpeech)
 
 when defined(sculptDevelopment):

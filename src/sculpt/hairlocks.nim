@@ -243,6 +243,10 @@ proc barberLocks(s:Scalp,plan:HairPlan,count:int,locks:var seq[Strand]) =
       of parted:vec3(side*0.87,0,-1.07-0.27*front)
       of sweptBack:vec3(side*0.21,0,-1)
       of brushedForward:vec3(-split+0.14*root[0],0,1)
+      of curtains:
+        # Part at the crown and let the long front fall diagonally
+        # across the temples. Comb the occipital hair down the nape.
+        vec3(side*(0.46+0.46*front),-0.19,1.48*ease(-0.32,0.47,root[2])-0.62)
     let swirl=cross(whorl,direction)
     let crown=ease(0.86,0.13,length(root-whorl))
     let across=vec3(cos(a),0,-sin(a))
@@ -251,7 +255,10 @@ proc barberLocks(s:Scalp,plan:HairPlan,count:int,locks:var seq[Strand]) =
     let tangent=lay-direction*dot(lay,direction)
     let flow=if length(tangent)>1e-6:unit(tangent) else:across
     let lateral=cross(direction,flow)
-    let tilt=if curly:0.86+0.23*top-0.38*occiput else:0.44+0.16*top+0.17*front+0.21*occiput
+    let curtain=p.flow==curtains and not curly
+    let tilt=if curly:0.86+0.23*top-0.38*occiput
+             elif curtain:0.28+0.14*top+0.20*front
+             else:0.44+0.16*top+0.17*front+0.21*occiput
     let gather=(guide-root)*(drawn*0.08/max(0.012'f32,cut))
     let wave=g.draw(3,0,Turn)+i.draw(3,-2.6,2.6)*(1-plan.clumping)
     let turns=cut*[2'f32,15,37,89][tex]*g.draw(9,0.84,1.18)
@@ -262,7 +269,8 @@ proc barberLocks(s:Scalp,plan:HairPlan,count:int,locks:var seq[Strand]) =
     var k=0
     for step in coilSteps(cut,axial,turns,wave,steps):
       let u=(k.float32+0.5)/steps.float32
-      let slope=tilt-(if curly:0.35'f32 else:1.03'f32)*u+plan.frizz*0.18*i.fuzz(u)
+      let fall=if curtain:0.58*ease(0.10,0.84,u) elif curly:0.35*u else:1.03*u
+      let slope=tilt-fall+plan.frizz*0.18*i.fuzz(u)
       let dir=unit(point-s.center)
       let forward=cross(lateral,dir)
       let lead=forward*cos(slope)+dir*sin(slope)

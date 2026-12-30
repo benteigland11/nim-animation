@@ -5,7 +5,7 @@
 ## integrated vehicle travel speed/distance, and subtle camera vibration from
 ## ONE shared horizontal car-acceleration timeline on the 48 kHz Tick clock.
 import std/math
-import ./[recovery, procession, skeletaldynamics]
+import ./[recovery, procession, skeletaldynamics, stride, human]
 export recovery, procession, skeletaldynamics
 
 type
@@ -362,15 +362,40 @@ func cameraVibration*(v: VehicleMotion, t: Tick): Vec3 =
   let rumbleZ = -a[2] * 0.008'f32 + 0.0012'f32 * sin(s * 17.3'f32) * joltMag
   vec3(rumbleX, rumbleY, rumbleZ)
 
+func applyKneeCrouch*(beat: var WalkBeat, style: WalkStyle, dropM: float32) =
+  ## Lower pelvis and re-solve both knees cleanly without altering foot/ankle positions.
+  if dropM <= 1e-4'f32: return
+  let reach = style.thigh + style.shin
+  let minSpan = abs(style.thigh - style.shin) + 0.08'f32
+  var safeDrop = dropM
+  for leg in beat.gait.legs:
+    let d = leg.ankle - leg.hip
+    let horiz2 = d[0]*d[0] + d[2]*d[2]
+    let maxHorizY = -sqrt(max(0.01'f32, minSpan*minSpan - horiz2))
+    let maxDropForLeg = max(0'f32, maxHorizY - d[1])
+    safeDrop = min(safeDrop, maxDropForLeg)
+  if safeDrop <= 1e-4'f32: return
+  beat.gait.pelvis[1] -= safeDrop
+  beat.lift[1] -= safeDrop
+  for leg in beat.gait.legs.mitems:
+    let span = leg.ankle - leg.hip
+    let pole = leg.knee - leg.hip
+    let aim = pole - span * (dot(pole, span) / max(1e-6'f32, dot(span, span)))
+    leg.hip[1] -= safeDrop
+    let newDelta = leg.ankle - leg.hip
+    if dot(newDelta, newDelta) < reach * reach * 0.996'f32:
+      leg.solveKnee(style.thigh, style.shin, aim)
+
 func naturalBalanceBeat*(take: BalanceTake, style: WalkStyle, t: Tick,
                          armFlexBias = 0.22'f32,
                          poleSide = 1'f32,
-                         poleReach = 0'f32): WalkBeat =
+                         poleReach = 0'f32,
+                         crouchBias = 0.0'f32,
+                         reachArm = ArmPose(),
+                         useReachArm = false): WalkBeat =
   ## Enhances recoveryBeat with solver-driven torso lean, pitch, hip/shoulder
-  ## counter-rotation, delayed follow-through, and clean elbow/wrist articulation
-  ## while preserving every solver-computed foot/ankle trajectory verbatim.
-  ## Optional poleReach in 0..1 extends the pole-side arm toward the grab pole
-  ## (and retracts it cleanly as poleReach returns to 0).
+  ## counter-rotation, athletic knee crouch, delayed follow-through, and clean
+  ## elbow/wrist articulation while preserving solver foot/ankle trajectories.
   result = take.recoveryBeat(style, t)
   let f = take.balanceAt(t)
   let tLag = Tick(max(0'i64, int64(t) - 6720'i64)) ## 140 ms inertial follow-through
@@ -384,42 +409,321 @@ func naturalBalanceBeat*(take: BalanceTake, style: WalkStyle, t: Tick,
   let fwdLag  = fLag.commandVelocity[1].float32
   let fx = f.force[0].float32 / 73.0'f32
   let fz = f.force[1].float32 / 73.0'f32
-  let breath = 0.014'f32 * sin(s * 2.1'f32)
+  let breath = 0.016'f32 * sin(s * 2.1'f32)
   let footDrift = f.soles[1][2] - f.soles[0][2]
   let footSpan  = f.soles[1][0] - f.soles[0][0]
 
-  # 1. Expressive torso lean (bank) & pitch (incline) with follow-through:
-  # Lean subtly with inertial force, counter-lean as the catch foot plants.
-  let dynBank = clamp(-fx * 0.075'f32 - sideV * 0.16'f32 + sideLag * 0.08'f32, -0.24'f32, 0.24'f32)
-  let dynIncline = clamp(fz * 0.065'f32 + fwdV * 0.18'f32 - fwdLag * 0.07'f32 + 0.05'f32 * brace, -0.18'f32, 0.28'f32)
-  result.stance.bank = clamp(result.stance.bank + dynBank, -0.28'f32, 0.28'f32)
-  result.stance.incline = clamp(result.stance.incline + dynIncline, -0.18'f32, 0.32'f32)
-  result.stance.rounding = clamp(result.stance.rounding + 0.042'f32 * brace + breath, -0.04'f32, 0.16'f32)
+  # 0. Subtle weighted knee cushion (opt-in via crouchBias > 0)
+  if crouchBias > 0.0001'f32:
+    let dynCrouch = crouchBias + 0.022'f32 * brace + 0.008'f32 * min(1.0'f32, hypot(fx, fz) * 0.5'f32)
+    result.applyKneeCrouch(style, min(0.055'f32, dynCrouch))
 
-  # 2. Hip & shoulder counter-rotation driven by step drift and catch velocity
-  let hipTurn = clamp(-footDrift * 0.35'f32 + sideV * 0.16'f32, -0.30'f32, 0.30'f32)
-  let hipBank = clamp(sideV * 0.10'f32 + (f.leftShare.float32 - 0.5'f32) * 0.09'f32, -0.12'f32, 0.12'f32)
-  let shoulderTurn = clamp(-sideV * 0.22'f32 + footDrift * 0.42'f32 + poleReach * poleSide * 0.18'f32, -0.42'f32, 0.42'f32)
-  result.stance.pelvicTurn = clamp(result.stance.pelvicTurn + hipTurn, -0.34'f32, 0.34'f32)
-  result.stance.pelvicBank = clamp(result.stance.pelvicBank + hipBank, -0.14'f32, 0.14'f32)
-  result.stance.turn = clamp(result.stance.turn + shoulderTurn, -0.45'f32, 0.45'f32)
+  # 1. Anatomically coherent torso lean (bank) & pitch (incline) — avoids garment waist shear
+  let dynBank = clamp(-fx * 0.048'f32 - sideV * 0.095'f32 + sideLag * 0.035'f32, -0.11'f32, 0.11'f32)
+  let dynIncline = clamp(fz * 0.048'f32 + fwdV * 0.11'f32 - fwdLag * 0.035'f32 + 0.036'f32 * brace + crouchBias * 0.45'f32, -0.10'f32, 0.16'f32)
+  result.stance.bank = clamp(result.stance.bank + dynBank, -0.12'f32, 0.12'f32)
+  result.stance.incline = clamp(result.stance.incline + dynIncline, -0.10'f32, 0.18'f32)
+  result.stance.rounding = clamp(result.stance.rounding + 0.032'f32 * brace + breath, -0.02'f32, 0.10'f32)
 
-  # 3. Clean, human arm counterbalance + optional pole-reach/refusal gesture
+  # 2. Coherent hip & shoulder rotation (pelvis follows bank softly, never fighting chest twist)
+  let hipTurn = clamp(-footDrift * 0.14'f32 + sideV * 0.08'f32, -0.11'f32, 0.11'f32)
+  let hipBank = clamp(dynBank * 0.25'f32 + (f.leftShare.float32 - 0.5'f32) * 0.03'f32, -0.05'f32, 0.05'f32)
+  let shoulderTurn = clamp(-sideV * 0.11'f32 + footDrift * 0.16'f32 + poleReach * poleSide * 0.12'f32, -0.16'f32, 0.16'f32)
+  result.stance.pelvicTurn = clamp(result.stance.pelvicTurn + hipTurn, -0.12'f32, 0.12'f32)
+  result.stance.pelvicBank = clamp(result.stance.pelvicBank + hipBank, -0.05'f32, 0.05'f32)
+  result.stance.turn = clamp(result.stance.turn + shoulderTurn, -0.18'f32, 0.18'f32)
+
+  # 3. Natural counterbalance arms + optional IK pole-reach/refusal gesture with relaxed open hand
   let reach = clamp(poleReach, 0'f32, 1'f32)
   for i in 0..1:
     let sign = if i == 0: -1'f32 else: 1'f32
     let isPoleArm = (sign * poleSide > 0'f32)
     var a = result.stance.arms[i]
     let extraFlex = armFlexBias + 0.18'f32 * brace + 0.06'f32 * abs(sideV)
-    a.flexion = clamp(a.flexion + extraFlex, 0.20'f32, 0.54'f32)
-    let counterOut = max(0'f32, -sign * sideV * 0.34'f32) + 0.15'f32 * brace + max(0'f32, footSpan - 0.24'f32) * 0.25'f32
-    a.outward = clamp(0.08'f32 + counterOut * 0.85'f32, 0.06'f32, 0.50'f32)
-    a.swing = clamp(-0.06'f32 - fwdV * 0.42'f32 + sign * sideV * 0.20'f32 - fx * 0.06'f32, -0.46'f32, 0.58'f32)
-    a.carry = clamp(0.12'f32 + 0.09'f32 * brace, 0.08'f32, 0.24'f32)
+    a.flexion = clamp(a.flexion + extraFlex, 0.22'f32, 0.72'f32)
+    let counterOut = max(0'f32, -sign * sideV * 0.32'f32) + max(0'f32, -sign * fx * 0.09'f32) +
+                     0.14'f32 * brace + max(0'f32, footSpan - 0.22'f32) * 0.20'f32
+    a.outward = clamp(0.11'f32 + counterOut * 0.85'f32, 0.09'f32, 0.48'f32)
+    a.swing = clamp(-0.04'f32 - fwdV * 0.36'f32 + sign * sideV * 0.18'f32 - fx * 0.06'f32 + 0.10'f32 * brace, -0.38'f32, 0.52'f32)
+    a.carry = clamp(0.12'f32 + 0.08'f32 * brace, 0.08'f32, 0.24'f32)
     if isPoleArm and reach > 0.001'f32:
-      # Hand instinctively reaches out toward the pole, then pulls sharply back when reach -> 0
-      a.outward = a.outward + (0.62'f32 - a.outward) * reach
-      a.swing   = a.swing   + (0.38'f32 - a.swing)   * reach
-      a.flexion = a.flexion + (0.34'f32 - a.flexion) * reach
-      a.carry   = a.carry   + (0.14'f32 - a.carry)   * reach
+      if useReachArm:
+        a.outward = a.outward + (reachArm.outward - a.outward) * reach
+        a.swing   = a.swing   + (reachArm.swing   - a.swing)   * reach
+        a.flexion = a.flexion + (reachArm.flexion - a.flexion) * reach
+        a.carry   = a.carry   + (reachArm.carry   - a.carry)   * reach
+      else:
+        a.outward = a.outward + (0.62'f32 - a.outward) * reach
+        a.swing   = a.swing   + (0.38'f32 - a.swing)   * reach
+        a.flexion = a.flexion + (0.34'f32 - a.flexion) * reach
+        a.carry   = a.carry   + (0.14'f32 - a.carry)   * reach
+      result.greeting[i] = clamp(0.45'f32 * reach, 0'f32, 0.55'f32)
     result.stance.arms[i] = a
+
+type
+  CylinderClearance* = object
+    minBodyDistM*: float32     ## Min horizontal center-to-center dist for torso/head/legs
+    worstBodyJoint*: JointId
+    worstBodyTick*: Tick
+    minArmDistM*: float32      ## Min horizontal center-to-center dist for elbows/wrists
+    worstArmJoint*: JointId
+    worstArmTick*: Tick
+
+proc checkCylinderClearance*(take: HumanTake, actorPos: Vec3, actorYawRad: float32,
+                             cylX, cylZ: float32,
+                             stepTicks = 2000'i64): CylinderClearance =
+  ## Measures minimum 2D horizontal distance from every rendered skeleton joint
+  ## to a vertical pole/cylinder axis (cylX, cylZ) over the full take.
+  result.minBodyDistM = 1e9'f32
+  result.minArmDistM = 1e9'f32
+  let c = cos(actorYawRad)
+  let s = sin(actorYawRad)
+  var t = 0'i64
+  while t <= int64(take.last):
+    let hs = take.sampleHuman(Tick(t))
+    for j in JointId:
+      let p = hs.joints[j]
+      let wx = actorPos[0] + p[0] * c + p[2] * s
+      let wz = actorPos[2] - p[0] * s + p[2] * c
+      let d = hypot(wx - cylX, wz - cylZ)
+      if j in {JointId.elbowL, JointId.elbowR, JointId.wristL, JointId.wristR}:
+        if d < result.minArmDistM:
+          result.minArmDistM = d
+          result.worstArmJoint = j
+          result.worstArmTick = Tick(t)
+      else:
+        if d < result.minBodyDistM:
+          result.minBodyDistM = d
+          result.worstBodyJoint = j
+          result.worstBodyTick = Tick(t)
+    t += stepTicks
+
+# ---------------------------------------------------------------------------
+# Full 3D Inertial Frame + Exact Rotated-AABB Bounce Solver (Freefall & Catch)
+# ---------------------------------------------------------------------------
+
+type
+  FrameAccel3D* = proc(tSec: float32): Vec3 {.closure.}
+    ## Full 3D vehicle/elevator/cab acceleration `(ax, ay, az)` in m/s^2 in world frame.
+    ## Freefall is `ay = -9.81`; an emergency arrest catch is `ay > 0`.
+
+  LocalBox3D* = object
+    minPt*, maxPt*: Vec3
+
+  LooseBodySample3D* = object
+    tSec*: float32
+    pos*: Vec3       ## Body origin in moving frame (metres)
+    vel*: Vec3       ## Linear velocity in moving frame (m/s)
+    rotDeg*: Vec3    ## (pitchDeg, yawDeg, rollDeg) for `yaw * pitch * roll`
+    angVelDeg*: Vec3 ## Angular velocity in deg/s
+    minY*: float32   ## Exact lowest rotated AABB corner Y (`pos[1] + lowestRotatedY(box, rotDeg)`)
+    airborne*: bool  ## True when `minY > floorY + 0.0005`
+    bounces*: int    ## Cumulative floor bounce count up to this sample
+
+func lowestRotatedY*(box: LocalBox3D, rotDeg: Vec3): float32 {.inline.} =
+  ## Exact minimum Y of `box` under `yawDeg(rotDeg[1]) * pitchDeg(rotDeg[0]) * rollDeg(rotDeg[2])`.
+  ## Since yaw around Y preserves Y, `y'(lx, ly, lz) = (lx*sin(rz) + ly*cos(rz))*cos(rx) - lz*sin(rx)`.
+  let rx = degToRad(rotDeg[0])
+  let rz = degToRad(rotDeg[2])
+  let cX = cos(rx)
+  let sX = sin(rx)
+  let cZ = cos(rz)
+  let sZ = sin(rz)
+  let aX = sZ * cX
+  let aY = cZ * cX
+  let aZ = -sX
+  (if aX >= 0.0'f32: aX * box.minPt[0] else: aX * box.maxPt[0]) +
+  (if aY >= 0.0'f32: aY * box.minPt[1] else: aY * box.maxPt[1]) +
+  (if aZ >= 0.0'f32: aZ * box.minPt[2] else: aZ * box.maxPt[2])
+
+func minSupportOriginY*(floorY: float32, box: LocalBox3D, rotDeg: Vec3): float32 {.inline.} =
+  ## Minimum body origin Y so every rotated corner of `box` satisfies `y >= floorY`.
+  floorY - lowestRotatedY(box, rotDeg)
+
+proc simulateLooseBounce3D*(
+    initialPos: Vec3,
+    box: LocalBox3D,
+    floorY: float32,
+    frameAccel: FrameAccel3D,
+    tStart, tEnd: float32,
+    restitution = 0.38'f32,
+    friction = 0.55'f32,
+    hz = 240,
+    initialVel = vec3(0'f32, 0'f32, 0'f32),
+    initialRotDeg = vec3(0'f32, 0'f32, 0'f32),
+    initialAngVelDeg = vec3(0'f32, 0'f32, 0'f32)
+): seq[LooseBodySample3D] =
+  ## Simulate a loose rigid prop inside a 3D accelerating frame (elevator cab, aircraft bay,
+  ## vehicle deck) with exact rotated-AABB floor contact (`minY >= floorY`), elastic contact
+  ## unloading on sudden freefall release (`ay <= -9.46`), Coulomb friction, and staggered bounces.
+  if frameAccel == nil:
+    raise newException(ValueError, "simulateLooseBounce3D requires a non-nil frameAccel callback")
+  if not (isFinite(initialPos) and isFinite(box.minPt) and isFinite(box.maxPt) and
+          isFinite(floorY) and isFinite(tStart) and isFinite(tEnd) and tEnd > tStart):
+    raise newException(ValueError, "simulateLooseBounce3D requires finite inputs and tEnd > tStart")
+  if not (restitution in 0'f32..1'f32 and friction >= 0'f32 and isFinite(friction)):
+    raise newException(ValueError, "simulateLooseBounce3D requires restitution in 0..1 and friction >= 0")
+  if hz < 24 or hz > 2400:
+    raise newException(ValueError, "simulateLooseBounce3D requires hz in 24..2400")
+
+  const g = 9.81'f32
+  let dt = 1.0'f32 / float32(hz)
+  let n = max(1, int(ceil((tEnd - tStart) * float32(hz))))
+  result = newSeqOfCap[LooseBodySample3D](n + 1)
+
+  var pos = initialPos
+  var vel = initialVel
+  var rot = initialRotDeg
+  var angVel = initialAngVelDeg
+  let startFloorOrig = minSupportOriginY(floorY, box, rot)
+  if pos[1] < startFloorOrig:
+    pos[1] = startFloorOrig
+
+  let ext = box.maxPt - box.minPt
+  let spanX = max(0.04'f32, abs(ext[0]))
+  let spanZ = max(0.04'f32, abs(ext[2]))
+  # Slight deterministic tumble asymmetry derived from box aspect ratio
+  let aspectBias = clamp((spanX - spanZ) / (spanX + spanZ) + 0.35'f32, -0.8'f32, 0.8'f32)
+
+  var bounceCount = 0
+  var loadedOnFloor = (pos[1] <= startFloorOrig + 0.001'f32)
+  var lastLoadedGEff = -g
+
+  for i in 0 .. n:
+    let t = min(tEnd, tStart + float32(i) * dt)
+    let curMinY = pos[1] + lowestRotatedY(box, rot)
+    result.add LooseBodySample3D(
+      tSec: t,
+      pos: pos,
+      vel: vel,
+      rotDeg: rot,
+      angVelDeg: angVel,
+      minY: curMinY,
+      airborne: curMinY > floorY + 0.0005'f32,
+      bounces: bounceCount,
+    )
+    if i == n: break
+
+    let aFrame = frameAccel(t)
+    let gEffX = -aFrame[0]
+    let gEffY = -g - aFrame[1]
+    let gEffZ = -aFrame[2]
+
+    let floorOrigBefore = minSupportOriginY(floorY, box, rot)
+    let isNearFloor = (pos[1] <= floorOrigBefore + 0.0012'f32)
+
+    if isNearFloor and gEffY < -3.0'f32:
+      loadedOnFloor = true
+      lastLoadedGEff = gEffY
+    elif loadedOnFloor and isNearFloor and gEffY >= -0.35'f32:
+      # Sudden transition from gravity-loaded floor contact into freefall/microgravity:
+      # elastic deck/rubber contact decompression imparts realistic upward lift & slight tumble.
+      let dG = max(0'f32, gEffY - lastLoadedGEff)
+      let vUnload = clamp(0.032'f32 * dG, 0.14'f32, 0.52'f32)
+      vel[1] = max(vel[1], vUnload)
+      angVel[0] += 18.0'f32 * aspectBias
+      angVel[1] += 7.5'f32 * (if aspectBias >= 0'f32: 1'f32 else: -1'f32)
+      angVel[2] -= 22.0'f32 * (0.6'f32 + 0.4'f32 * abs(aspectBias))
+      loadedOnFloor = false
+
+    let airborneNow = (pos[1] > floorOrigBefore + 0.0005'f32) or (vel[1] > 0.005'f32) or (gEffY > 0.0'f32)
+    if airborneNow:
+      vel[0] += gEffX * dt
+      vel[1] += gEffY * dt
+      vel[2] += gEffZ * dt
+      # Light aerodynamic damping in flight
+      let airDamp = exp(-0.12'f32 * dt)
+      vel = vel * airDamp
+      angVel = angVel * exp(-0.35'f32 * dt)
+      pos = pos + vel * dt
+      rot = rot + angVel * dt
+      rot[0] = clamp(rot[0], -55.0'f32, 55.0'f32)
+      rot[2] = clamp(rot[2], -55.0'f32, 55.0'f32)
+
+      let floorOrigAfter = minSupportOriginY(floorY, box, rot)
+      if pos[1] <= floorOrigAfter:
+        pos[1] = floorOrigAfter
+        let impactVy = -vel[1]
+        if impactVy > 0.14'f32:
+          inc bounceCount
+          vel[1] = impactVy * restitution
+          # Coulomb tangential friction impulse at impact
+          let horizSpd = hypot(vel[0], vel[2])
+          let maxFricDv = friction * (1.0'f32 + restitution) * impactVy
+          if horizSpd > 1e-5'f32:
+            let keep = max(0'f32, horizSpd - maxFricDv) / horizSpd
+            vel[0] *= keep
+            vel[2] *= keep
+          # Corner slap righting kick + rotational damping
+          angVel[0] = angVel[0] * 0.35'f32 - rot[0] * (5.5'f32 + 2.5'f32 * restitution)
+          angVel[1] *= 0.55'f32
+          angVel[2] = angVel[2] * 0.35'f32 - rot[2] * (5.5'f32 + 2.5'f32 * restitution)
+        else:
+          vel[1] = 0'f32
+          rot[0] *= exp(-16.0'f32 * dt)
+          rot[2] *= exp(-16.0'f32 * dt)
+          angVel = angVel * exp(-18.0'f32 * dt)
+          pos[1] = minSupportOriginY(floorY, box, rot)
+          if gEffY < -3.0'f32:
+            loadedOnFloor = true
+            lastLoadedGEff = gEffY
+    else:
+      # Resting/sliding on floor under normal force N = max(0, -gEffY)
+      let normalAcc = max(0'f32, -gEffY)
+      let horizSpd = hypot(vel[0], vel[2])
+      let pushMag = hypot(gEffX, gEffZ)
+      if horizSpd < 0.005'f32:
+        if pushMag > friction * normalAcc:
+          let excess = (pushMag - friction * normalAcc) / max(1e-5'f32, pushMag)
+          vel[0] += gEffX * excess * dt
+          vel[2] += gEffZ * excess * dt
+        else:
+          vel[0] = 0'f32
+          vel[2] = 0'f32
+      else:
+        let fricAcc = friction * normalAcc
+        let nvx = vel[0] + (gEffX - (vel[0] / horizSpd) * fricAcc) * dt
+        let nvz = vel[2] + (gEffZ - (vel[2] / horizSpd) * fricAcc) * dt
+        if nvx * vel[0] + nvz * vel[2] <= 0'f32 and pushMag <= friction * normalAcc:
+          vel[0] = 0'f32
+          vel[2] = 0'f32
+        else:
+          vel[0] = nvx
+          vel[2] = nvz
+      vel[1] = 0'f32
+      pos[0] += vel[0] * dt
+      pos[2] += vel[2] * dt
+      # Smooth gravity righting on flat floor
+      rot[0] *= exp(-18.0'f32 * dt)
+      rot[2] *= exp(-18.0'f32 * dt)
+      angVel = angVel * exp(-20.0'f32 * dt)
+      pos[1] = minSupportOriginY(floorY, box, rot)
+
+    # Hard geometric invariant: no rotated corner may ever penetrate below `floorY`
+    let strictMinOrigY = minSupportOriginY(floorY, box, rot)
+    if pos[1] < strictMinOrigY:
+      pos[1] = strictMinOrigY
+
+func sampleLooseBounce3D*(samples: openArray[LooseBodySample3D], tSec: float32): LooseBodySample3D =
+  ## Linearly interpolate a simulated `LooseBodySample3D` track at `tSec`.
+  if samples.len == 0: return LooseBodySample3D()
+  if tSec <= samples[0].tSec or samples.len == 1: return samples[0]
+  if tSec >= samples[^1].tSec: return samples[^1]
+  let span = samples[^1].tSec - samples[0].tSec
+  if span <= 0'f32: return samples[0]
+  let f = clamp((tSec - samples[0].tSec) / span, 0'f32, 1'f32) * float32(samples.high)
+  let i0 = min(samples.high, int(floor(f)))
+  let i1 = min(samples.high, i0 + 1)
+  let u = clamp(f - float32(i0), 0'f32, 1'f32)
+  let a = samples[i0]
+  let b = samples[i1]
+  LooseBodySample3D(
+    tSec: tSec,
+    pos: a.pos + (b.pos - a.pos) * u,
+    vel: a.vel + (b.vel - a.vel) * u,
+    rotDeg: a.rotDeg + (b.rotDeg - a.rotDeg) * u,
+    angVelDeg: a.angVelDeg + (b.angVelDeg - a.angVelDeg) * u,
+    minY: a.minY + (b.minY - a.minY) * u,
+    airborne: a.airborne or b.airborne,
+    bounces: max(a.bounces, b.bounces),
+  )

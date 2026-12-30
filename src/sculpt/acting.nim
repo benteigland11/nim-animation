@@ -95,11 +95,20 @@ func expression*(blink=0'f32,narrow=0'f32,concern=0'f32,frown=0'f32,
   result[roundLips]=purse
   result[corners]=smile
 
+func lipRounding*(drive:Expression):float32 =
+  ## Shared by the lip surface, independent corner pulls and enamel shading.
+  ease(0.10,0.62,max(drive[roundLips],drive[protrude]))
+
+func lateralFreedom*(drive:Expression):float32 =
+  ## Keep the same antagonist response for the painted and independent pulls.
+  1-0.88*drive.lipRounding
+
 func articulation*(pose:Expression,unit:Muscle):float32 =
   ## A full blink wins over lid opening, including an overlapping held look.
   case unit
   of wideL:pose[unit]*(1-pose[closeL])
   of wideR:pose[unit]*(1-pose[closeR])
+  of corners:pose[unit]*pose.lateralFreedom
   else:pose[unit]
 
 func lineTo*(origin,target:Vec3):EyeLine =
@@ -648,6 +657,35 @@ func tissueLoad*(pose:Expression):TissueLoad =
     result[i][nasalWing]=0.24*pose[[breatheR,breatheL][i]]
     result[i][lipCorner]=0.34*pose[corners]+0.23*pose[seal]
 
+proc shapeAperture(role:Performer,cage:var ControlCage,drive:Expression) =
+  ## The jaw target tells us which roll a vertex travels with, even where
+  ## the lips touch or their vertical order reverses in a shaped identity.
+  if role.anatomy==nil:return
+  let free=1-ease(0.10,lipContact,drive[seal])
+  let open=free*ease(0,0.125,drive[partLips]+0.38*drive[lipsApart]+0.2*drive[upperLipUp])
+  if open==0:return
+  let rounded=drive.lipRounding
+  let spread=drive[corners]*(1-rounded)
+  let centre=role.anatomy.mouth
+  for d in role.units[partLips].deltas:
+    let q=role.rest.vertices[d.index]
+    if abs(q[0]-centre[0])>0.036 or abs(q[1]-centre[1])>0.019:continue
+    let line=role.anatomy.side[ord(q[0]>centre[0])].lipSection(q[0])
+    let x=line.extent
+    let falloff=ease(1.2,0.75,x)*ease(0.015,0.004,abs(q[1]-line.centre))*
+      ease(-0.007,-0.001,q[2]-line.depth)
+    if falloff==0:continue
+    let lower=ease(0.007,0.021,-d.offset[1])
+    let flank=ease(0.15,0.82,x)
+    # A smile raises the lip beneath the alae. A funnel draws both corners
+    # inward and drapes the upper roll over the fixed incisal edges.
+    let lift=spread*(0.0021+0.0003*flank)
+    let cover=rounded*(0.0031+0.0014*flank)
+    let drop=min(0.0025'f32,0.008*drive[lowerLipDown])
+    let dy=(1-lower)*(lift-cover)+lower*(rounded*0.0019*flank-drop)
+    let dx= -0.22*rounded*(q[0]-centre[0])
+    cage.vertices[d.index]=cage.vertices[d.index]+vec3(dx,dy,0.0016*rounded)*(falloff*open)
+
 proc sampleFace(role:Performer,pose:Expression,layout:FaceLayout,levels=1,motion:TissueMotion=nil,
               orbits=default(array[2,Pose]),reflex=default(Reflex),tissue:TissueMap=nil,lids:LidMap=nil,welded=false):Mesh =
   if levels notin 0..3:raise newException(ValueError,"Expected zero to three subdivisions")
@@ -662,6 +700,7 @@ proc sampleFace(role:Performer,pose:Expression,layout:FaceLayout,levels=1,motion
     if not role.supports(unit):raise newException(ValueError,"Missing action " & $unit)
     for d in role.units[unit].deltas:
       cage.vertices[d.index] = cage.vertices[d.index]+d.offset*v
+  role.shapeAperture(cage,drive)
   let centre=(role.eyes[0]+role.eyes[1])*0.5
   for point in cage.vertices.mitems:point=role.neck.seatNeck(centre,point)
   if reflex.press!=0 or reflex.pull!=[0'f32,0'f32]:

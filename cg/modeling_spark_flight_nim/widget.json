@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "modeling-spark-flight-nim",
+    "name": "Spark Flight",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "sparks",
+      "particles",
+      "incandescent",
+      "ballistics",
+      "vfx"
+    ]
+  },
+  "description": "Hot metal spark flights with size-dependent drag, floor bounces, burning and cooling, glow colour from temperature, and mid-air bursts.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

@@ -46,6 +46,9 @@ func respond*(cue:Recognition,t:Tick):Reaction =
   result.swallow = s*cue.restraint*beat(letGo-0.15,letGo+0.04,letGo+0.095,letGo+0.33,a)
   result.settle = s*beat(0.14,0.68,letGo+0.56,letGo+1.36,a)
 
+func reflexOpening*(r:Reaction):float32 =
+  0.068*r.startle+0.038*r.release
+
 func directBody*(r:Reaction,face:Expression,head:Pose,eyeCenter:Vec3):BodyPose =
   ## Parent frame at the shoulders. The head transform includes the crown offset.
   face.validate()
@@ -65,7 +68,7 @@ func directBody*(r:Reaction,face:Expression,head:Pose,eyeCenter:Vec3):BodyPose =
   drive(breatheL,0.37*r.breath+0.14*r.release)
   drive(breatheR,0.31*r.breath+0.14*r.release)
   drive(seal,0.37*r.brace-0.40*r.startle-0.13*r.release)
-  drive(partLips,0.068*r.startle+0.038*r.release)
+  drive(partLips,r.reflexOpening)
   drive(roundLips,0.075*r.release)
   let lift = 0.0056*r.breath+0.0016*r.brace
   let lean = -0.006*r.startle+0.005*r.settle
@@ -93,6 +96,7 @@ proc solve(cage:var ControlCage,e:Expression,orbits:array[2,Pose],
   var targets,field,sums = newSeq[Vec3](n)
   var softness,weights = newSeq[float32](n)
   let center = (eyes[0]+eyes[1])*0.5
+  let lateral=e.lateralFreedom
   for i,p in cage.vertices.mpairs:
     let q = cage.varying[i]
     let side = if q[0]>0:1'f32 else: -1'f32
@@ -136,7 +140,7 @@ proc solve(cage:var ControlCage,e:Expression,orbits:array[2,Pose],
     let lidLift = orbit*upper*(1-lid)*0.0014*r.startle
     # Move both lips together at the commissure. The central seal, eye
     # margins and nose bridge stay outside the soft-tissue inertia field.
-    let seam = corner*ease(0.004,0.019,x)*cornerDrive
+    let seam = corner*ease(0.004,0.019,x)*cornerDrive*lateral
     let curl = cornerStroke(index)*seam
     let jowl = bell(x-0.043,y-0.074,0.018,0.024)
     let loose = max(pad,jowl)*(1-orbit)*(1-mouth)*ease(0.011,0.027,x)

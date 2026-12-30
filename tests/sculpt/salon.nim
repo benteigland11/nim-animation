@@ -155,6 +155,28 @@ block:
     if start[2] < -0.095:doAssert length(start-finish)<1e-5
   echo "Swept temple guides ",behind," / ",forward
   doAssert forward>40 and behind*10>forward*9
+block curtainPart:
+  const plan=groom:
+    taper(guardMm=17,crownMm=89,frontMm=104,fade=0.05,flow=curtains,whorl=0.18)
+    part center
+    texture looseWaves
+    seed 902
+  var control=plan
+  control.profile.flow=parted
+  let fall=dressHair(rest,plan,1800).strands
+  let back=dressHair(rest,control,1800).strands
+  fall.validate()
+  doAssert fall.curveMotion==back.curveMotion
+  var forward,side:int
+  for span in fall.curveMotion:
+    let root=fall.point(span.a-1) # Tapers pin the first segment.
+    doAssert root==back.point(span.a-1)
+    if root[2]>0.025 and span.b-span.a>12:
+      let tip=fall.point(span.b)
+      if tip[2]>back.point(span.b)[2]:inc forward
+      if tip[0]*root[0]>0:inc side
+  echo "Curtain tips forward and on their own side ",forward," / ",side
+  doAssert forward>80 and side>80
 let original=miraSen.hair()
 for cut in succ(classicCut)..high(HairCut):
   let plan=hairPlan(cut,if cut==roundedCrop:tightCoils else:looseWaves,
@@ -196,6 +218,23 @@ var receded=loose
 receded.recession=0.21
 doAssert hairline.curveVertices!=rest.fineHairline(receded,120).curveVertices
 echo "PASS guide edits retain roots and pigment, fine growth follows recession"
+block:
+  # An upward breath lifts only the fringe and never stretches a hair.
+  let cut=hairPlan(chinBob,fringe=0.9)
+  let bob=rest.dressHair(cut,2400).strands
+  let up=bob.swayedHair(cut,root(),hairLoad().liftFringe(1.1,0.3))
+  var lifted:int
+  var worst,stray:float32
+  for i,n in bob.curveSegments:
+    let k=n.int
+    worst=max(worst,abs(length(up.point(k+1)-up.point(k))-length(bob.point(k+1)-bob.point(k))))
+    if i<bob.curveSegments.high and bob.curveSegments[i+1].int==k+1:continue
+    let gain=up.point(k+1)-bob.point(k+1)
+    if gain[1]>0.008 and gain[2]>0.004:inc lifted
+  for span in bob.curveMotion:stray=max(stray,length(up.point(span.b)-bob.point(span.b)))
+  doAssert lifted>150 and stray<1e-5 and worst<1e-5
+  doAssert bob.swayedHair(cut,root(),hairLoad().liftFringe(0,0.3))==bob
+echo "PASS a breath lifts the fringe alone"
 let steady=hairLoad(vec3(3.1,0,0))
 let moving=packed.swayedHair(loose,root(),steady)
 doAssert packed.swayedHair(loose,root())==packed
@@ -230,6 +269,22 @@ doAssert after.curveVertices==packed.curveVertices
 echo "PASS inertia, rest recovery and nonchronological sampling"
 
 proc stationary(t:Tick):Mount=root()
+block movingField:
+  # A translating head must see the air at every historical location.
+  proc travelling(t:Tick):Mount =
+    root().child("moving",moveBy(t.int64.float32/48000,1.6,0))
+  proc gust(t:Tick,p:Point[World]):Vec3 =
+    doAssert abs(p.rawVec3[0]-t.int64.float32/48000)<1e-6
+    vec3(2+p.rawVec3[0],0,-1)
+  proc equivalent(t:Tick):Vec3 = vec3(2+t.int64.float32/48000,0,-1)
+  let t=Tick(28000)
+  let a=packed.swayedHair(loose,travelling(t),hairResponse(t,travelling,field=gust))
+  let b=packed.swayedHair(loose,travelling(t),hairResponse(t,travelling,equivalent))
+  doAssert a.curveVertices==b.curveVertices and a.curveVertices!=packed.curveVertices
+  try:
+    discard hairResponse(t,travelling,wind,field=gust)
+    doAssert false
+  except ValueError:discard
 proc onset(t:Tick):Vec3=
   if int64(t)>=0:vec3(3.1,0,0) else:vec3(0,0,0)
 let transient=hairResponse(Tick(6000),stationary,onset)

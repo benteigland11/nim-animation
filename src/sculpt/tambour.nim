@@ -73,3 +73,18 @@ func fanAt*(bank:StackGuide,index:int,separate:float32,
       (separate!=1 and (offset!=0 or float32(angle)!=0)):
     raise newException(ValueError,"Separate leaves before fanning the guides")
   bank.cascadeAt(index,separate,slides)*moveBy(offset,0,0)*roll(angle)
+
+func fanAt*(bank:StackGuide,index:int,separations,slides:openArray[float32],
+            offset:float32,angle:Radians):Pose =
+  ## Independent lift per gap. A pair can slide as soon as its own guide
+  ## clears. Later trays ride that pair until their guides separate too.
+  ## Keep the entire bank in plane until all gaps are clear for fanning.
+  if separations.len!=bank.count-1 or slides.len!=separations.len:
+    raise newException(ValueError,"Expected one lift and slide per gap")
+  var depth=0'f32
+  for i,lift in separations:
+    if lift notin 0'f32..1'f32 or
+        (lift<1 and (slides[i]!=0 or offset!=0 or float32(angle)!=0)):
+      raise newException(ValueError,"Clear each gap before sliding, all before fanning")
+    if i<index:depth+=bank.pitch*(lift-1)
+  moveBy(0,0,depth)*bank.fanAt(index,1,slides,offset,angle)

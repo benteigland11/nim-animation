@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "modeling-pavement-break-nim",
+    "name": "Pavement Break",
+    "version": "1.1.0",
+    "domain": "modeling",
+    "tags": [
+      "pavement",
+      "fracture",
+      "crater",
+      "impact",
+      "debris"
+    ]
+  },
+  "description": "Pavement that breaks under loads and stays broken. Cuts a flat sheet once into plates that tile exactly, fine where it will be hit. Stamps punch craters with heaved rims, drags plough trenches with berms, a shock ripple hops the plates and chunks fly, bounce and rest. Optional uneven plates with ragged edges and gravel that lies on the plates and rides them. Gives surface height, plate, chunk and crumb poses at any time.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

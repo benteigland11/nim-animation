@@ -183,7 +183,12 @@ proc planFaceLight*(shot: Exposure; marks: openArray[FaceMark]; amount = 1'f32;
                                   (2.0'f32, 0.42'f32, 0.45'f32), (2.0'f32, 0.75'f32, 0.35'f32),
                                   (2.8'f32, 0.42'f32, 0.35'f32), (2.8'f32, 0.6'f32, 0.25'f32),
                                   (3.8'f32, 0.3'f32, 0.25'f32), (5.0'f32, 0.25'f32, 0.2'f32),
-                                  (7.0'f32, 0.2'f32, 0.18'f32)]:
+                                  (7.0'f32, 0.2'f32, 0.18'f32),
+                                  # A wide moving shot can see every low stand.
+                                  # Try a larger overhead bounce beyond the arc.
+                                  (6.5'f32, 0.78'f32, 0.36'f32),
+                                  (9.0'f32, 0.86'f32, 0.32'f32),
+                                  (12.0'f32, 0.96'f32, 0.28'f32)]:
         for turn in [0.75'f32, 1.05, 0.45]:
           var keyLamp = mark.lampBeside(now.side, turn, rise, far, spread)
           if not keyLamp.outOfFrame(views): continue

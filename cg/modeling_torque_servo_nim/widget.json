@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "modeling-torque-servo-nim",
+    "name": "Torque Servo",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "ragdoll",
+      "servo",
+      "torque",
+      "joint",
+      "muscle"
+    ]
+  },
+  "description": "Muscles for jointed rigid bodies. One capped angular impulse per step turns a load towards a target rotation relative to its support, on a ball joint or a hinge. Torque and speed limits make heavy limbs wind up slowly and lose to bigger forces, with no ringing afterwards. Includes a reflex that loosens every joint after a hard hit.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

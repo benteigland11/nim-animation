@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-sound-story-nim",
+    "name": "Narrative Sound Design, Layering & Mix Compiler (Nim)",
+    "version": "1.0.2",
+    "domain": "universal",
+    "tags": [
+      "audio",
+      "sound-design",
+      "mixing",
+      "nim-macros",
+      "storytelling"
+    ]
+  },
+  "description": "Compile-time checked 48 kHz stereo sound design and narrative mixing compiler in Nim: provides soundMix (typed bus enum, independent hero LUFS mastering, spectral sidechain carving, pre-impact breaths, peak-only lookahead limiting, and compile-time ducking DAG cycle detection), soundRecipe (multi-layer compound sound grammar with mirror/scatter/subPunch and 20 ms peak-RMS calibration), and soundStory (beat-level focus, postures, acoustic perspective, J/L-cuts, swells, motifs, editorial linting, and clarity telemetry).",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T17:50:58.193344+00:00",
+    "runtime": "nim 2.4.4"
+  }
+}

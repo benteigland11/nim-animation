@@ -95,7 +95,7 @@ func evalBsdfSpectral(n, v, l: Vec3, mat: BsdfParams, s: SurfaceResponse,
         else:
           0.04 + 0.96 * fresFactor
       coatSpec = coatDVis * fc
-      coatTrans = 1.0 - mat.coat * fc
+      coatTrans = underCoat(mat.coat, ndv, ndl, fc)
     let kD = (1.0 - fBase) * (1.0 - mat.metal) * diffKeep * sheenAtten
     let sheenTint = 0.72 + 0.28 * alb
     let baseVal = kD * alb / PI + dBase * visBase * fBase + sheenVal * sheenTint * (1.0 - mat.metal)
@@ -244,6 +244,7 @@ proc sampleOneEmitterSpectral(w: ptr Work, light: EmitterTriangle, pSelect: floa
   let isHair = not exitLambertOnly and isHairHit(h, mat)
   let ndl = dot(n, dir)
   if not isHair and (ndl <= 0 or dot(h.geomNormal, dir) <= 0): return
+  if light.shut and dot(light.normal, dir) >= 0: return
   let cosine = abs(dot(light.normal, dir))
   if cosine <= 0: return
   let tolerance = max(rayStart, dist * 0.00001'f32)
@@ -251,12 +252,90 @@ proc sampleOneEmitterSpectral(w: ptr Work, light: EmitterTriangle, pSelect: floa
   let traceDist = if isHair: max(rayStart, dist - rayStart * 12'f32) else: dist
   var near = rayStart
   var weight = 1'f32
+  let lightMat = w.scene.pieces[light.piece].finish
+  let constEmitter = lightMat.shader == nil and lightMat.pigment == nil and lightMat.dermis == nil
+  if lightMat.unseen:
+    weight = lightMat.reaches(h.piece)
+    if weight == 0: return
+  if constEmitter and (lightMat.unseen or opaqueShadowPiece(lightMat)) and traceDist - tolerance > near:
+    if w.world.occluded(rayOrigin, dir, near, traceDist - tolerance, mask = 1'u32): return
+    if w.world.hasTransGeom:
+      let limit = if w.sky.maxLayers == 0: 12 else: w.sky.maxLayers
+      let segFar = traceDist - tolerance
+      var tNear = near
+      for layer in 0..<limit:
+        let sh = w.world.traceShadow(rayOrigin, dir, tNear, segFar, mask = 2'u32)
+        if sh.piece < 0: break
+        case w.shadowKinds[][sh.piece]
+        of skOpaque:
+          return
+        of skRefract:
+          weight *= w.shadowTrans[][sh.piece]
+          if weight < 1e-4'f32: return
+          tNear = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+          if tNear >= segFar: break
+        of skConstTrans:
+          weight *= w.shadowTrans[][sh.piece]
+          if weight <= 1e-5'f32: return
+          tNear = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+          if tNear >= segFar: break
+        of skDynamic:
+          let hit = w.world.trace(rayOrigin, dir, tNear, segFar, mask = 2'u32)
+          if hit.piece < 0: break
+          let resp = w.response(hit, dir, sat(-dot(hit.normal, dir)), skipRelief = true)
+          if resp.refract > 0'f32 and resp.opacity >= 1'f32:
+            let r0 = (resp.ior - 1'f32) / (resp.ior + 1'f32)
+            weight *= resp.refract * (1'f32 - r0 * r0)
+            if weight < 1e-4'f32: return
+          elif resp.opacity >= 1'f32:
+            return
+          else:
+            weight *= 1'f32 - resp.opacity
+            if weight <= 1e-5'f32: return
+          tNear = hit.dist + max(rayStart, hit.dist * 1e-6'f32)
+          if tNear >= segFar: break
+    let pLight = pSelect * light.invArea * float64(d2) / float64(cosine)
+    var bsdf: HeroSpectrum[4]
+    if exitLambertOnly:
+      let invPi = float32(1.0 / PI)
+      bsdf = [invPi, invPi, invPi, invPi]
+    elif isHair:
+      bsdf = evalHairBsdfSpectral(h.tangent, view, dir, mat, refl)
+    else:
+      bsdf = evalBsdfSpectral(n, view, dir, mat, s, refl, waves)
+    let pBsdf =
+      if exitLambertOnly: float64(ndl) / PI
+      elif isHair: pdfHairBsdf(h.tangent, view, dir, mat)
+      else: pdfBsdf(n, view, dir, mat)
+    let misW = if useMis and not lightMat.unseen: misPower2(pLight, pBsdf) else: 1.0
+    let cosFactor = if isHair: 1'f32 else: ndl
+    let scale = float32(misW / pLight) * weight * cosFactor
+    let em = evalEmitterSpectrum(lightMat.glow, lightMat.emitterKelvin, lightMat.emitterDischarge, waves)
+    for k in 0..3:
+      result[k] = bsdf[k] * em[k] * scale
+    return
   let limit = if w.sky.maxLayers == 0: 12 else: w.sky.maxLayers
   for layer in 0..<limit:
-    let hit = w.world.trace(rayOrigin, dir, near, traceDist + tolerance)
-    if hit.piece < 0: return
-    let resp = w.response(hit, dir, sat(-dot(hit.normal, dir)))
-    if hit.piece == light.piece and abs(hit.dist - traceDist) <= tolerance:
+    let sh = w.world.traceShadow(rayOrigin, dir, near, traceDist + tolerance)
+    if sh.piece < 0: return
+    if sh.piece == light.piece and abs(sh.dist - traceDist) <= tolerance:
+      var emColor: Vec3
+      var emOpacity: float32
+      var emKelvin: float32
+      var emDischarge: bool
+      if constEmitter:
+        emColor = lightMat.glow
+        emOpacity = 1'f32 - lightMat.transmission
+        emKelvin = lightMat.emitterKelvin
+        emDischarge = lightMat.emitterDischarge
+      else:
+        let hit = w.world.trace(rayOrigin, dir, near, traceDist + tolerance)
+        if hit.piece != light.piece: return
+        let resp = w.response(hit, dir, sat(-dot(hit.normal, dir)), skipRelief = true)
+        emColor = resp.emission
+        emOpacity = resp.opacity
+        emKelvin = resp.emitterKelvin
+        emDischarge = resp.emitterDischarge
       let pLight = pSelect * light.invArea * float64(d2) / float64(cosine)
       var bsdf: HeroSpectrum[4]
       if exitLambertOnly:
@@ -272,23 +351,40 @@ proc sampleOneEmitterSpectral(w: ptr Work, light: EmitterTriangle, pSelect: floa
         else: pdfBsdf(n, view, dir, mat)
       let misW = if useMis: misPower2(pLight, pBsdf) else: 1.0
       let cosFactor = if isHair: 1'f32 else: ndl
-      let scale = float32(misW / pLight) * weight * resp.opacity * cosFactor
-      let em = evalEmitterSpectrum(resp.emission, resp.emitterKelvin, resp.emitterDischarge, waves)
+      let scale = float32(misW / pLight) * weight * emOpacity * cosFactor
+      let em = evalEmitterSpectrum(emColor, emKelvin, emDischarge, waves)
       for k in 0..3:
         result[k] = bsdf[k] * em[k] * scale
       return
-    if resp.refract > 0'f32 and resp.opacity >= 1'f32:
-      let r0 = (resp.ior - 1'f32) / (resp.ior + 1'f32)
-      let trans = resp.refract * (1'f32 - r0 * r0)
-      weight *= trans
+    case w.shadowKinds[][sh.piece]
+    of skOpaque:
+      return
+    of skRefract:
+      weight *= w.shadowTrans[][sh.piece]
       if weight < 1e-4'f32: return
+      near = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+      if near >= traceDist + tolerance: return
+    of skConstTrans:
+      weight *= w.shadowTrans[][sh.piece]
+      if weight <= 1e-5'f32: return
+      near = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+      if near >= traceDist + tolerance: return
+    of skDynamic:
+      let hit = w.world.trace(rayOrigin, dir, near, traceDist + tolerance)
+      if hit.piece < 0: return
+      let resp = w.response(hit, dir, sat(-dot(hit.normal, dir)), skipRelief = true)
+      if resp.refract > 0'f32 and resp.opacity >= 1'f32:
+        let r0 = (resp.ior - 1'f32) / (resp.ior + 1'f32)
+        let trans = resp.refract * (1'f32 - r0 * r0)
+        weight *= trans
+        if weight < 1e-4'f32: return
+        near = hit.dist + max(rayStart, hit.dist * 1e-6'f32)
+        if near >= traceDist + tolerance: return
+        continue
+      if resp.opacity >= 1: return
+      weight *= 1 - resp.opacity
       near = hit.dist + max(rayStart, hit.dist * 1e-6'f32)
       if near >= traceDist + tolerance: return
-      continue
-    if resp.opacity >= 1: return
-    weight *= 1 - resp.opacity
-    near = hit.dist + max(rayStart, hit.dist * 1e-6'f32)
-    if near >= traceDist + tolerance: return
 
 proc directSampleSpectral(w: ptr Work, h: Hit, n, view: Vec3, mat: BsdfParams,
                           s: SurfaceResponse, refl: HeroSpectrum[4],
@@ -330,31 +426,19 @@ proc directSunSpectral(w: ptr Work, h: Hit, n, view: Vec3, mat: BsdfParams,
   let ray = sun.axis * (1 - x) + (sun.tangent * cos(phi) + sun.bitangent * sin(phi)) * sqrt(x * (2 - x))
   let cosine = sunWeight(n,h.geomNormal,ray,if diffuseExit: 0'f32 else: mat.sunScatter)
   if cosine == 0: return
-  var visibility = 1'f32
-  var near = max(rayStart, max(abs(h.pos[0]), max(abs(h.pos[1]), abs(h.pos[2]))) * 1e-6'f32)
-  for layer in 0..<(if w.sky.maxLayers == 0: 12 else: w.sky.maxLayers):
-    let cover = w.world.trace(h.pos, ray, near, 1e30'f32)
-    if cover.piece < 0:
-      var f: HeroSpectrum[4]
-      if cosine < 0:
-        for k in 0..3: f[k] = refl[k]*float32(1/PI)
-      elif diffuseExit:
-        let invPi = float32(1.0 / PI)
-        f = [invPi, invPi, invPi, invPi]
-      else:
-        f = evalBsdfSpectral(n, view, ray, mat, s, refl, waves)
-      let sunSpec = evalEmitterSpectrum(sun.energy, w.sky.sunKelvin, false, waves)
-      let sc = abs(cosine) * visibility
-      for k in 0..3: result[k] = f[k] * sunSpec[k] * sc
-      return
-    let other = w.response(cover, ray, sat(-dot(cover.normal, ray)))
-    if other.refract > 0'f32 and other.opacity >= 1'f32:
-      let r0 = (other.ior - 1'f32) / (other.ior + 1'f32)
-      visibility *= other.refract * (1'f32 - r0 * r0)
-    else:
-      visibility *= 1 - other.opacity
-    if visibility <= 1e-5: return
-    near = cover.dist + max(rayStart, cover.dist * 1e-6'f32)
+  let visibility = w.lightVisibility(h, ray, 1e30'f32)
+  if visibility <= 0'f32: return
+  var f: HeroSpectrum[4]
+  if cosine < 0:
+    for k in 0..3: f[k] = refl[k]*float32(1/PI)
+  elif diffuseExit:
+    let invPi = float32(1.0 / PI)
+    f = [invPi, invPi, invPi, invPi]
+  else:
+    f = evalBsdfSpectral(n, view, ray, mat, s, refl, waves)
+  let sunSpec = evalEmitterSpectrum(sun.energy, w.sky.sunKelvin, false, waves)
+  let sc = abs(cosine) * visibility
+  for k in 0..3: result[k] = f[k] * sunSpec[k] * sc
 
 proc escapedSpectral(w: ptr Work, origin, dir: Vec3, throughput: HeroSpectrum[4],
                      waves: HeroWavelengths[4], throughGlass = false): HeroSpectrum[4] =
@@ -489,12 +573,17 @@ proc transportSpectral(w: ptr Work, primary: Hit, direction: Vec3,
           let esc = w.escapedSpectral(origin, dir, throughput, waves, true)
           for k in 0..3: specOut[k] += esc[k]
           return heroToLinearSrgb(waves, specOut)
-        surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+        surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = pathRough > 0.25)
         if surface.opacity == 1 or rand(seed) < surface.opacity:
           found = true
           break
         near = h.dist + max(rayStart, h.dist * 1e-6'f32)
       if not found: break
+      if w.sky.openAir.hazy and pathRough <= mirrorLike:
+        let v = w.sky.openAir.veil(w.sky.environment, Point[World](origin), dir, h.dist, 0, w.scene.tick)
+        for k in 0..3:
+          specOut[k] += throughput[k] * rgbToRadiance(v.air, waves[k])
+          throughput[k] *= rgbToReflectance(v.clear, waves[k])
       inc depth
       continue
 
@@ -572,7 +661,7 @@ proc transportSpectral(w: ptr Work, primary: Hit, direction: Vec3,
           let esc = w.escapedSpectral(origin, dir, throughput, waves)
           for k in 0..3: specOut[k] += esc[k]
           return heroToLinearSrgb(waves, specOut)
-        surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+        surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = pathRough > 0.25)
         if surface.opacity == 1 or rand(seed) < surface.opacity:
           found = true
           break
@@ -649,7 +738,7 @@ proc transportSpectral(w: ptr Work, primary: Hit, direction: Vec3,
           let esc = w.escapedSpectral(origin, dir, throughput, waves)
           for k in 0..3: specOut[k] += esc[k]
           return heroToLinearSrgb(waves, specOut)
-        surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+        surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = true)
         if surface.opacity == 1 or rand(seed) < surface.opacity:
           found = true
           break
@@ -700,12 +789,17 @@ proc transportSpectral(w: ptr Work, primary: Hit, direction: Vec3,
         let esc = w.escapedSpectral(origin, dir, throughput, waves)
         for k in 0..3: specOut[k] += esc[k]
         return heroToLinearSrgb(waves, specOut)
-      surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+      surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = pathRough > 0.25)
       if surface.opacity == 1 or rand(seed) < surface.opacity:
         found = true
         break
       near = h.dist + max(rayStart, h.dist * 1e-6'f32)
     if not found: break
+    if w.sky.openAir.hazy and pathRough <= mirrorLike:
+      let v = w.sky.openAir.veil(w.sky.environment, Point[World](origin), dir, h.dist, 0, w.scene.tick)
+      for k in 0..3:
+        specOut[k] += throughput[k] * rgbToRadiance(v.air, waves[k])
+        throughput[k] *= rgbToReflectance(v.clear, waves[k])
     inc depth
 
   heroToLinearSrgb(waves, specOut)

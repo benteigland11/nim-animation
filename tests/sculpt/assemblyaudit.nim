@@ -40,3 +40,32 @@ try:
   doAssert false
 except ValueError:discard
 echo "PASS stable roster, rigid trim, independently moving siblings, telescoping sleeve and return"
+
+# Stable IDs and even a constant determinant can hide invented geometry.
+block:
+  let a=rig(0)
+  let b=rig(1)
+  requireRigidStock(a.pieces[1],b.pieces[1])
+  proc rejected(p:Piece):bool =
+    try:requireRigidStock(a.pieces[3],p)
+    except ValueError:return true
+  doAssert rejected(b.pieces[3])
+  var p=a.pieces[3]
+  p.toWorld=compose(p.toWorld,stretch(2,0.5,1))
+  doAssert rejected(p)
+  p=a.pieces[3]
+  p.toWorld=compose(p.toWorld,stretch(-1,1,1))
+  doAssert rejected(p)
+  p=a.pieces[3]
+  p.toWorld.cols[0][1]+=0.1
+  doAssert rejected(p)
+  p=a.pieces[3]
+  p.finish.unseen=true
+  doAssert rejected(p)
+  p=a.pieces[3]
+  p.finish.transmission=0.5
+  doAssert rejected(p)
+  p=a.pieces[3]
+  p.mesh=ball(0.2)
+  doAssert rejected(p)
+echo "PASS constant-size rigid stock under pose, scale, mirror, shear, visibility and mesh changes"

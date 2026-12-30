@@ -18,6 +18,7 @@ type
     curveVertices*: seq[Vec4]   ## Optional Embree native round-linear curve points (x, y, z, radius).
     curveMotion*: seq[Slice[int]]  ## Inclusive spans from the last pinned vertex to the free tip.
     curveSegments*: seq[int32]  ## Start vertex index of each linear curve segment (v, v+1).
+    vouched:pointer  # This very mesh, once `keep` has checked it. A copy of it is not vouched for.
   Curve* = proc(t: float32): Point[Local] {.closure.}
   Surface* = proc(u, v: float32): Point[Local] {.closure.}
   Warp* = proc(p: Point[Local], u, v: float32): Point[Local] {.closure.}
@@ -120,6 +121,18 @@ proc validate*(mesh: Mesh) =
     for i, seg in mesh.curveSegments:
       if seg < 0 or seg.int + 1 >= nc:
         raise newException(ValueError, "Curve segment index out of range at " & $i)
+
+proc keep*(mesh:Mesh):Mesh {.discardable.} =
+  ## Check a mesh once and promise never to change it again. A film draws the same car or
+  ## the same broken road thousands of times, and a kept mesh is not looked through each
+  ## time. Copies are ordinary meshes. To change a kept one, copy it: `Mesh()[]=old[]`.
+  mesh.validate()
+  mesh.vouched=cast[pointer](mesh)
+  mesh
+
+func kept*(mesh:Mesh):bool =
+  ## Whether `keep` has checked this very mesh.
+  mesh!=nil and mesh.vouched==cast[pointer](mesh)
 
 proc addFace(m: Mesh, a, b, c: int) =
   let n = cross(m.vertices[b]-m.vertices[a], m.vertices[c]-m.vertices[a]).rawVec3

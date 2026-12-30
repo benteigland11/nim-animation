@@ -54,11 +54,14 @@ proc stampBox*[K](batch:var FinishBatch[K],key:K,x,y,z,w,h,d:float32) =
   m.uv.add batch.cube.uv
   for t in batch.cube.triangles:m.triangles.add [offset+t[0],offset+t[1],offset+t[2]]
 
-proc finishSet*[K](batch:sink FinishBatch[K],prefix:string,palette:array[K,Finish]):Sculpture =
+proc finishSet*[K](batch:var FinishBatch[K],prefix:string,palette:array[K,Finish]):Sculpture =
   ## Bake in enum order, omitting unused finishes. The caller can wrap
-  ## this in staticSet to reuse the meshes across exposures.
+  ## this in staticSet to reuse the meshes across exposures. Consume the
+  ## builder so later stamps cannot change already checked geometry.
+  if batch.cube==nil:raise newException(ValueError,"Expected a live finish batch")
   for k,m in batch.meshes:
     if m!=nil and m.triangles.len>0:result.put(root(),prefix & $k,m,palette[k])
+  batch=default(FinishBatch[K])
 
 template batchSet*(palette:typed,prefix:string,box,stamp,body:untyped):Sculpture =
   ## Bind two local builders with the palette's enum as their key type.

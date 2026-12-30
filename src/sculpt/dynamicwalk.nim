@@ -84,10 +84,10 @@ func walkingIntent*(manner:Gait,speed=1.0,period=0.52,width=0.155,
 template walkingIntent*(kind:static[GaitKind],speed:static[float64]=1.0,
                         period:static[float64]=0.52,width:static[float64]=0.155,
                         afterRecovery:static[bool]=false,
-                        legs:static[Effort]=effort(rise=0.009,release=0.012),
+                        legs:untyped=effort(rise=0.009,release=0.012),
                         mobility:static[float64]=1.0,armFollow:static[float64]=1.0,
                         fitArms:static[bool]=true,shoulderFollow:static[float64]=1.0,
-                        cycle:static[StepCycle]=measuredStep,chain:untyped=swingChain()):WalkingIntent =
+                        cycle:untyped=measuredStep,chain:untyped=swingChain()):WalkingIntent =
   # Expand the chain expression inside the checked constant so nested
   # constructor failures propagate through Nim's overload resolution.
   const intent=walkingIntent(gait(kind),speed,period,width,afterRecovery,legs,mobility,armFollow,fitArms,shoulderFollow,cycle,chain)

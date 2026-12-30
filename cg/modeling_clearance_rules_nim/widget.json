@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "modeling-clearance-rules-nim",
+    "name": "Clearance Rules",
+    "version": "1.2.0",
+    "domain": "modeling",
+    "tags": [
+      "assembly",
+      "collision",
+      "clearance",
+      "joints",
+      "motion"
+    ]
+  },
+  "description": "Select symmetric component pairs for collision checks with active time windows, exact mating joint exceptions and inventory validation. Clip active pair windows to the time interval swept by moving geometry.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T05:25:17.117787+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

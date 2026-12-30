@@ -10,6 +10,8 @@
 ##   `paintSlateBlue`, `paintWarmWhite`, `paintMatteBlack`
 ## - Metals: `brushedAluminum`, `machinedSteel`, `chromeTrim`, `agedBrass`, `castIron`
 ## - Arch/Ground: `rawConcrete`, `weatheredAsphalt`, `wetAsphalt`, `warmOak`, `plasterWall`, `ceramicWhite`
+## - Weathering (`dualSurface` + micro-normal `relief`): `chippedEnamel`, `brickMasonry`,
+##   `steelTreadplate`, `weatheredConcrete`, `alpineRockSnow`, `heatBluedExhaust`
 ## - Optic/Rubber: `rubberTire`, `smokedGlass`, `clearGlass`, `tintedGlass`, `opticalLensGlass`
 ## - Physical Sky & Atmosphere: `sunDirFromAngles`, `lateAfternoonCloudSky`, `overcastCloudSky`,
 ##   `goldenSunsetCloudSky`, `applyPhysicalAtmosphere`
@@ -243,6 +245,197 @@ dualSurface paletteOak:
   coatRoughness = clamp(coatRoughness + 0.12 * ease(0.0, 0.6, noise(8.0 * x, 8.0 * y, 8.0 * z)), 0.02, 1.0)
 
 # ---------------------------------------------------------------------------
+# 2b. Parameterized Weathering Dual-Surface Shaders (CPU + GPU + Micro-Normal Relief)
+# ---------------------------------------------------------------------------
+
+# Chipped industrial enamel exposing bare steel, subtle rust crust, oil grime,
+# and crisp paint-flake edge relief (`param0 = wear`, `param1 = rust`, `param2 = grime`).
+dualSurface paletteChippedEnamel:
+  let broad = fbm(4.5 * x, 5.2 * y, 4.8 * z)
+  let grit = fbm(36.0 * x, 38.0 * y, 34.0 * z)
+  let flakes = voronoi(18.0 * x + 0.35 * broad, 18.0 * y + 0.35 * broad, 18.0 * z)
+  let edgeX = abs(abs(x) - 0.5)
+  let edgeY = abs(abs(y) - 0.5)
+  let edgeZ = abs(abs(z) - 0.5)
+  let corner = min(max(edgeX, edgeY), max(edgeZ, min(edgeX, edgeY)))
+  let rim = 1.0 - ease(0.012, 0.11, corner)
+  let scuff = ease(0.56, 0.84, fbm(14.0 * x + 6.0 * z, 95.0 * y + 14.0 * x, 14.0 * z) + 0.28 * grit)
+  let wearBias = 0.25 + 1.15 * param0
+  let flakeField = (0.58 * rim + 0.42 * (1.0 - flakes)) * wearBias + 0.36 * broad + 0.24 * grit
+  let chipMask = clamp((ease(0.42, 0.62, flakeField) + scuff * 0.48 * param0) * ease(0.0, 0.08, param0), 0.0, 1.0)
+  let rustCrust = ridged(24.0 * x + 2.3, 24.0 * y - 1.1, 24.0 * z + 0.7)
+  let rustMask = clamp(ease(0.30, 0.76, rustCrust + 0.35 * rim + 0.48 * param1 - 0.42) * chipMask * param1 * 1.5, 0.0, 1.0)
+  let primerHalo = ease(0.32, 0.54, flakeField) * (1.0 - chipMask) * 0.32 * param0
+  let oilGrime = ease(0.18, 0.76, fbm(7.2 * x, 6.4 * y, 7.8 * z) + 0.25 * grit) * param2
+  relief = 0.0026 * (1.0 - chipMask) + 0.0014 * rustMask * rustCrust + 0.00045 * grit
+  let fade = (0.88 + 0.12 * broad + 0.04 * grit) * (1.0 - 0.28 * oilGrime) * (1.0 - 0.32 * primerHalo)
+  let steelR = (0.165 + 0.045 * grit) * (1.0 - rustMask) + (0.155 + 0.055 * rustCrust) * rustMask
+  let steelG = (0.172 + 0.045 * grit) * (1.0 - rustMask) + (0.058 + 0.025 * rustCrust) * rustMask
+  let steelB = (0.185 + 0.048 * grit) * (1.0 - rustMask) + (0.022 + 0.010 * rustCrust) * rustMask
+  red = clamp(red * fade * (1.0 - chipMask) + steelR * chipMask, 0.004, 0.92)
+  green = clamp(green * fade * (1.0 - chipMask) + steelG * chipMask, 0.004, 0.92)
+  blue = clamp(blue * fade * (1.0 - chipMask) + steelB * chipMask, 0.004, 0.92)
+  metal = clamp(metal * (1.0 - chipMask) + (0.88 * (1.0 - rustMask) + 0.16 * rustMask) * chipMask, 0.0, 0.96)
+  roughness = clamp(roughness + 0.14 * oilGrime + 0.06 * grit + 0.18 * primerHalo + 0.42 * rustMask - 0.06 * chipMask * (1.0 - rustMask), 0.14, 0.94)
+  coat = clamp(coat * (1.0 - chipMask) * (1.0 - 0.58 * oilGrime), 0.0, 1.0)
+  coatRoughness = clamp(coatRoughness + 0.10 * oilGrime + 0.04 * grit, 0.05, 0.42)
+
+# Running-bond Victorian masonry brick with recessed mortar relief, kiln clinker
+# variation, seepage dampness, and soot (`param0 = damp`, `param1 = soot`, `param2 = mortarDepth`).
+dualSurface paletteBrickMasonry:
+  let hCoord = x + z
+  let courseH = 0.075
+  let brickW = 0.235
+  let rowIdx = floor(y / courseH)
+  let fy = (y / courseH) - rowIdx
+  let oddRow = rowIdx - 2.0 * floor(rowIdx * 0.5)
+  let colRaw = (hCoord / brickW) + 0.5 * oddRow
+  let colIdx = floor(colRaw)
+  let fx = colRaw - colIdx
+  let mortarY = 1.0 - ease(0.05, 0.15, min(fy, 1.0 - fy))
+  let mortarX = 1.0 - ease(0.025, 0.08, min(fx, 1.0 - fx))
+  let mortar = clamp(max(mortarY, mortarX), 0.0, 1.0)
+  let brickVar = noise(colIdx * 1.73 + 0.31, rowIdx * 2.17 + 0.47, 1.13)
+  let brickTint = noise(colIdx * 3.11 + 4.2, rowIdx * 1.37 - 2.1, 2.71)
+  let grain = fbm(28.0 * hCoord, 32.0 * y, 28.0 * z)
+  let pit = ridged(22.0 * hCoord + 1.4, 26.0 * y, 22.0 * z)
+  let seep = fbm(2.4 * hCoord, 0.36 * y, 2.4 * z)
+  let dampMask = clamp(ease(0.18, 0.72, seep + 0.55 * param0 - 0.15) * param0 * 1.45, 0.0, 1.0)
+  let sootMask = clamp(ease(0.05, 0.76, fbm(0.95 * hCoord, 0.62 * y, 0.95 * z) + 0.35 * dampMask + 0.40 * param1) * param1 * 1.35, 0.0, 1.0)
+  relief = -param2 * mortar + 0.0010 * (1.0 - mortar) * (0.55 * grain + 0.45 * (pit - 0.5)) - 0.00035 * mortar * grain
+  let lime = ease(0.68, 0.90, fbm(1.5 * hCoord + 5.0, 1.2 * y - 3.0, 1.5 * z) + 0.18 * grain) * (1.0 - 0.65 * sootMask)
+  let shade = (0.68 + 0.48 * brickVar + 0.16 * grain - 0.12 * pit) * (1.0 - 0.52 * sootMask) * (1.0 - 0.36 * dampMask)
+  let bR = clamp((0.185 + 0.072 * brickTint) * shade, 0.016, 0.36)
+  let bG = clamp((0.062 + 0.024 * brickTint) * shade, 0.007, 0.14)
+  let bB = clamp((0.038 + 0.014 * brickTint) * shade, 0.004, 0.09)
+  let lR = bR * (1.0 - 0.52 * lime) + 0.21 * lime
+  let lG = bG * (1.0 - 0.52 * lime) + 0.195 * lime
+  let lB = bB * (1.0 - 0.52 * lime) + 0.175 * lime
+  let mShade = (0.60 + 0.30 * grain) * (1.0 - 0.46 * sootMask) * (1.0 - 0.24 * dampMask)
+  red = clamp(lR * (1.0 - mortar) + 0.052 * mShade * mortar, 0.005, 0.42)
+  green = clamp(lG * (1.0 - mortar) + 0.048 * mShade * mortar, 0.005, 0.40)
+  blue = clamp(lB * (1.0 - mortar) + 0.042 * mShade * mortar, 0.004, 0.38)
+  metal = 0.0
+  roughness = clamp(0.86 - 0.36 * dampMask * (1.0 - mortar) + 0.08 * mortar + 0.06 * grain, 0.28, 0.96)
+  coat = clamp(0.36 * dampMask * (1.0 - mortar), 0.0, 0.65)
+  coatRoughness = clamp(0.16 + 0.10 * grain, 0.06, 0.36)
+
+# Diamond steel treadplate with raised tread relief, worn metallic shine,
+# oil slick stains, and rust (`param0 = oil`, `param1 = rust`).
+dualSurface paletteSteelTreadplate:
+  let uDiag = (x + z) * 58.0
+  let vDiag = (x - z) * 58.0
+  let d1 = abs(sin(uDiag)) * ease(0.15, 0.55, abs(cos(vDiag * 0.5)))
+  let d2 = abs(sin(vDiag)) * ease(0.15, 0.55, abs(cos(uDiag * 0.5)))
+  let tread = ease(0.62, 0.94, max(d1, d2))
+  let rustNoise = fbm(3.2 * x, 3.4 * y, 3.2 * z)
+  let rustCrust = ridged(18.0 * x + 1.1, 18.0 * y, 18.0 * z - 0.7)
+  let rustMask = clamp(ease(0.28, 0.80, rustNoise + 0.45 * rustCrust + 0.55 * param1 - 0.35 * tread) * param1 * 1.4, 0.0, 0.94)
+  let oilField = fbm(1.9 * x + 2.1, 2.0 * y, 2.1 * z - 1.4)
+  let oilMask = clamp(ease(0.15, 0.74, oilField + 0.48 * param0 - 0.20) * param0 * 1.45 * (1.0 - 0.65 * rustMask), 0.0, 0.95)
+  let grit = fbm(48.0 * x, 36.0 * y, 48.0 * z)
+  relief = 0.0022 * tread + 0.0007 * rustMask * rustCrust + 0.0002 * grit * (1.0 - 0.65 * oilMask)
+  let scuff = noise(24.0 * x + 4.0 * z, 10.0 * y, 14.0 * z)
+  let bareSteel = clamp((0.34 + 0.42 * tread + 0.14 * scuff) * (1.0 - rustMask), 0.0, 0.90)
+  let darkMul = (1.0 - 0.52 * oilMask) * (0.86 + 0.16 * grit)
+  red = clamp((red * (1.0 - 0.46 * rustMask) + 0.105 * rustMask + 0.115 * bareSteel) * darkMul, 0.010, 0.55)
+  green = clamp((green * (1.0 - 0.58 * rustMask) + 0.036 * rustMask + 0.118 * bareSteel) * darkMul, 0.010, 0.55)
+  blue = clamp((blue * (1.0 - 0.68 * rustMask) + 0.015 * rustMask + 0.124 * bareSteel) * darkMul, 0.010, 0.58)
+  metal = clamp(metal * (1.0 - 0.84 * rustMask) * (1.0 - 0.42 * oilMask) + 0.26 * bareSteel, 0.08, 0.95)
+  roughness = clamp(roughness + 0.38 * rustMask - 0.18 * bareSteel - 0.16 * oilMask + 0.08 * grit, 0.14, 0.90)
+  coat = clamp(0.10 + 0.76 * oilMask + 0.10 * bareSteel * (1.0 - rustMask), 0.0, 0.92)
+  coatRoughness = clamp(0.22 - 0.15 * oilMask + 0.06 * grit, 0.05, 0.36)
+
+# Pitted poured concrete with aggregate micro-relief, dampness darkening, directional
+# scuffs, and optional frost rime (`param0 = damp`, `param1 = scuff`, `param2 = frost`).
+dualSurface paletteWeatheredConcrete:
+  let broad = fbm(0.35 * worldX, 0.35 * worldY, 0.35 * worldZ)
+  let med = fbm(3.6 * worldX, 3.6 * worldY, 3.6 * worldZ)
+  let pits = ridged(18.0 * worldX, 18.0 * worldY, 18.0 * worldZ)
+  let agg = voronoi(32.0 * worldX, 32.0 * worldY, 32.0 * worldZ)
+  let broom = noise(14.0 * worldX, 1.4 * worldY, 48.0 * worldZ)
+  let dampMask = clamp(ease(0.10, 0.68, broad + 0.35 * med + 0.55 * param0 - 0.18) * param0 * 1.45, 0.0, 1.0)
+  let scuffNoise = fbm(2.2 * worldX + 0.9 * worldZ, 1.6 * worldY, 14.0 * worldZ - 3.5 * worldX)
+  let scuffMask = clamp(ease(0.14, 0.74, scuffNoise + 0.32 * med + 0.45 * param1 - 0.22) * param1 * 1.35, 0.0, 1.0)
+  let frostMask = clamp(ease(0.12, 0.66, med + 0.35 * (1.0 - agg) + 0.55 * param2 - 0.18) * param2 * 1.45, 0.0, 1.0)
+  relief = (0.0014 * med - 0.0016 * pits + 0.0007 * agg + 0.00025 * broom) * (1.0 - 0.55 * dampMask) + 0.0005 * frostMask * (1.0 - agg)
+  let sparkle = ease(0.76, 0.96, 1.0 - agg)
+  let shade = (0.86 + 0.16 * broad + 0.09 * med + 0.04 * broom - 0.12 * pits) * (1.0 - 0.38 * dampMask) * (1.0 - 0.28 * scuffMask)
+  let rBase = clamp(red * shade + 0.022 * sparkle, 0.018, 0.52)
+  let gBase = clamp(green * shade + 0.022 * sparkle, 0.018, 0.52)
+  let bBase = clamp(blue * shade + 0.026 * sparkle, 0.020, 0.54)
+  red = clamp(rBase * (1.0 - 0.65 * frostMask) + 0.50 * frostMask, 0.018, 0.62)
+  green = clamp(gBase * (1.0 - 0.65 * frostMask) + 0.54 * frostMask, 0.018, 0.64)
+  blue = clamp(bBase * (1.0 - 0.65 * frostMask) + 0.60 * frostMask, 0.020, 0.66)
+  metal = 0.0
+  roughness = clamp(0.86 + 0.07 * pits - 0.38 * dampMask - 0.16 * scuffMask - 0.14 * frostMask, 0.18, 0.96)
+  coat = clamp(0.02 + 0.58 * dampMask + 0.08 * scuffMask + 0.16 * frostMask, 0.0, 0.78)
+  coatRoughness = clamp(0.24 - 0.17 * dampMask - 0.04 * frostMask, 0.04, 0.34)
+
+# Tilted metamorphic granite rock strata with slope-dependent wind-packed snow crust
+# and rock/snow micro-normal relief (`param0 = snowLine`, `param1 = strata`).
+dualSurface paletteAlpineRockSnow:
+  let strataNoise = fbm(0.18 * worldX, 0.85 * worldY + 0.24 * worldX + 0.12 * worldZ, 0.20 * worldZ)
+  let strataRib = sin(worldY * 3.2 + worldX * 0.75 + worldZ * 0.42 + 3.4 * strataNoise)
+  let broad = fbm(0.22 * worldX, 0.22 * worldY, 0.22 * worldZ)
+  let crag = ridged(0.85 * worldX, 1.05 * worldY, 0.85 * worldZ)
+  let fineCrag = ridged(3.4 * worldX, 3.8 * worldY, 3.4 * worldZ)
+  let snowGrain = voronoi(22.0 * worldX, 22.0 * worldY, 22.0 * worldZ)
+  let hasVarying = ease(0.001, 0.01, abs(varyingX) + abs(varyingY) + abs(varyingZ))
+  let synthSlope = clamp(0.52 + 0.28 * broad + 0.18 * strataRib + 0.12 * (1.0 - crag), 0.0, 1.0)
+  let slope = varyingX * hasVarying + synthSlope * (1.0 - hasVarying)
+  let strataAmp = 0.35 + 1.35 * param1
+  let strataSharp = ease(-0.35, 0.55, strataRib * 0.60 + strataNoise * 0.40)
+  let snowThresh = 0.20 + 0.68 * param0
+  let slopeScore = slope + 0.12 * broad + 0.10 * strataSharp * param1 - 0.10 * crag
+  let snowMask = clamp(ease(snowThresh - 0.10, snowThresh + 0.12, slopeScore), 0.0, 1.0)
+  let rockHeight = (0.032 * strataRib + 0.022 * strataNoise) * strataAmp + 0.028 * crag + 0.012 * fineCrag + 0.003 * ridged(12.0 * worldX, 12.0 * worldY, 12.0 * worldZ)
+  relief = rockHeight * (1.0 - 0.78 * snowMask) + 0.004 * snowMask * (0.65 * broad + 0.35 * (1.0 - snowGrain))
+  let crevice = ease(0.25, 0.88, crag * 0.65 + fineCrag * 0.35)
+  let rockBand = ease(-0.45, 0.60, strataNoise * 0.50 + strataSharp * 0.50 * strataAmp)
+  let rockR = (0.024 + 0.115 * rockBand) * (0.78 + 0.26 * broad) * (1.0 - 0.48 * crevice)
+  let rockG = (0.027 + 0.112 * rockBand) * (0.78 + 0.26 * broad) * (1.0 - 0.48 * crevice)
+  let rockB = (0.036 + 0.108 * rockBand) * (0.78 + 0.26 * broad) * (1.0 - 0.42 * crevice)
+  let snowTone = ease(-0.35, 0.55, broad * 0.60 + strataNoise * 0.40)
+  let snowSparkle = ease(0.72, 0.95, 1.0 - snowGrain)
+  let snowR = (0.48 + 0.16 * snowTone) * (0.94 + 0.08 * (1.0 - snowGrain)) + 0.025 * snowSparkle
+  let snowG = (0.53 + 0.13 * snowTone) * (0.94 + 0.08 * (1.0 - snowGrain)) + 0.025 * snowSparkle
+  let snowB = (0.60 + 0.07 * snowTone) * (0.94 + 0.08 * (1.0 - snowGrain)) + 0.028 * snowSparkle
+  red = clamp(rockR * (1.0 - snowMask) + snowR * snowMask, 0.010, 0.66)
+  green = clamp(rockG * (1.0 - snowMask) + snowG * snowMask, 0.012, 0.67)
+  blue = clamp(rockB * (1.0 - snowMask) + snowB * snowMask, 0.016, 0.68)
+  metal = 0.0
+  roughness = clamp((0.92 - 0.08 * strataSharp) * (1.0 - snowMask) + (0.56 + 0.12 * crag - 0.08 * snowSparkle) * snowMask, 0.40, 0.96)
+  coat = clamp(0.12 * snowMask * (0.35 + 0.65 * snowSparkle), 0.0, 0.18)
+  coatRoughness = 0.22
+
+# Heat-blued Inconel/titanium exhaust pipe with temper-oxide straw/violet/blue bands,
+# lathe turning-ring micro-relief, and exhaust soot (`param0 = heat`, `param1 = soot`).
+dualSurface paletteHeatBluedExhaust:
+  let hasAxial = ease(0.001, 0.01, abs(varyingX) + abs(varyingY) + abs(varyingZ))
+  let axial = clamp(varyingY / 0.62, 0.0, 1.0) * hasAxial + clamp(y + 0.5, 0.0, 1.0) * (1.0 - hasAxial)
+  let grain = fbm(28.0 * x, 14.0 * y, 28.0 * z)
+  let lathe = sin(y * 340.0 + 1.8 * grain)
+  let heatShift = clamp(axial * (0.55 + 0.75 * param0) + 0.12 * grain, 0.0, 1.0)
+  let straw = ease(0.12, 0.44, heatShift) * (1.0 - ease(0.54, 0.84, heatShift)) * param0
+  let violet = ease(0.42, 0.74, heatShift) * (1.0 - ease(0.84, 1.0, heatShift)) * param0
+  let blueBand = ease(0.68, 0.96, heatShift) * param0
+  let sootNoise = fbm(16.0 * x + 1.3, 10.0 * y, 16.0 * z - 0.8)
+  let sootMask = clamp(ease(0.48, 0.94, axial + 0.28 * sootNoise + 0.35 * param1 - 0.20) * param1 * 1.45, 0.0, 0.95)
+  relief = 0.00045 * lathe * (1.0 - 0.65 * sootMask) + 0.00035 * grain + 0.0004 * sootMask * ridged(42.0 * x, 42.0 * y, 42.0 * z)
+  let oxideR = 0.30 + 0.18 * straw - 0.11 * violet - 0.14 * blueBand
+  let oxideG = 0.29 + 0.07 * straw - 0.15 * violet - 0.08 * blueBand
+  let oxideB = 0.32 - 0.10 * straw + 0.16 * violet + 0.14 * blueBand
+  let sootMul = 1.0 - 0.76 * sootMask
+  red = clamp(oxideR * sootMul * (0.94 + 0.08 * grain), 0.015, 0.58)
+  green = clamp(oxideG * sootMul * (0.94 + 0.08 * grain), 0.015, 0.54)
+  blue = clamp(oxideB * sootMul * (0.94 + 0.08 * grain), 0.018, 0.60)
+  metal = clamp((0.93 - 0.06 * violet) * (1.0 - 0.78 * sootMask), 0.12, 0.96)
+  roughness = clamp(0.20 + 0.44 * sootMask + 0.05 * abs(lathe) + 0.04 * grain, 0.14, 0.86)
+  coat = clamp(0.16 * (violet + blueBand) * (1.0 - sootMask), 0.0, 0.28)
+  coatRoughness = 0.14
+
+# ---------------------------------------------------------------------------
 # 3. Breakwater-Calibrated Automotive & Industrial Paints
 # ---------------------------------------------------------------------------
 
@@ -430,6 +623,86 @@ func ceramicWhite*(): Finish =
     coat = 0.92'f32,
     coatRoughness = 0.045'f32,
   )
+
+# ---------------------------------------------------------------------------
+# 5b. Procedural Weathering Finishes (`dualSurface` + Micro-Normal `relief`)
+# ---------------------------------------------------------------------------
+
+func chippedEnamel*(hex = "#8E1C14", wear = 0.45'f32, rust = 0.25'f32, grime = 0.30'f32): Finish =
+  ## Chipped painted industrial enamel exposing bare steel, subtle rust crust,
+  ## oil grime, and crisp paint-chip ledge micro-normal `relief` (CPU + GPU).
+  for v in [wear, rust, grime]:
+    if not isFinite(v) or v < 0'f32 or v > 1'f32:
+      raise newException(ValueError, "chippedEnamel requires wear, rust, and grime in [0, 1]")
+  enamelHex(
+    hex,
+    roughness = 0.30'f32,
+    metallic = 0.14'f32,
+    coat = 0.72'f32,
+    coatRoughness = 0.12'f32,
+  ).withSurface(paletteChippedEnamel, [wear, rust, grime, 0'f32])
+
+func brickMasonry*(damp = 0.20'f32, soot = 0.35'f32, mortarDepth = 0.004'f32): Finish =
+  ## Running-bond Victorian brick masonry with recessed mortar `relief`,
+  ## kiln variation, water seepage streaks, and soot (CPU + GPU).
+  for v in [damp, soot]:
+    if not isFinite(v) or v < 0'f32 or v > 1'f32:
+      raise newException(ValueError, "brickMasonry requires damp and soot in [0, 1]")
+  if not isFinite(mortarDepth) or mortarDepth < 0'f32 or mortarDepth > 0.05'f32:
+    raise newException(ValueError, "brickMasonry requires mortarDepth in [0, 0.05] metres")
+  enamel(
+    vec3(0.185'f32, 0.062'f32, 0.038'f32),
+    metal = 0.0'f32,
+    roughness = 0.86'f32,
+  ).withSurface(paletteBrickMasonry, [damp, soot, mortarDepth, 0'f32])
+
+func steelTreadplate*(oil = 0.35'f32, rust = 0.25'f32): Finish =
+  ## Diamond steel treadplate with raised tread `relief`, worn steel shine,
+  ## oil slick stains, and rust pockets (CPU + GPU).
+  for v in [oil, rust]:
+    if not isFinite(v) or v < 0'f32 or v > 1'f32:
+      raise newException(ValueError, "steelTreadplate requires oil and rust in [0, 1]")
+  enamel(
+    vec3(0.14'f32, 0.15'f32, 0.165'f32),
+    metal = 0.88'f32,
+    roughness = 0.34'f32,
+  ).withSurface(paletteSteelTreadplate, [oil, rust, 0'f32, 0'f32])
+
+func weatheredConcrete*(damp = 0.15'f32, scuff = 0.30'f32, frost = 0.0'f32): Finish =
+  ## Poured weathered concrete with pitted aggregate `relief`, dampness darkening,
+  ## directional scuffs, and optional crystalline frost rime (CPU + GPU).
+  for v in [damp, scuff, frost]:
+    if not isFinite(v) or v < 0'f32 or v > 1'f32:
+      raise newException(ValueError, "weatheredConcrete requires damp, scuff, and frost in [0, 1]")
+  enamel(
+    vec3(0.24'f32, 0.235'f32, 0.222'f32),
+    metal = 0.0'f32,
+    roughness = 0.86'f32,
+  ).withSurface(paletteWeatheredConcrete, [damp, scuff, frost, 0'f32])
+
+func alpineRockSnow*(snowLine = 0.55'f32, strata = 0.45'f32): Finish =
+  ## Tilted metamorphic granite rock strata `relief` with slope-dependent
+  ## calibrated alpine snow crust (`<= 0.68` linear RGB, CPU + GPU).
+  for v in [snowLine, strata]:
+    if not isFinite(v) or v < 0'f32 or v > 1'f32:
+      raise newException(ValueError, "alpineRockSnow requires snowLine and strata in [0, 1]")
+  enamel(
+    vec3(0.14'f32, 0.14'f32, 0.15'f32),
+    metal = 0.0'f32,
+    roughness = 0.88'f32,
+  ).withSurface(paletteAlpineRockSnow, [snowLine, strata, 0'f32, 0'f32])
+
+func heatBluedExhaust*(heat = 0.65'f32, soot = 0.25'f32): Finish =
+  ## Heat-tinted straw/violet/blue Inconel & titanium exhaust with subtle lathe
+  ## turning-ring `relief` and matte carbon exhaust soot (CPU + GPU).
+  for v in [heat, soot]:
+    if not isFinite(v) or v < 0'f32 or v > 1'f32:
+      raise newException(ValueError, "heatBluedExhaust requires heat and soot in [0, 1]")
+  enamelHex(
+    "#5A606A",
+    roughness = 0.24'f32,
+    metallic = 0.92'f32,
+  ).withSurface(paletteHeatBluedExhaust, [heat, soot, 0'f32, 0'f32])
 
 # ---------------------------------------------------------------------------
 # 6. Automotive Optics & Rubber

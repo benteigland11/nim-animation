@@ -30,3 +30,29 @@ suite "Moving assembly":
     c[0]=a[0]
     c[1].at[0]=NaN
     expect ValueError:discard centroidal(c,c,1)
+
+suite "Moving ground load":
+  const sole=[[1.0,1.0],[-1.0,1.0],[0.0,0.0],[1.0,-1.0],[-1.0,-1.0],[1.0,1.0]]
+  func weight(x:float64,y=1.0):array[1,MassPoint]=[MassPoint(kg:10,at:[x,y,0])]
+  let m=weight(0)
+  test "gravity, constant velocity and frame translation":
+    let q=groundLoad(weight(-0.5),m,weight(0.5),sole,0.5,0.0)
+    check q.state==supported and q.margin==1
+    check abs(q.force[1]-98.1)<1e-9 and q.motion.velocity[0]==1
+    check groundLoad(m,m,m,sole,1,0,reserve=1.1).state==tipping
+  test "acceleration can tip or slide a centered mass":
+    let load=groundLoad(m,m,weight(2),sole,1,0.1,10)
+    check load.state==sliding and abs(load.friction-0.2)<1e-9
+    check abs(load.pressure[0]+0.2)<1e-9
+    check groundLoad(m,m,weight(12),sole,1,2,10).state==tipping
+    check groundLoad(m,m,weight(12),sole,2,2,10).state==supported
+  test "loss of support and invalid input":
+    check groundLoad(m,m,m,[],1,0).state==noSupport
+    check groundLoad(m,m,m,[[1.0,0],[-1.0,0],[0.0,0]],1,0).state==noSupport
+    check groundLoad(m,m,weight(0,0.89),sole,0.1,1,10).state==unloaded
+    expect ValueError:discard groundLoad(m,m,m,sole,1,-1)
+    expect ValueError:discard groundLoad(m,m,m,[[NaN,0.0]],1,1)
+  test "unequal steps preserve constant velocity":
+    let q=groundLoad(weight(-0.5),m,weight(1),sole,0.5,0,nextDt=1)
+    check q.state==supported and q.friction==0 and q.margin==1
+    expect ValueError:discard groundLoad(m,m,m,sole,1,0,nextDt= -1)

@@ -1,10 +1,14 @@
 ## A handset stays at the posed ear through the desk bend and every edit.
-import std/strutils
+import std/[os,strutils]
 import sculpt/[stagecast,handset]
 import ../../examples/office/[morning,call_take]
 import ../../examples/outskirts/[principals,passage,collection]
 
 from ../../examples/outskirts/ensemble import builds
+
+if not gateVoices():
+  echo "SKIP phone call, the recorded voices are not in this checkout"
+  quit 0
 
 let call=gateTake()
 let s=call.scene

@@ -15,18 +15,20 @@ func danceLanding*(overlap=0.22'f32,clearance=0.048'f32,roll=0.20'f32):DanceLand
   DanceLanding(overlap:overlap,clearance:clearance,roll:roll)
 
 type RoundDance* = object
+  sustained:bool
   landing:DanceLanding
   radius,start,step:float32
   steps,pivot,turns:int
 
 func roundDance*(radius,azimuth,secondsPerStep:float32,steps,pivot,turnSteps:int,
-                 landing=danceLanding()):RoundDance =
+                 landing=danceLanding(),sustained=false):RoundDance =
   ## Radius in world metres. Steps counts the travelling footfalls alone.
+  ## Sustained phrasing keeps momentum through long reaches and turns.
   if landing.overlap==0 or steps<12 or pivot<2 or pivot>steps-2 or turnSteps<5 or
      secondsPerStep notin 0.25'f32..0.8'f32 or radius<0.95 or
      not isFinite(radius) or radius*Turn/steps.float32>0.56 or not isFinite(azimuth):
     raise newException(ValueError,"Check the circle, step reach and pivot interval")
-  RoundDance(landing:landing,radius:radius,start:azimuth,step:secondsPerStep,steps:steps,pivot:pivot,turns:turnSteps)
+  RoundDance(sustained:sustained,landing:landing,radius:radius,start:azimuth,step:secondsPerStep,steps:steps,pivot:pivot,turns:turnSteps)
 
 func phrase(d:RoundDance,q:float32):tuple[pos:Vec3,heading:float32] =
   # Ease into a stationary spot turn without a velocity jump.
@@ -34,12 +36,18 @@ func phrase(d:RoundDance,q:float32):tuple[pos:Vec3,heading:float32] =
   let b=a+d.turns.float32
   func ramp(u:float32):float32 =
     if u <= -0.5:0'f32 elif u>=0.5:u else:0.5*(u+0.5)^2
-  let travel=q-ramp(q-a)+ramp(q-b)
+  func coast(u:float32):float32 =
+    # Integral of smoothstep, matching acceleration at both boundaries.
+    let v=clamp(0.5'f32+u*0.5,0'f32,1'f32)
+    v*v*v*(2-v)+max(0'f32,u-1)
+  let travel=if d.sustained:q-coast(q-a)+coast(q-b) else:q-ramp(q-a)+ramp(q-b)
   # Alternate travelling and closing steps. Both feet take their
   # planted marks from the same arc, even as the ribs open out.
-  let cadence=0.186*sin(PI.float32*travel*0.5)
+  let cadence=(if d.sustained:0.065 else:0.186)*sin(PI.float32*travel*0.5)
   let angle=d.start+Turn*(travel+cadence)/d.steps.float32
-  let spin=ease(a-0.35,b+0.35,q)
+  let spin=if d.sustained:
+    (coast((q-a-0.65)/1.6)-coast((q-b+0.65)/1.6))*1.6/(b-a-1.3)
+    else:ease(a-0.35,b+0.35,q)
   let opening=ease(0,2,travel)*ease(6,3,travel)
   let facing=0.85*opening-0.38*sin(travel*Turn/6)*ease(a-0.8,a-3,travel)
   (vec3(d.radius*sin(angle),0,d.radius*cos(angle)),angle+Turn*(0.25-spin)+facing)
@@ -52,7 +60,10 @@ func countAt(d:RoundDance,t:Tick):float32 =
   for mark in [d.pivot-3,d.pivot+d.turns div 2,d.pivot+d.turns+2]:
     if mark<2 or mark>d.steps+d.turns-2:continue
     let u=clamp((beat-mark.float32)*0.5,-1'f32,1'f32)
-    result-=1.25*u*(1-u*u)^3
+    # Let the spin carry through the high hand. A hard suspension here
+    # accelerates the entire skeleton twice within the same turn.
+    let depth=if not d.sustained:1.25 elif mark==d.pivot+d.turns div 2:0.10 else:0.48
+    result-=depth*u*(1-u*u)^3
 
 func centreAt*(d:RoundDance,t:Tick):Vec3 =
   d.phrase(d.countAt(t)).pos
@@ -68,17 +79,18 @@ func armArc(d:RoundDance,q,side:float32):tuple[lift,front,curve:float32] =
   let b=a-d.turns.float32
   let ripple=0.5+0.5*sin(1.14*q+0.93*side)
   let early=accent(q,2.35+0.62*side,1.52)
-  let fold=accent(a,-1.05,0.92)
+  let fold=accent(a,-1.05,if d.sustained:1.20 else:0.92)
   let dip=accent(a,-5.65,1.25)
   let offer=accent(a,-3.06,1.48)
-  let turn=ease(-1.1,1.22,a)*ease(1.14,-0.85,b)
+  let turn=if d.sustained:ease(-1.55,1.62,a)*ease(1.48,-1.26,b)
+           else:ease(-1.1,1.22,a)*ease(1.14,-0.85,b)
   let crest=accent(a,(d.turns div 2).float32,1.66)
   let exit=accent(b,2.28,1.67)
   let low=0.36+0.54*ripple+early*(1.17+0.38*side)
   let reach=low+(1.64-0.53*side-low)*offer
   let unwind=reach+(1.51+0.59*side-reach)*exit
   let raised=1.24+0.31*side+crest*(0.61+0.29*side)
-  let bowl=max(dip,fold)
+  let bowl=if d.sustained:dip+fold-dip*fold else:max(dip,fold)
   result.lift=(unwind+(0.38-unwind)*bowl)*(1-turn)+raised*turn
   result.front=0.18+0.22*sin(q*0.92+side)+0.59*bowl-0.37*(offer+exit)-0.23*turn
   result.curve=0.18+0.15*(1-ripple)+0.39*bowl+0.11*turn
@@ -101,7 +113,7 @@ func footwork(d:RoundDance,style:WalkStyle,t:Tick,settle:float32):WalkBeat =
   let pulse=q*Turn/2
   let spin=ease(d.pivot.float32-1,d.pivot.float32+1,q)*
     ease((d.pivot+d.turns+1).float32,(d.pivot+d.turns-1).float32,q)
-  let sway=cos(pulse)
+  let sway=cos(pulse)*(if d.sustained:0.65 else:1.0)
   let before=q-d.pivot.float32
   let after=before-d.turns.float32
   let opening=exp(-(((before+3)/1.3)^2))
@@ -140,7 +152,7 @@ func footwork(d:RoundDance,style:WalkStyle,t:Tick,settle:float32):WalkBeat =
       (1-ease(finish,finish+0.34,f))+0.14*lift*spin+0.36*trail
     soles[i][1]=lift*(d.landing.clearance+0.032*spin+0.056*floatBeat)+0.085*trail+0.082*sideStep
     soles[i][0]+=side*(lift*(0.047+0.072*spin)+0.15*sideStep)
-    soles[i][2]-=0.145*lift*spin+0.53*trail
+    soles[i][2]-=0.145*lift*spin+(if d.sustained:0.40 else:0.53)*trail
     headings[i]=fromStep.heading+(toStep.heading-fromStep.heading)*travel-path.heading
   # The hips initiate the change of direction. The upper spine
   # continues the arc as the hips are already travelling out of it.
@@ -166,21 +178,25 @@ func danceBeat*(d:RoundDance,style:WalkStyle,t:Tick):WalkBeat =
   # the landing. Blend their minima to bend early and extend gradually,
   # independent of shutter time, frame rate and seek order.
   const stride=800'i64
-  const n=16
+  const longWindow=22
+  let n=if d.sustained:longWindow else:16
   let base=t.int64-floorMod(t.int64,stride)
   let fraction=(t.int64-base).float32/stride.float32
-  var limit:array[2*n+2,float32]
-  for i,y in limit.mpairs:
-    y=d.footwork(style,Tick(base+(i-n)*stride),0.008).gait.pelvis[1]
+  var limit:array[2*longWindow+2,float32]
+  for i in 0..2*n+1:
+    limit[i]=d.footwork(style,Tick(base+(i-n)*stride),0.008).gait.pelvis[1]
   var height,weight:float32
   for i in 0..n+1:
     var low=limit[i]
     for j in i+1..i+n:low=min(low,limit[j])
-    let w=max(0'f32,1-((i.float32-fraction-0.5*n)/(0.5*n))^2)
-    height+=low*w
-    weight+=w
+    let w=max(0'f32,1-((i.float32-fraction-0.5*n.float32)/(0.5*n.float32))^2)
+    let kernel=if d.sustained:w*w else:w
+    height+=low*kernel
+    weight+=kernel
   let drop=style.thigh+style.shin+ankleHeight-height/weight+0.006
-  let plie=0.013+0.016*sin(q*Turn/2-0.36)^2+0.092*dip+0.12*gather+0.042*exp(-((after/0.81)^2))
+  let plie=if d.sustained:
+    0.023+0.006*sin(q*Turn/2-0.36)^2+0.078*dip+0.093*accent(before,-1,1.27)+0.035*exp(-((after/1.09)^2))
+    else:0.013+0.016*sin(q*Turn/2-0.36)^2+0.092*dip+0.12*gather+0.042*exp(-((after/0.81)^2))
   # Smooth maximum where the directed plié takes over from the reach limit.
   let blend=max(0'f32,1-abs(drop-plie)/0.032)
   result=d.footwork(style,t,min(0.31'f32,max(drop,plie)+0.008*blend*blend))

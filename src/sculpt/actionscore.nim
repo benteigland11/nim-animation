@@ -107,6 +107,15 @@ func actionAt*[A](plan:ActionPlan[A],t:Tick):ActionSample[A] =
         aux:mapTick(start.aux,stop.aux))
     start=stop
 
+func shutterTick*[A](plan:ActionPlan[A],t:Tick):Tick =
+  ## Motion blur opens the shutter just before a frame's own tick. On the first
+  ## frame of a shot those early samples would show the shot before the cut, a
+  ## double exposure. Use this tick for everything in the frame, camera included.
+  result=t
+  for r in plan.shotRanges:
+    let start=r.first.frame*plan.period
+    if int64(t)<start and start-int64(t)<=plan.period div 2:return Tick(start)
+
 func actionCue*[A](plan:ActionPlan[A],source:Tick):Tick =
   ## Earliest screen sample reaching this source tick, including holds
   ## and skipped ticks. Events outside the take are authoring errors.

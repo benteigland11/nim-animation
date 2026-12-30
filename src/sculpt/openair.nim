@@ -70,24 +70,48 @@ func cloudy*(a: OpenAir; sky: Vec3; eye: Point[World]; d: Vec3; tick: Tick): Vec
   let cloud = grey * (0.70'f32 - 0.26'f32 * deep) + sunlit * (sqrt(above) * 0.15'f32) * (lit + rim)
   lerp(sky, cloud, bank * (0.80'f32 + 0.18'f32 * deep))
 
+func cloudLanes*(a: OpenAir; eye: Point[World]; tick: Tick): array[3, Vec4] =
+  ## `cloudy` for the GPU: sun direction and cover, sunlight on cloud, then drift.
+  ## The shader copy is `cloudsOver` in gpu_trace.nim. Change both together.
+  let seconds = float32(float64(int64(tick)) / 48000)
+  let shift = (vec3(eye.rawVec3[0], 0, eye.rawVec3[2]) - vec3(a.wind[0], 0, a.wind[2]) * seconds) * (1 / cloudBase)
+  let luma = 0.2126'f32 * a.sunColor[0] + 0.7152'f32 * a.sunColor[1] + 0.0722'f32 * a.sunColor[2]
+  let sunlit = lerp(a.sunColor, vec3(luma, luma, luma), 0.55'f32) * (sqrt(max(0'f32, a.sunDir[1])) * 0.15'f32)
+  [[a.sunDir[0], a.sunDir[1], a.sunDir[2], a.cover], [sunlit[0], sunlit[1], sunlit[2], 0'f32],
+   [shift[0], shift[2], 0'f32, 0'f32]]
+
 proc skyThrough*(a: OpenAir; dome: SkyDome; eye: Point[World]; ray: Direction[World]; tick: Tick): Vec3 {.gcsafe, raises: [].} =
   ## The sky a ray meets, with clouds.
   let d = ray.rawVec3
   let base = if a.fade or dome == nil: fadeSky(a.horizon, a.zenith, d) else: dome(eye, ray, tick)
   if a.cover > 0: a.cloudy(base, eye, d, tick) else: base
 
-proc hazed*(a: OpenAir; surface: Vec3; dome: SkyDome; eye: Point[World]; d: Vec3;
-            distance, start: float32; tick: Tick): Vec3 {.gcsafe.} =
-  ## Fade a surface into the horizon behind it. `distance` is along unit `d`.
+proc horizonAir*(a: OpenAir; dome: SkyDome; eye: Point[World]; across: Vec3; tick: Tick): Vec3 {.gcsafe.} =
+  ## The colour distance fades into, looking along the level unit vector `across`.
+  let low = unit(across + vec3(0, 0.02, 0))
+  if a.fade or dome == nil: fadeSky(a.horizon, a.zenith, low) else: dome(eye, Direction[World](low), tick)
+
+proc veil*(a: OpenAir; dome: SkyDome; eye: Point[World]; d: Vec3;
+           distance, start: float32; tick: Tick): tuple[air, clear: Vec3] {.gcsafe.} =
+  ## The air between `eye` and a point `distance` along unit `d`: the light it
+  ## adds, and the share of the light behind it that comes through.
+  result.clear = vec3(1, 1, 1)
   let path = max(0'f32, distance - start)
-  if path <= 0: return surface
+  if path <= 0: return
   let depth = columnLength(path, 0, d[1] * distance, a.hazeHeight)
   var low = vec3(d[0], 0, d[2])
   let across = length(low)
-  if across < 1e-4'f32: return surface
-  low = unit(low * (1 / across) + vec3(0, 0.02, 0))
-  let air = (if a.fade or dome == nil: fadeSky(a.horizon, a.zenith, low) else: dome(eye, Direction[World](low), tick))
-  for k in 0..2: result[k] = air[k] + (surface[k] - air[k]) * exp(-a.haze[k] * depth)
+  if across < 1e-4'f32: return
+  let air = a.horizonAir(dome, eye, low * (1 / across), tick)
+  for k in 0..2:
+    result.clear[k] = exp(-a.haze[k] * depth)
+    result.air[k] = air[k] * (1 - result.clear[k])
+
+proc hazed*(a: OpenAir; surface: Vec3; dome: SkyDome; eye: Point[World]; d: Vec3;
+            distance, start: float32; tick: Tick): Vec3 {.gcsafe.} =
+  ## Fade a surface into the horizon behind it. `distance` is along unit `d`.
+  let v = a.veil(dome, eye, d, distance, start, tick)
+  for k in 0..2: result[k] = v.air[k] + surface[k] * v.clear[k]
 
 proc isBlankSky*(dome: SkyDome; tick = Tick(0)): bool =
   ## True when brightness changes only slowly around the sky, as in a plain fade.

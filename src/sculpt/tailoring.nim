@@ -1112,7 +1112,10 @@ func cervicothoracic(m:BlockSize,p:TorsoPose,s,c,k:float32):Vec3 =
   vec3((half+4*p.breath*rib)*s,-y+3*shelf+2*collar*front,z)+excursion+
     m.muscleSurface(p,s,c,k)*ease(1.75,3.8,k)
 
-func torsoPoint(m:BlockSize,p:TorsoPose,a,k:float32,soft=false):Point[Local] =
+func torsoPoint(m:BlockSize,p:TorsoPose,a,k:float32,soft=false,anatomy=true):Point[Local] =
+  ## `soft` adds the deltoid and trapezius. `anatomy` also reshapes the neck and
+  ## upper chest to match a simulated body. Coat patterns without one are drafted
+  ## on the plain yoke, and the lower neckline stretched them by up to 70%.
   let s=sin(a)
   let c=cos(a)
   let side=abs(s)
@@ -1139,7 +1142,7 @@ func torsoPoint(m:BlockSize,p:TorsoPose,a,k:float32,soft=false):Point[Local] =
   var d=m.shoulderSurface(p.stance,s,c,k)+m.waistContour(s,c,k,p.breath)
   if soft:d=d+m.muscleSurface(p,s,c,k)
   var q=vec3(w*s,-y,z)+d
-  if soft and k<6:
+  if soft and anatomy and k<6:
     let upper=m.cervicothoracic(p,s,c,k)
     q=upper+(q-upper)*ease(4.85,6,k)
   q[2]+=m.waistDepth(c,k)
@@ -1733,7 +1736,7 @@ func bibCoord(i:int):tuple[a,k:float32] =
   (bibAngle*(1-2*(i mod (bibCols+1)).float32/bibCols.float32),
     bibStart+bibSpan*(i div (bibCols+1)).float32/bibRows.float32)
 
-proc fitShirt(system:var System,neutral:Fit,pose:TorsoTrack,soft:bool):Fabric =
+proc fitShirt(system:var System,neutral:Fit,pose:TorsoTrack,soft,anatomy:bool):Fabric =
   # A light inset under both lapels. The crew neck stays sewn while
   # the lower edge can move with the sternum inside a small allowance.
   let mesh=patch(bibCols,bibRows,proc(u,v:float32):Point[Local]=
@@ -1752,7 +1755,7 @@ proc fitShirt(system:var System,neutral:Fit,pose:TorsoTrack,soft:bool):Fabric =
     result=newSeq[Point[Local]]((bibCols+1)*(bibRows+1))
     for i,q in result.mpairs:
       let (a,k)=bibCoord(i)
-      q=apply(p.collar,m.torsoPoint(p,a,k,soft))
+      q=apply(p.collar,m.torsoPoint(p,a,k,soft,anatomy))
   var start=newSeq[Point[Local]](mesh.vertices.len)
   for i,q in start.mpairs:
     let guide=shirtAt(i)
@@ -1802,7 +1805,8 @@ proc prepareDrape*(cut:CoatCut,build:TorsoBuild,track:TorsoTrack,
     for i in start..<result.points.len:
       let k=station(i)
       let tail=if cut==shawl:ease(9,11,k)*(0.88-0.12*cos(angle(i))) else:0'f32
-      result.points[i]=apply(p.collar,m.torsoPoint(p,angle(i),k+tail,support!=ShoulderSupport.basic))
+      result.points[i]=apply(p.collar,m.torsoPoint(p,angle(i),k+tail,
+        support!=ShoulderSupport.basic,anatomy=actor!=nil))
     if actor==nil and m.fittedHips:result.abdomen=wall.supportAbdomen(result.points)
   func clothed(t:Tick):seq[Point[Local]] =
     # Reserve room for a trouser waistband and moving upper thighs.
@@ -1999,21 +2003,28 @@ proc prepareDrape*(cut:CoatCut,build:TorsoBuild,track:TorsoTrack,
     result=newSeq[Point[Local]](width*(drapeRows+1))
     for i,v in result.mpairs:v=q[pattern.shirtIndexAt(i)]
   var thickness:seq[Metres]
-  if pattern.layered and not pattern.released:
+  if pattern.layered:
     # The button stand runs over two folded facings and the shirt fasteners.
     # Feather the extra thickness at adjacent columns to avoid a sharp rib.
-    for i in 0..<initial.len:
+    # A yoke doubles the cloth across the shoulder blades. The coat slides
+    # over the hollow of the spine there, so matched points alone let the
+    # surface between them touch the shirt.
+    for slot in 0..<initial.len:
+      let i=pattern.shirtIndexAt(slot)
       let k=station(i)
-      let centre=ease(0.91,1,cos(angle(i)))
-      let facing=centre*ease(0.55,1.7,k)*ease(6,4,k)
-      let overlap=if pattern.inner.style==ShirtStyle.henley:0.010 else:0.006
-      thickness.add metres(0.008+facing*overlap)
+      let across=cos(angle(i))
+      let yoke=0.004*ease(0.55,0.92,-across)*ease(1,2,k)*ease(4.8,3.6,k)
+      var stand=0'f32
+      if not pattern.released:
+        let facing=ease(0.91,1,across)*ease(0.55,1.7,k)*ease(6,4,k)
+        stand=facing*(if pattern.inner.style==ShirtStyle.henley:0.010 else:0.006)
+      thickness.add metres(0.008+stand+yoke)
   system.drapeOver(cloth,supportTrack,initial,clearance=metres(if pattern.layered:0.008 else:0.005),
     travel=metres(if cut==shawl:0.091 else:0.046),friction=0.28*swatch.frictionScale,lining=lining,clearanceMap=thickness)
   let supported=if pattern.layered:inner else:cloth
   result=DrapeRig(outerShell:cloth,innerShell:inner,size:m,pattern:pattern,swatch:swatch,fabric:sleeveCloth,reach:reach,pose:pose,skin:skin,cut:cut,build:build)
   if pattern.quarterRise>0:result.trousers=under
-  if neutral.separateShirt:result.bib=system.fitShirt(neutral,pose,support!=ShoulderSupport.basic)
+  if neutral.separateShirt:result.bib=system.fitShirt(neutral,pose,support!=ShoulderSupport.basic,actor!=nil)
   if actor!=nil and feedback:
     # The free layer already contains base acceleration. These relative
     # degrees of freedom receive only the mass-weighted contact impulses.
@@ -2648,6 +2659,7 @@ proc lapels(art:var Sculpture,site:Mount,f:Fit,coat,shirt,trim:Finish,detail:Gar
     if f.pattern.sliding:
       art.edge(site,"neckRoll",proc(u:float32):Point[Local]=rib(f,u,0.15),shirt,0.0022)
   for i in [-1,1]:
+    let i=i # closures need their own copy
     let side=i.float32
     let half=site.child("lapel" & $i,identity[Local,Local]())
     let facing:Pattern=proc(g:Fit,u,v:float32):Point[Local]=
@@ -3045,6 +3057,7 @@ func shirtArm(f:Fit,side:int,a,k:float32):Point[Local] =
 proc shirtArms(art:var Sculpture,site:Mount,f:Fit,shirt:Finish) =
   let cloth=if f.pattern.inner.style==ShirtStyle.striped:shirt.coated(shader=bretonStripe) else:shirt
   for side in [-1,1]:
+    let side=side # closures need their own copy
     if f.drape.innerSleeve[int(side>0)].len==0:continue
     let tube:Pattern=proc(g:Fit,u,v:float32):Point[Local]=g.shirtArm(side,-Turn*u,cuffStart+11*v)
     art.put(site,"shirtArm" & $side,f.panel(84,112,tube,true),cloth)
@@ -3199,6 +3212,7 @@ proc dressTorso*(art:var Sculpture,parent:Mount,cut:CoatCut,breath=0'f32,brace=0
   let reveal=showShirtArms and drape!=nil and drape.innerSleeve[0].len>0
   if sleeves:
     for i in [-1,1]:
+      let i=i # Closures below need their own copy.
       let side=i.float32
       if reveal:
         # Section the shell at the first simulated ring. Return the

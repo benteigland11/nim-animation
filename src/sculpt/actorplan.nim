@@ -1,7 +1,7 @@
 ## Plan once per actor, then seek in any order. Lines, pauses and notes
 ## all use the scene's 48 kHz clock. The director supplies no frame curves.
 import std/math
-import ./[speech,prosody,subtext]
+import ./[speech,prosody,subtext,laughter]
 from ./motion import variation,draw
 export prosody
 
@@ -23,6 +23,9 @@ type
     gesture:float64          # retain the original gain rounding
     threshold,listen,latency:float32
     eyeTempo,arch,aperture,pressure:float32
+  RecordedSpeech* = object
+    audio:Prosody
+    track:SpeechTrack
   ActorLine*[T:enum] = object
     speaker:T
     start:int
@@ -36,7 +39,7 @@ type
     gesture:Inflection
     strength:float32
   Part = object
-    own:bool
+    own,recorded:bool
     start,stop,lead,focus,prepare,resume:int
     voice:Phrasing
     accents:seq[VocalAccent]
@@ -50,6 +53,7 @@ type
     phase,cycle,energy,delay,side:float32
     engage*:int
   PerformanceSample* = object
+    jawOwnership:float32
     speech*:DeliverySample
     posture*:SpeechPosture
     brace*,lean*,bank*,pitch*,swallow*:float32
@@ -103,6 +107,14 @@ func during*(state:EmotionCue,onset,peak,hold,stop:float32):EmotionCue =
   result.hold=hold
   result.stop=stop
 
+func recordedTrack*(audio:Prosody,phones:openArray[Phone],words:openArray[WordWindow],
+                    amount=1'f32):SpeechTrack =
+  ## Derive both timing and diction from the final isolated take.
+  if audio.samples<=0 or audio.levels.len==0 or audio.frication.len==0:
+    raise newException(ValueError,"Expected an analysed voice recording")
+  let fitted=phones.fitWords(words,audio.samples,audio.levels,audio.frication)
+  expressiveSpeech(fitted,audio.samples,amount)
+
 func actorLine*[T:enum](speaker:T,start:int,audio:Prosody,track:SpeechTrack,
                        levels:openArray[float32]=[]):ActorLine[T] =
   if start<0 or track.duration<=0 or start>high(int)-track.duration-96000:
@@ -115,7 +127,23 @@ func actorLine*[T:enum](speaker:T,start:int,audio:Prosody,track:SpeechTrack,
   let gap=audio.pause
   if gap.first<0 or gap.past<gap.first or gap.past>track.duration:
     raise newException(ValueError,"Pause outside scene line")
-  ActorLine[T](speaker:speaker,start:start,audio:audio,track:track,levels: @levels)
+  if audio.samples!=0 and audio.samples!=track.duration:
+    raise newException(ValueError,"Recording and mouth track have different sample counts")
+  let measured=if audio.samples>0:audio.levels else: @levels
+  ActorLine[T](speaker:speaker,start:start,audio:audio,track:track,levels:measured)
+
+func recordedSpeech*(audio:Prosody,phones:openArray[Phone],words:openArray[WordWindow]):RecordedSpeech =
+  RecordedSpeech(audio:audio,track:audio.recordedTrack(phones,words))
+
+func sampleCount*(take:RecordedSpeech):int = take.track.duration
+
+func actorLine*[T:enum](speaker:T,start:int,take:RecordedSpeech):ActorLine[T] =
+  actorLine(speaker,start,take.audio,take.track)
+
+func actorLine*[T:enum](speaker:T,start:int,audio:Prosody,phones:openArray[Phone],
+                        words:openArray[WordWindow]):ActorLine[T] =
+  ## Recorded dialogue. One source owns motion, contacts and mouth timing.
+  actorLine(speaker,start,audio.recordedSpeech(phones,words))
 
 func directAccent*(line,accent:int,gesture:Inflection,strength=1'f32):DirectionNote =
   ## One-based scene line and acoustic accent. Only the physical gesture changes.
@@ -210,6 +238,7 @@ func preparePlan[T:enum](who:T,profile:ActorProfile,lines:openArray[ActorLine[T]
       part.lead=int(v.draw(1,0.61,0.93)*48000)
       if i>0:part.lead=max(part.lead,min(54000,l.start-priorStop+5200))
       let intent=if prominence>0.92:emphatic else:understated
+      part.recorded=l.levels.len>0
       part.voice=phrase(l.track,part.focus,intent,l.levels,part.lead)
       for j,a in part.accents:
         var kind=a.gesture
@@ -335,6 +364,7 @@ func playStates(sample:var PerformanceSample,plan:ActorPlan,s,stress:float32) =
 
 func playAt*(plan:ActorPlan,tick:int):PerformanceSample =
   let s=tick.float32/48000
+  var onLine=false
   var blink,brow,squint,listen,press:float32
   var eyes:EyeBeat
   var bearing:float32
@@ -346,7 +376,17 @@ func playAt*(plan:ActorPlan,tick:int):PerformanceSample =
     let sec=t.float32/48000
     let d=(p.stop-p.start).float32/48000
     if p.own:
-      if (t>=0 and tick<p.stop+12000) or (t<0 and t >= -p.lead and result.speech.voice==0):
+      # Reserve the jaw from the preparatory breath through the last
+      # recorded sample, including unvoiced consonants and internal pauses.
+      # Blend at the outer edges only; a listener still acts independently.
+      if p.recorded:
+        let reserve=ease(0,4800,float32(t+p.lead))*ease(12000,0,float32(tick-p.stop))
+        result.jawOwnership=max(result.jawOwnership,reserve)
+      # A quiet stop still belongs to the current line. A later intake
+      # must never replace it just because the measured voicing is zero.
+      if t>=0 and tick<p.stop:onLine=true
+      if (t>=0 and tick<p.stop+12000) or
+          (t<0 and not onLine and t >= -p.lead and result.speech.voice==0):
         result.speech=p.voice.deliver(t)
       if plan.profile.temperament==Temperament.stern and p.accents.len>0:
         # Hold through consonants and let go after the final stress.
@@ -408,3 +448,25 @@ func playAt*(plan:ActorPlan,tick:int):PerformanceSample =
     sideOfFace(1,browL,outerL,wideL,narrowL)
     sideOfFace(-1,browR,outerR,wideR,narrowR)
     if plan.states.len>0:result.playStates(plan,s,stress)
+
+func laughing*(performance:PerformanceSample,puff:LaughSample):PerformanceSample =
+  ## Treat an acoustic laugh as part of the take. Layer the facial response
+  ## once, before adding unsynchronised expression accents.
+  result=performance
+  var vocal=puff
+  # A timed stop retains lip contact even as the eyes and cheeks laugh.
+  vocal.jaw*=1-performance.jawOwnership*ease(0.12,lipContact,performance.speech.face[seal])
+  result.speech.face=performance.speech.face.laughing(vocal)
+
+func carrySpeech*(pose:ActingPose,performance:PerformanceSample,nodShare=1'f32):ActingPose =
+  ## Preserve the director's facial accents while following the same reading
+  ## for tongue, head and shoulders.
+  result=pose.carrySpeech(performance.posture,nodShare)
+  result.body.tongue=performance.speech.tongue
+  # A smile may lift the lip and cheeks, but cannot silently open a second
+  # jaw underneath the take. Keep deliberate closures and embodied reflexes.
+  if performance.jawOwnership>0:
+    let limit=performance.speech.face[partLips]+pose.body.response.reflexOpening
+    let jaw=pose.body.face[partLips]
+    if jaw>limit:
+      result.body.face[partLips]=limit+(jaw-limit)*(1-performance.jawOwnership)

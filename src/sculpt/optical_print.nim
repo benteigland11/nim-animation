@@ -1,7 +1,11 @@
 ## Optional display print pass for cached P6 exposures. The highlight mask
 ## is display-referred, so this cannot recover clipped sensor radiance.
 import std/math
+import ../../contracts/v1
 import ../output/api as writer
+
+const
+  DefaultAnamorphicTint*: Vec3 = [0.62'f32, 0.78'f32, 1.15'f32]
 
 type PrintStock* = object
   streak*,span*,falloff*,contrast*,cool*:float32
@@ -57,3 +61,93 @@ proc lensPrint*(image:writer.PpmImage,stock:PrintStock):writer.PpmImage =
         let glare=light*[0.36'f32,0.65,1][k]
         let value=(c+tint)*(1-stock.falloff*r*r)+glare*(1-c)
         result.rgb[i*3+k]=byte(clamp(value*255+0.5,0'f32,255'f32))
+
+func isFiniteScalar(v: float32): bool {.inline.} =
+  classify(v) notin {fcNan, fcInf, fcNegInf}
+
+proc applyAnamorphicStreakLinear*(
+    pixels: var seq[Vec3],
+    w, h: int,
+    strength: float32,
+    threshold = 2.5'f32,
+    tint: Vec3 = DefaultAnamorphicTint,
+    coreSpan = 0.035'f32,
+    wingSpan = 0.12'f32
+) =
+  ## Linear-HDR two-scale horizontal anamorphic streak flare.
+  ## Operates directly on scene-linear float32 radiance before display tonemapping so
+  ## diffuse surfaces (<= 1.0) below `threshold` produce strictly zero streak bleed
+  ## while high-radiance sparks, bulbs, and headlights throw wide cinema streaks.
+  if w <= 0 or h <= 0 or pixels.len != w * h:
+    raise newException(ValueError, "Invalid linear buffer dimensions for anamorphic streak")
+  for v in [strength, threshold, coreSpan, wingSpan]:
+    if not isFiniteScalar(v) or v < 0.0'f32:
+      raise newException(ValueError, "Invalid anamorphic streak parameter")
+  for k in 0..2:
+    if not isFiniteScalar(tint[k]) or tint[k] < 0.0'f32:
+      raise newException(ValueError, "Invalid anamorphic streak tint")
+  if strength <= 0.0'f32:
+    return
+
+  let coreLen = max(8.0'f32, float32(w) * max(coreSpan, 0.001'f32))
+  let wingLen = max(22.0'f32, float32(w) * max(wingSpan, 0.001'f32))
+  let decayCore = exp(-1.0'f32 / coreLen)
+  let decayWing = exp(-1.0'f32 / wingLen)
+  let normCore = (1.0'f32 - decayCore) / (1.0'f32 + decayCore) * 0.55'f32
+  let normWing = (1.0'f32 - decayWing) / (1.0'f32 + decayWing) * 0.45'f32
+
+  var streak = newSeq[Vec3](w * h)
+  var rowSrc = newSeq[Vec3](w)
+  var rowCore = newSeq[Vec3](w)
+  var rowWing = newSeq[Vec3](w)
+
+  for y in 0 ..< h:
+    let rowOff = y * w
+    var anyExcess = false
+    for x in 0 ..< w:
+      let c = pixels[rowOff + x]
+      let e0 = max(0.0'f32, c[0] - threshold)
+      let e1 = max(0.0'f32, c[1] - threshold)
+      let e2 = max(0.0'f32, c[2] - threshold)
+      rowSrc[x] = [e0, e1, e2]
+      if e0 > 0.0'f32 or e1 > 0.0'f32 or e2 > 0.0'f32:
+        anyExcess = true
+    if not anyExcess:
+      continue
+
+    # Forward causal exponential sweeps (core + wide wing)
+    var fc: Vec3 = [0.0'f32, 0.0'f32, 0.0'f32]
+    var fw: Vec3 = [0.0'f32, 0.0'f32, 0.0'f32]
+    for x in 0 ..< w:
+      let s = rowSrc[x]
+      for k in 0..2:
+        fc[k] = fc[k] * decayCore + s[k]
+        fw[k] = fw[k] * decayWing + s[k]
+      rowCore[x] = fc
+      rowWing[x] = fw
+
+    # Strictly anti-causal backward sweeps (exact symmetric impulse response, no center double-count)
+    var bc: Vec3 = [0.0'f32, 0.0'f32, 0.0'f32]
+    var bw: Vec3 = [0.0'f32, 0.0'f32, 0.0'f32]
+    for x in countdown(w - 1, 0):
+      let s = rowSrc[x]
+      var acc: Vec3
+      for k in 0..2:
+        acc[k] = (rowCore[x][k] + bc[k]) * normCore + (rowWing[x][k] + bw[k]) * normWing
+        bc[k] = (bc[k] + s[k]) * decayCore
+        bw[k] = (bw[k] + s[k]) * decayWing
+      streak[rowOff + x] = acc
+
+  # Vertical 3-tap smoothing [0.25, 0.5, 0.25] prevents 1-px scanline aliasing
+  for y in 0 ..< h:
+    let yUp = max(0, y - 1) * w
+    let yMid = y * w
+    let yDn = min(h - 1, y + 1) * w
+    for x in 0 ..< w:
+      let sMid = streak[yMid + x]
+      let sUp = streak[yUp + x]
+      let sDn = streak[yDn + x]
+      for k in 0..2:
+        let v = sMid[k] * 0.5'f32 + (sUp[k] + sDn[k]) * 0.25'f32
+        if v > 0.0'f32:
+          pixels[yMid + x][k] += v * strength * tint[k]

@@ -45,9 +45,9 @@
 ##    Validates dimensional units (`mm`, `cm`, `m`), wear/chisel amplitudes, and
 ##    fastener/coil counts at `nim c` compile time.
 import std/[macros, math, sets]
-import ./[api, forms, architecture, carving]
+import ./[api, forms, architecture, carving, prop_assembly]
 import ../../cg/modeling_moulding_profile_nim/src/moulding_profile_lib as mp
-export api, forms, architecture, carving
+export api, forms, architecture, carving, prop_assembly
 
 type
   AssetCraftSpec* = object

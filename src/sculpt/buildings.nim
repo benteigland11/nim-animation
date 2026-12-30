@@ -525,6 +525,7 @@ proc raiseBuilding*(plan: BuildingPlan): Building =
     let over = 0.32'f32
     let courses = max(3, int(sqrt(d * d + rise * rise) / 0.30'f32))
     for s in [1'f32, -1'f32]:
+      let s = s  # Closures below need their own copy.
       for k in 0..<courses:  # Each course laps over the one below.
         let a = k.float32 / courses.float32
         let c = (k + 1).float32 / courses.float32

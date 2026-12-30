@@ -1,7 +1,7 @@
 ## Tests for sculpt/vehicle_frame: shared car-acceleration coupling to
 ## recovery, pendulums, floor slide, rolling cylinder, foot contacts & travel.
 import std/math
-import sculpt/[vehicle_frame, stagecast]
+import sculpt/[vehicle_frame, stagecast, fittedcast]
 
 proc main() =
   let vm = VehicleMotion(
@@ -53,9 +53,31 @@ proc main() =
   let natBeat = bTake.naturalBalanceBeat(style, tProbe, poleReach = 0.5'f32)
   doAssert natBeat.gait == rawBeat.gait, "naturalBalanceBeat must preserve solver WalkPose verbatim"
   doAssert abs(natBeat.stance.bank - rawBeat.stance.bank) > 0.01'f32, "naturalBalanceBeat must add torso lean"
+  doAssert abs(natBeat.stance.bank - natBeat.stance.pelvicBank) < 0.18'f32, "Torso/pelvis bank must stay coherent (no waist shear)"
+  doAssert abs(natBeat.stance.turn - natBeat.stance.pelvicTurn) < 0.35'f32, "Torso/pelvis twist must stay coherent (no waist shear)"
+
+  # Verify opt-in crouchBias lowers pelvis while keeping ankle targets verbatim
+  let crouchBeat = bTake.naturalBalanceBeat(style, tProbe, crouchBias = 0.03'f32)
+  assert crouchBeat.gait.pelvis[1] < rawBeat.gait.pelvis[1] - 0.01'f32, "crouchBias must lower pelvis"
+  for i in 0..1:
+    assert length(crouchBeat.gait.legs[i].ankle - rawBeat.gait.legs[i].ankle) < 1e-5'f32, "crouchBias must preserve ankle positions"
+
+  # Verify checkCylinderClearance over full take
+  let actor = walkingModel(defaultActor("t", ofCasual).face, ModelBlock(build: build, style: style), defaultSkinAlbedo(0.5'f32))
+  let wt = actor.performModel(func(t: Tick): WalkBeat = bTake.naturalBalanceBeat(style, t, crouchBias = 0.025'f32),
+                              dur, motors = bTake.recoveryMotors)
+  let clr = wt.human.checkCylinderClearance(vec3(-0.22'f32, 0'f32, -0.10'f32), -0.10'f32, 0.64'f32, 0.22'f32)
+  assert clr.minBodyDistM > 0.24'f32, "Expected clean body clearance from pole, got " & $clr.minBodyDistM
 
   echo "PASS vehicle_frame: maxTheta=(", maxThetaX, ",", maxThetaZ,
        ") maxRollRad=", maxRollAngle, " bounces=", rTrack.bounces.len,
        " footContacts=", contacts.len, " dist=", tEnd.distM, "m"
 
 main()
+
+# Verify additive WalkBeat.grasp default & range
+block testGraspField:
+  var wb: WalkBeat
+  doAssert wb.grasp == [0'f32, 0'f32]
+  wb.grasp[1] = 1.0'f32
+  doAssert wb.grasp[1] == 1.0'f32

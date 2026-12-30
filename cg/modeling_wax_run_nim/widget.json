@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "modeling-wax-run-nim",
+    "name": "Wax Run",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "wax",
+      "candle",
+      "drip",
+      "melting",
+      "simulation"
+    ]
+  },
+  "description": "Molten wax that spills over a candle's rim, runs down the side, cools and sets into ridges with rounded ends. Conserves volume. Returns the thickness field, the moving beads and a mesh of side, rim and melted dish with per-vertex wetness.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

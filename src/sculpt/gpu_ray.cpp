@@ -21,7 +21,7 @@
 #include <dlfcn.h>
 
 extern "C" void sculpt_gpu_ray_finish(SculptGpuPt*,GLuint);
-struct Batch { uint32_t first,count,strands,dirty; };
+struct Batch { uint32_t first,count,strands,dirty,opaque; };
 namespace {
 void require(bool ok,const char *reason) {
   if (!ok) throw std::runtime_error(reason);
@@ -40,6 +40,7 @@ struct Tree {
   Buffer storage;
   VkAccelerationStructureKHR handle{};
   VkDeviceAddress address{};
+  uint32_t first{},count{},strands{},opaque{},updates{};
 };
 struct Context {
   VkInstance instance{};
@@ -50,6 +51,7 @@ struct Context {
   VkPhysicalDeviceMemoryProperties memory{};
   VkCommandPool pool{};
   VkCommandBuffer cmd{};
+  std::vector<VkCommandBuffer> cmds; // One per group of bands, reused every frame.
   VkQueryPool timer{};
   float tick{};
   uint32_t align{};
@@ -367,20 +369,26 @@ struct Context {
     auto &info=b.info;
     info.geometryCount=1; info.pGeometries=&g;
     info.type=group?VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR:VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    // Keep PREFER_FAST_TRACE without ALLOW_UPDATE so RADV uses its high-quality PLOC BVH builder.
     info.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    info.mode=VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    info.srcAccelerationStructure=VK_NULL_HANDLE;
     b.range.primitiveCount=count;
     if(!group) {
       g.geometryType=VK_GEOMETRY_TYPE_INSTANCES_KHR;
+      g.flags=0;
       auto &in=g.geometry.instances;
       in.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
       in.data.deviceAddress=instances.address;
     } else if(group->strands) {
       g.geometryType=VK_GEOMETRY_TYPE_AABBS_KHR;
+      g.flags=group->opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
       auto &box=g.geometry.aabbs;
       box.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
       box.data.deviceAddress=slots[1].address+48ull*group->first;box.stride=48;
     } else {
       g.geometryType=VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+      g.flags=group->opaque ? VK_GEOMETRY_OPAQUE_BIT_KHR : VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
       auto &tri=g.geometry.triangles;
       tri.sType=VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
       tri.vertexFormat=VK_FORMAT_R32G32B32_SFLOAT;
@@ -480,13 +488,13 @@ struct Context {
     }
     shaderMs=(shaderHits || shaderCompiles)?
         std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count():0.;
-    cold=cold || !ready || n!=bottom.size();
+    const bool fullCold=cold || !ready;
+    const size_t prevCount=bottom.size();
     ready=false;
-    if(cold) {
-      release(top);
-      for(auto &t:bottom) release(t);
-      bottom.clear();bottom.resize(n);
+    if(n<bottom.size()) {
+      for(unsigned i=n;i<bottom.size();i++) release(bottom[i]);
     }
+    if(n!=bottom.size()) bottom.resize(n);
     const auto buildInput=VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
     unsigned total=n?groups[n-1].first+groups[n-1].count:0;
     // The lane queue follows the immutable tile list in the build buffer.
@@ -501,6 +509,9 @@ struct Context {
     require(glGetError()==GL_NO_ERROR,"GL ray handoff failed");
 
     VK(vkResetCommandPool(device,pool,0));
+    if(cmds.empty()) cmds.push_back(cmd);
+    unsigned part=0;
+    cmd=cmds[0];
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     VK(vkBeginCommandBuffer(cmd,&begin));
     // Capture the three intervals per sample without a CPU wait between
@@ -523,20 +534,37 @@ struct Context {
     VkDeviceSize bytes=0;
     std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
     std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
+    std::vector<uint8_t> dirtyGroup(n,0);
+    bool tlasChanged=fullCold || n!=prevCount;
     for(unsigned i=0;i<n;i++) {
-      if(cold || groups[i].dirty) {
+      const bool sameShape=!fullCold && i<prevCount && bottom[i].handle &&
+                           bottom[i].first==groups[i].first &&
+                           bottom[i].count==groups[i].count &&
+                           bottom[i].strands==groups[i].strands &&
+                           bottom[i].opaque==groups[i].opaque;
+      const bool needBuild=fullCold || !sameShape || groups[i].dirty;
+      if(needBuild) {
         auto size=prepare(bottom[i],jobs[i],groups+i,groups[i].count);
         jobs[i].info.scratchData.deviceAddress=bytes;
         bytes+=size;
         infos.push_back(jobs[i].info);
         ranges.push_back(&jobs[i].range);
+        dirtyGroup[i]=1;
       }
+      if(!sameShape) tlasChanged=true;
+      bottom[i].first=groups[i].first;
+      bottom[i].count=groups[i].count;
+      bottom[i].strands=groups[i].strands;
+      bottom[i].opaque=groups[i].opaque;
       auto &in=refs[i];
       for(int j=0;j<3;++j) in.transform.matrix[j][j]=1;
-      in.instanceCustomIndex=groups[i].first;in.mask=255;
+      in.instanceCustomIndex=groups[i].first;
+      in.mask=groups[i].opaque ? 1u : 2u;
+      in.flags=groups[i].opaque ? VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR
+                                : VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
       in.accelerationStructureReference=bottom[i].address;
     }
-    bool changed=cold || !infos.empty();
+    bool changed=tlasChanged || !infos.empty();
     if(changed) {
       auto size=prepare(top,jobs[n],nullptr,n);
       reserve(scratch,std::max(bytes,size)+align,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -549,18 +577,20 @@ struct Context {
     describe(split);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
     if(changed) {
-      vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pack);
-      for(unsigned i=0;i<n;i++) if(cold || groups[i].dirty) {
-        for(unsigned j=0;j<groups[i].count;) {
-          uint32_t pc[]={groups[i].first+j,std::min(groups[i].count-j,65535u*128)};
-          vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof pc,pc);
-          vkCmdDispatch(cmd,(pc[1]+127)/128,1,1);
-          j+=pc[1];
+      if(!infos.empty()) {
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pack);
+        for(unsigned i=0;i<n;i++) if(dirtyGroup[i]) {
+          for(unsigned j=0;j<groups[i].count;) {
+            uint32_t pc[]={groups[i].first+j,std::min(groups[i].count-j,65535u*128)};
+            vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof pc,pc);
+            vkCmdDispatch(cmd,(pc[1]+127)/128,1,1);
+            j+=pc[1];
+          }
         }
+        barrier();
+        buildAS(cmd,infos.size(),infos.data(),ranges.data());
+        barrier();
       }
-      barrier();
-      if(!infos.empty()) buildAS(cmd,infos.size(),infos.data(),ranges.data());
-      barrier();
       const auto *range=&jobs[n].range;
       buildAS(cmd,1,&jobs[n].info,&range);
       barrier();
@@ -576,7 +606,29 @@ struct Context {
     }
     uint32_t mark=4;
     if(!split) vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,trace);
-    for(uint32_t row=0;row<gy;row+=rows) {
+    // Drivers reset a card whose job runs for about ten seconds, and heavy
+    // frames can. Send a few bands at a time. The image does not change.
+    constexpr uint32_t bandsPerJob=4;
+    uint32_t band=0;
+    for(uint32_t row=0;row<gy;row+=rows,++band) {
+      if(band && band%bandsPerJob==0) {
+        barrier();
+        VK(vkEndCommandBuffer(cmd));
+        VkSubmitInfo job{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        job.commandBufferCount=1;job.pCommandBuffers=&cmd;
+        VK(vkQueueSubmit(queue,1,&job,VK_NULL_HANDLE));
+        if(++part==cmds.size()) {
+          VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+          ca.commandPool=pool;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;
+          VkCommandBuffer another{};
+          VK(vkAllocateCommandBuffers(device,&ca,&another));
+          cmds.push_back(another);
+        }
+        cmd=cmds[part];
+        VK(vkBeginCommandBuffer(cmd,&begin));
+        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
+        if(!split) vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,trace);
+      }
       if(!split) {
         vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&row);
         vkCmdDispatch(cmd,gx,std::min(rows,gy-row),1);

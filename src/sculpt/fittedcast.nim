@@ -1,6 +1,6 @@
 ## Bind any cast identity to a fitted walk without extending an actor enum.
 import std/[math,macros,strutils,tables]
-import ./[dermis,collars]
+import ./[dermis,collars,facelight]
 import ./[bodices,subtext,recovery,human,handrig]
 import ../../cg/universal_named_directives_nim/src/named_directives_lib
 export bodices,subtext,recovery,human
@@ -54,6 +54,17 @@ proc walkingModel*(face:CastFace,form:ModelBlock,skin:Vec3,bodyProgram:typeof(Fi
   if face==nil or form.build==TorsoBuild.byCut or form.style.thigh<=0:
     raise newException(ValueError,"Expected a face and measured body")
   WalkingModel(face:face,form:form,skin:castSkin(skin),bodyProgram:bodyProgram)
+
+template withSkinProfile*(actor:WalkingModel,profile:static[DermisProfile]):WalkingModel =
+  ## Specialize both material callbacks together. Keep the actor's pigment
+  ## atlas, face shape and rest-space body coordinates.
+  block:
+    skinProgram headFinish,profile
+    bodySkinProgram bodyFinish,profile
+    var dressed=actor
+    dressed.face=dressed.face.withDermis(headFinish)
+    dressed.bodyProgram=bodyFinish
+    dressed
 
 proc performModel*(actor:WalkingModel,motion:MotionIntent,last:Tick,
                    direction:WalkDirection=nil,motors=DriveSettings()):WalkingTake =
@@ -224,15 +235,25 @@ proc clothGuard*(body:BodyPose,frame:DrapeFrame):proc(p:Vec3):float32 {.closure.
     let transition=0.16*ease(0.365,0.205,-p[1])
     min(gap,max(p[2]-a,-p[2]-b)+transition)
 
-proc modelHair*(walk:WalkingTake,t:Tick,frame:DrapeFrame=nil):HairLoad =
-  ## Use the moving head in scene space, independent of camera tracking.
-  proc head(time:Tick):Mount =
-    let at=Tick(max(0'i64,int64(time)))
-    root().child("cast",walk.human.motion(at).placement*walk.acting(at).body.head)
-  let body=walk.acting(t).body
-  hairResponse(t,head,contact=body.clothGuard(frame))
+proc headSite(walk:WalkingTake,time:Tick):Mount =
+  let at=Tick(max(0'i64,int64(time)))
+  root().child("cast",walk.human.motion(at).placement*walk.acting(at).body.head)
 
-proc addModel*(art:var Sculpture,site:Mount,fit:Fitting,t:Tick) =
+proc faceMark*(walk:WalkingTake,t:Tick):FaceMark =
+  ## Use the posed eyes and head orientation, independent of the gaze target.
+  let head=walk.headSite(t)
+  let eyes=walk.actor.face.role.eyes
+  let centre=head.worldPoint(Point[Local]((eyes[0]+eyes[1])*0.5)).rawVec3
+  let forward=unit(head.worldPoint(localPoint(0,0,1)).rawVec3-head.worldPoint(localPoint(0,0,0)).rawVec3)
+  FaceMark(at:centre-forward*0.07,forward:forward)
+
+proc modelHair*(walk:WalkingTake,t:Tick,frame:DrapeFrame=nil,wind:HairWindField=nil):HairLoad =
+  ## Use the moving head in scene space, independent of camera tracking.
+  proc head(time:Tick):Mount = walk.headSite(time)
+  let body=walk.acting(t).body
+  hairResponse(t,head,contact=body.clothGuard(frame),field=wind)
+
+proc addModel*(art:var Sculpture,site:Mount,fit:Fitting,t:Tick,wind:HairWindField=nil) =
   ## Site includes the walk placement. It can also be a locked studio mark.
   let walk=fit.walk
   let actor=walk.actor
@@ -259,7 +280,7 @@ proc addModel*(art:var Sculpture,site:Mount,fit:Fitting,t:Tick) =
   art.walkingHands(site,w,h.body.handAnchors(t),actor.skin,
     trouserGuard=not bare and frame.sleeveLength==SleeveLength.full,exposedWrist=bare or frame.sleeveLength!=SleeveLength.full,skirt=skirtMesh)
   let mark=site.worldPoint(Point[Local](note.mark.rawVec3+w.lift))
-  let load=walk.modelHair(t,frame)
+  let load=walk.modelHair(t,frame,wind)
   art.addReaction(site,actor.face,body,mark,note.crown,load)
   art.finishBodice(site,first,fit.bodice,h,t,note,actor.face.role,actor.skin,skirtMesh)
   art.settleHair(actor.face,first,load)

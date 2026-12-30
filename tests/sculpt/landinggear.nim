@@ -340,7 +340,15 @@ block turnOntoFoot:
     toe=Tick(88000)
     seat=Tick(100000)
     plan=turnCatch(brake,start,toe,seat,0.35)
+    grip=skidCatch(brake,start,Tick(3000),vec3(3,0.35,2),0.22)
+  checkHandoff(grip,plan,seat,minEntry=0.8,minCarry=0.35)
   static:
+    doAssert not compiles(block:checkHandoff(grip,plan,seat,0.81,0.35))
+    doAssert not compiles(block:checkHandoff(grip,plan,seat,0.8,0.36))
+    doAssert not compiles(block:checkHandoff(grip,plan,toe,0.8,0.35))
+    doAssert not compiles(block:
+      const late=turnCatch(brake,Tick(68000),toe,seat,0.35)
+      checkHandoff(grip,late,seat,0.8,0.35))
     doAssert not compiles(block:
       const early=turnCatch(brake,start,Tick(74000),seat,0.5)
       discard early)

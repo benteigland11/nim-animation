@@ -13,6 +13,13 @@ nimble.paths
 !/tests/sculpt/*/
 /benchmarks/photoreal/showcase_p5*
 
+# Programs built beside their source
+/examples/dinner_date/waiter_cast
+/examples/dinner_date/full_voices
+
+# Sounds whose source is not on record yet
+/examples/underdog/foley/
+
 # Film projects and render archives stay on the workstation
 /story/
 /score/
@@ -29,6 +36,22 @@ nimble.paths
 /tests/realism/
 /tests/spectrum/
 /tests/sculpt/screen_cues.nim
+/examples/last_place/
+# These need a private example to build, or have no public use or test yet
+/examples/transformers/loads
+/examples/transformers/plot_loads.py
+/examples/transformers/racers.nim
+/examples/transformers/rehearse.nim
+/examples/transformers/README.md
+/src/sculpt/drift_run.nim
+/src/sculpt/group_motion.nim
+/src/sculpt/landing_direction.nim
+/src/sculpt/skid_turn.nim
+/tests/sculpt/check_needle_action.nim
+/tests/sculpt/drift_run.nim
+/tests/sculpt/landing_direction.nim
+/tests/sculpt/machine_landing.nim
+/tests/sculpt/machine_step.nim
 /examples/film/*
 !/examples/film/SCREENPLAY.md
 !/examples/film/config.nims
@@ -43,6 +66,9 @@ nimble.paths
 /examples/outskirts/under_tree/
 /docs/*
 !/docs/SCULPT.md
+!/docs/EXAMPLES.md
+!/docs/PIPELINES.md
+!/docs/PROMPTS.md
 !/docs/LLM_API_INDEX.md
 !/docs/llm_api_index.json
 !/docs/gallery/
@@ -63,6 +89,11 @@ nimble.paths
 !/evidence/tailoring/wardrobe/folds/
 /evidence/tailoring/wardrobe/folds/*
 !/evidence/tailoring/wardrobe/folds/trace.nim
+
+# Local foley packs (fetched CC0 pack + non-redistributable local libraries like Sonniss GDC)
+/departments/sound-design/foley_lib/cc0/
+/departments/sound-design/foley_lib/local/
+/departments/sound-design/.cc0_cache/
 
 # Planning notes
 /*_GOAL.md

@@ -6,6 +6,15 @@ from ../../examples/breakwater/lenses import camera
 import ../../examples/breakwater/[deck,armor,machine,loose_sand,powerclock]
 
 static:
+  const lifts=[1'f32,0,0.5,0]
+  const stagger=bed.fanAt(3,lifts,[0.5'f32,0,0,0],0,radians(0))
+  doAssert length(stagger.translationPart-vec3(0,-3*bed.spacing,1.5*bed.pitch))<1e-5
+  doAssert not compiles(block:
+    const blocked=bed.fanAt(3,lifts,[0'f32,0,0.5,0],0,radians(0))
+    discard blocked)
+  doAssert not compiles(block:
+    const early=bed.fanAt(1,lifts,[0'f32,0,0,0],0,radians(0.1))
+    discard early)
   doAssert not compiles(block:
     const early=bed.cascadeAt(2,0.9,[0'f32,1,0,0])
     discard early)
@@ -46,16 +55,33 @@ for side in RigSide:
 
 proc checkStack() =
   var minimum=Inf.float32
+  var rear,top:float32
+  var moving:array[RigSide,array[bed.count,int]]
   for k in 64..228:
     let f=k.float32/2
     var art,panels:Sculpture
     art.rescueDeck(root(),f)
     for piece in art.pieces:
       let id=string(piece.id)
+      # Limit the sweep in chassis space, independent of camera and body roll.
+      for vertex in piece.mesh.vertices:
+        let v=piece.toWorld.apply(vertex).rawVec3
+        rear=max(rear,-v[2])
+        top=max(top,v[1])
       if "/tailboard" in id or "/tray" in id or
           ("/spur" in id and "/spurDrive" notin id):
         panels.pieces.add piece
     for side in RigSide:
+      let pose=deckAt(side,f)
+      let reach=length(pose.shutters[0].translationPart-pose.rack.translationPart)
+      doAssert reach<1.5,"Tailgate root too far from hinge at " & $f & " on " & $side
+      # Count half frames in transit relative to each moving tray.
+      # A second copy of the same stroke with a delay must fail here.
+      let seated=deckAt(side,114)
+      for i,tip in pose.spurs:
+        let stroke=length(tip.translationPart-pose.trays[i].translationPart)
+        let full=length(seated.spurs[i].translationPart-seated.trays[i].translationPart)
+        if stroke>0.0001 and stroke<full-0.0001:inc moving[side][i]
       for j in 0..<2*bed.count+gate.count:
         let part=if j<bed.count:"tray" & $j
                  elif j<2*bed.count:"spur" & $(j-bed.count)
@@ -65,6 +91,12 @@ proc checkStack() =
         let c=scan.closest
         doAssert scan.issues.len==0,c.subject & " vs " & c.obstacle & " at " & $f
         minimum=min(minimum,c.bound)
+  doAssert rear<6.2 and top<4.85,"Excessive roof sweep " & $rear & " aft, " & $top & " high"
+  for side in RigSide:
+    let spans=moving[side]
+    doAssert min(spans)>0 and max(spans)>=4*min(spans), $spans
+    echo "PASS ",side," outer blades in transit (half frames) ",spans
+  echo "PASS roof sweep, ",rear," aft, ",top," high"
   echo "PASS shoulder blades, ladder, hose, fittings and seven-leaf gates, minimum bound ",1000*minimum," mm"
 
 proc checkRig(path:string) =

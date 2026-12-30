@@ -617,6 +617,7 @@ proc emitFordGtNose*(art: var Sculpture, site: Mount,
     let z=lerp(2.036'f32,noseZ(x,brow(x)),v)
     localPoint(x,bonnetY(z,abs(x)),z),true),redPaint)
   for upper in [true,false]:
+    let upper=upper # Closures below need their own copy.
     art.put(nose,if upper:"brow" else:"valance",bodySkin(96,8,proc(u,v:float32):Point[Local] =
       let x=0.93'f32*(2*u-1)
       let y=if upper:lerp(0.344'f32,brow(x),v) else:lerp(0.139'f32,0.178'f32,v)
@@ -629,6 +630,7 @@ proc emitFordGtNose*(art: var Sculpture, site: Mount,
     localPoint(x,0.132-0.011*cos(a),z-0.042+0.018*sin(a)-(0.28-0.184*smoothstep(0.60,0.91,abs(x)))*pow(abs(cos(a)),8)),true),darkTrim)
   # Build openings from shared boundaries. The red webs never cross the fog wells.
   for s in [-1'f32,1]:
+    let s=s # closures need their own copy
     let face=nose.child(if s>0:"right" else:"left",moveBy(0,0,0))
     proc edge(i:int,v:float32):float32 =
       let corner=0.013'f32*pow(abs(2*v-1),8)
@@ -1434,6 +1436,7 @@ proc emitFordGtClamshell*(art: var Sculpture, site: Mount,
   let rightButtCage = extrudeShell(buildPatchGrid(bRows, fillRestVarying = true),
                                    thickness = 0.015'f32, rimSharpness = 2.6'f32)
   for sgn in [-1'f32, 1'f32]:
+    let sgn = sgn # closures need their own copy
     let tag = if sgn > 0'f32: "R" else: "L"
     art.put(clam, "buttress_" & tag,
             subdivToSculptMesh(mirrorCageSide(rightButtCage, sgn), levels = 2), redPaint)

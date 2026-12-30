@@ -23,8 +23,8 @@ type
 const
   upperShapes:array[Kind,Profile]=[
     (8.5'f32,10.6'f32,5.2'f32,0'f32,0.12'f32,0.55'f32),
-    (6.5'f32,9.3'f32,5.0'f32,1.15'f32,0.43'f32,0.69'f32),
-    (5.9'f32,10.3'f32,6.0'f32,0.26'f32,2.15'f32,0.86'f32)]
+    (6.5'f32,9.3'f32,5.0'f32,0.94'f32,0.43'f32,0.69'f32),
+    (5.9'f32,10.3'f32,6.0'f32,1.47'f32,1.84'f32,0.86'f32)]
   lowerShapes:array[Kind,Profile]=[
     (5.6'f32,8.8'f32,4.0'f32,0'f32,0.08'f32,0.58'f32),
     (5.9'f32,9.0'f32,4.2'f32,0.15'f32,0.25'f32,0.64'f32),
@@ -90,7 +90,7 @@ proc bindArch(rig:DentalRig,key:uint32,upper:static bool,age,tone,shift,breadth:
     sign=when upper:1'f32 else: -1'f32
     front=when upper: -2.75'f32 else: -8.25'f32
     offset=when upper:0 else:6
-    base=when upper: -2.72'f32 else: -1.42'f32
+    base=when upper: -1.90'f32 else: -0.97'f32
   let scale=rig.scale
   let arch=variation(key,20+offset)
   let gap=arch.draw(0,0.005,0.16)
@@ -127,15 +127,17 @@ proc bindArch(rig:DentalRig,key:uint32,upper:static bool,age,tone,shift,breadth:
       result.crowns[i]=patch(32,20,proc(u,v:float32):Point[Local] =
         let a=2*PI.float32*u
         let h=0.5'f32-0.5'f32*cos(PI.float32*v)
-        let radial=if v==0 or v==1:0'f32 else:pow(sin(PI.float32*v),0.073'f32)
+        let radial=if v==0 or v==1:0'f32 else:pow(sin(PI.float32*v),0.038'f32)
         let w=signedPower(cos(a),p.roundness)*radial
         let f= -sign*signedPower(sin(a),p.roundness)*radial
-        let dx=half*w*(1-0.045*h-0.085*max(0'f32,-f))
+        let dx=half*w*(1-0.075*h*h-0.085*max(0'f32,-f))
         let x=centre+dx
         let lobes=0.085*(1-age)*cos(3*PI.float32*w)
-        let rise=(cusp*w*w+0.42*w*w*w*w+lobes)*(1-h)
+        let rise=(cusp*w*w+0.64*w*w*w*w+lobes)*(1-h)
         let y=incisal+sign*(height*h+rise)+cant*dx
-        let z=front-curve*x*x+crowd+twist*dx-depth*(0.50-0.5*f)*(0.41+0.59*ease(0,0.48,h))
+        # Roll the facial surface toward both contacts and under the edge.
+        let convex=0.58*w*w+0.48*(1-ease(0,0.26,h))
+        let z=front-curve*x*x+crowd+twist*dx-convex-depth*(0.50-0.5*f)*(0.41+0.59*ease(0,0.48,h))
         mm(x*scale,y*scale,z*scale),true)
   let span=max(abs(centres[0])+halves[0],abs(centres[5])+halves[5])
   result.gum=patch(20,64,proc(u,v:float32):Point[Local] =
@@ -165,7 +167,7 @@ proc bindDentition*(role:Performer,bite:Bite):DentalRig =
   let blush=r.draw(3,0.78,1.06)
   result.gingiva=enamel(vec3(0.34,0.085,0.065)*blush,0,0.4,coat=0.24,
     sss=0.31,sssRadius=vec3(0.0018,0.0007,0.0004),glow=vec3(0.019,0.005,0.004))
-  result.muscle=papillae(albedo=vec3(0.28,0.058,0.052)*blush)
+  result.muscle=papillae(albedo=vec3(0.155,0.030,0.026)*blush)
 
 proc tongueMesh(rig:DentalRig,jaw:float32,pose:TonguePose):Mesh =
   for value in fields(pose):
@@ -187,12 +189,14 @@ proc tongueMesh(rig:DentalRig,jaw:float32,pose:TonguePose):Mesh =
 
 proc addDentition*(art:var Sculpture,site:Mount,rig:DentalRig,pose:Expression,
                    hinge=identity[Local,Local](),tongue=TonguePose()) =
-  let jaw=pose.resolveExpression[partLips]
+  let drive=pose.resolveExpression
+  let jaw=drive[partLips]
   let (mouth,lower)=dentalMounts(site,rig.bite,jaw,hinge)
   let muscle=rig.tongueMesh(jaw,tongue)
   for i in 0..5:
-    art.put(mouth,"upper" & $i,rig.upper.crowns[i],rig.upper.shades[i])
-    art.put(lower,"lower" & $i,rig.lower.crowns[i],rig.lower.shades[i])
+    art.put(mouth,"upper" & $i,rig.upper.crowns[i],rig.upper.shades[i].shelteredEnamel(drive,i,true))
+    art.put(lower,"lower" & $i,rig.lower.crowns[i],rig.lower.shades[i].shelteredEnamel(drive,i,false))
   art.put(mouth,"gingiva",rig.upper.gum,rig.gingiva)
   art.put(lower,"gingiva",rig.lower.gum,rig.gingiva)
   art.put(lower,"tongue",muscle,rig.muscle)
+  art.addOralVault(mouth,rig.bite,jaw)

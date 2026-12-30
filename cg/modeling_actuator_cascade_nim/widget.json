@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-actuator-cascade-nim",
+    "name": "Actuator Cascade",
+    "version": "1.0.0",
+    "domain": "modeling",
+    "tags": [
+      "actuator",
+      "scheduling",
+      "mechanism",
+      "animation"
+    ]
+  },
+  "description": "Schedule unequal actuator strokes with overlapping travel, a shared deadline and per-drive contact times.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T17:57:57.900960+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

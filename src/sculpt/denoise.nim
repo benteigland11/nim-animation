@@ -1,20 +1,280 @@
 ## Optional Open Image Denoise 2 filter. Import only on a finishing machine.
 ## Uses the C ABI at https://www.openimagedenoise.org/documentation.html
+import std/[algorithm, dynlib, locks, os, strutils]
 import ./director
 
-{.push dynlib:"libOpenImageDenoise.so.2",cdecl,importc.}
-proc oidnNewDevice(kind:cint):pointer
-proc oidnCommitDevice(device:pointer)
-proc oidnGetDeviceError(device:pointer,message:ptr cstring):cint
-proc oidnReleaseDevice(device:pointer)
-proc oidnNewFilter(device:pointer,kind:cstring):pointer
-proc oidnSetSharedFilterImage(filter:pointer,name:cstring,data:pointer,format:cint,
-  width,height,offset,pixelStride,rowStride:csize_t)
-proc oidnSetFilterBool(filter:pointer,name:cstring,value:bool)
-proc oidnCommitFilter(filter:pointer)
-proc oidnExecuteFilter(filter:pointer)
-proc oidnReleaseFilter(filter:pointer)
-{.pop.}
+const
+  OidnLibNames = ["libOpenImageDenoise.so.2", "libOpenImageDenoise.so"]
+  RepoBuildDir = currentSourcePath().parentDir().parentDir().parentDir() / "build"
+
+type
+  OidnNewDeviceFn = proc(kind: cint): pointer {.cdecl, gcsafe, raises: [].}
+  OidnCommitDeviceFn = proc(device: pointer) {.cdecl, gcsafe, raises: [].}
+  OidnGetDeviceErrorFn = proc(device: pointer, message: ptr cstring): cint {.cdecl, gcsafe, raises: [].}
+  OidnReleaseDeviceFn = proc(device: pointer) {.cdecl, gcsafe, raises: [].}
+  OidnNewFilterFn = proc(device: pointer, kind: cstring): pointer {.cdecl, gcsafe, raises: [].}
+  OidnSetSharedFilterImageFn = proc(filter: pointer, name: cstring, data: pointer, format: cint,
+    width, height, offset, pixelStride, rowStride: csize_t) {.cdecl, gcsafe, raises: [].}
+  OidnSetFilterBoolFn = proc(filter: pointer, name: cstring, value: bool) {.cdecl, gcsafe, raises: [].}
+  OidnCommitFilterFn = proc(filter: pointer) {.cdecl, gcsafe, raises: [].}
+  OidnExecuteFilterFn = proc(filter: pointer) {.cdecl, gcsafe, raises: [].}
+  OidnReleaseFilterFn = proc(filter: pointer) {.cdecl, gcsafe, raises: [].}
+
+  OidnGetNumPhysicalDevicesFn = proc(): cint {.cdecl, gcsafe, raises: [].}
+  OidnGetPhysicalDeviceIntFn = proc(id: cint, key: cstring): cint {.cdecl, gcsafe, raises: [].}
+  OidnSetFilterIntFn = proc(filter: pointer, key: cstring, value: cint) {.cdecl, gcsafe, raises: [].}
+  OidnGetPhysicalDeviceStringFn = proc(id: cint, key: cstring): cstring {.cdecl, gcsafe, raises: [].}
+  OidnNewDeviceByIDFn = proc(id: cint): pointer {.cdecl, gcsafe, raises: [].}
+  OidnNewBufferWithStorageFn = proc(device: pointer, bytes: csize_t, storage: cint): pointer {.cdecl, gcsafe, raises: [].}
+  OidnWriteBufferFn = proc(buffer: pointer, offset, bytes: csize_t, data: pointer) {.cdecl, gcsafe, raises: [].}
+  OidnReadBufferFn = proc(buffer: pointer, offset, bytes: csize_t, data: pointer) {.cdecl, gcsafe, raises: [].}
+  OidnGetBufferDataFn = proc(buffer: pointer): pointer {.cdecl, gcsafe, raises: [].}
+  OidnReleaseBufferFn = proc(buffer: pointer) {.cdecl, gcsafe, raises: [].}
+  OidnSetFilterImageFn = proc(filter: pointer, key: cstring, buffer: pointer, format: cint,
+    w, h, offset, pixelStride, rowStride: csize_t) {.cdecl, gcsafe, raises: [].}
+
+  OidnApi = object
+    handle: LibHandle
+    path: string
+    newDevice: OidnNewDeviceFn
+    commitDevice: OidnCommitDeviceFn
+    getDeviceError: OidnGetDeviceErrorFn
+    releaseDevice: OidnReleaseDeviceFn
+    newFilter: OidnNewFilterFn
+    setSharedFilterImage: OidnSetSharedFilterImageFn
+    setFilterBool: OidnSetFilterBoolFn
+    commitFilter: OidnCommitFilterFn
+    executeFilter: OidnExecuteFilterFn
+    releaseFilter: OidnReleaseFilterFn
+    getNumPhysicalDevices: OidnGetNumPhysicalDevicesFn
+    getPhysicalDeviceInt: OidnGetPhysicalDeviceIntFn
+    setFilterInt: OidnSetFilterIntFn
+    getPhysicalDeviceString: OidnGetPhysicalDeviceStringFn
+    newDeviceByID: OidnNewDeviceByIDFn
+    newBufferWithStorage: OidnNewBufferWithStorageFn
+    writeBuffer: OidnWriteBufferFn
+    readBuffer: OidnReadBufferFn
+    getBufferData: OidnGetBufferDataFn
+    releaseBuffer: OidnReleaseBufferFn
+    setFilterImage: OidnSetFilterImageFn
+
+var
+  gOidnLock: Lock
+  gOidnLoaded = false
+  gOidn: OidnApi
+
+initLock(gOidnLock)
+
+proc dirHasHipModule(dir: string): bool =
+  if dir.len == 0 or not dirExists(dir):
+    return false
+  for kind, entry in walkDir(dir):
+    if kind in {pcFile, pcLinkToFile}:
+      if extractFilename(entry).startsWith("libOpenImageDenoise_device_hip.so"):
+        return true
+  false
+
+proc collectLocalOidnDirs(roots: openArray[string]): seq[string] =
+  var seen: seq[string]
+  var scored: seq[tuple[hasHip: bool, tag: string, dir: string]]
+  proc addLibDir(d: string) =
+    if not dirExists(d): return
+    let norm =
+      try: expandFilename(d)
+      except OSError: normalizedPath(d)
+    if norm in seen: return
+    seen.add norm
+    let parentTag = extractFilename(parentDir(norm))
+    scored.add (dirHasHipModule(norm), parentTag, norm)
+
+  for root in roots:
+    if root.len == 0: continue
+    let buildDir =
+      if extractFilename(root) == "build": root
+      else: root / "build"
+    if not dirExists(buildDir): continue
+    for kind, entry in walkDir(buildDir):
+      if kind in {pcDir, pcLinkToDir}:
+        let base = extractFilename(entry)
+        if base.startsWith("oidn-"):
+          addLibDir(entry / "lib")
+
+  scored.sort(proc(a, b: tuple[hasHip: bool, tag: string, dir: string]): int =
+    if a.hasHip != b.hasHip:
+      return if a.hasHip: -1 else: 1
+    cmp(b.tag, a.tag)
+  )
+  for item in scored:
+    result.add item.dir
+
+proc oidnLibraryCandidates*(
+    searchRoots: openArray[string] = @[],
+    ldLibraryPath = getEnv("LD_LIBRARY_PATH")
+): seq[string] =
+  ## Return ordered candidate paths/sonames for `libOpenImageDenoise.so.2`:
+  ## 1. Explicit `LD_LIBRARY_PATH` overrides that actually contain `libOpenImageDenoise.so*`
+  ## 2. Repo-local `build/oidn-*/lib` directories (preferring builds with HIP module & newer versions)
+  ## 3. Standard system dynamic-loader sonames (`libOpenImageDenoise.so.2`, `libOpenImageDenoise.so`)
+  template pushUnique(p: string) =
+    if p.len > 0 and p notin result:
+      result.add p
+
+  # 1. Respect explicit LD_LIBRARY_PATH overrides first for 100% backward compatibility.
+  if ldLibraryPath.len > 0:
+    for rawDir in ldLibraryPath.split(PathSep):
+      let d = rawDir.strip()
+      if d.len == 0 or not dirExists(d): continue
+      for name in OidnLibNames:
+        let p = d / name
+        if fileExists(p):
+          let norm = try: expandFilename(p) except OSError: normalizedPath(p)
+          pushUnique(norm)
+
+  # 2. Auto-probe repo-local build/oidn-*/lib directories.
+  var roots: seq[string]
+  if searchRoots.len > 0:
+    for r in searchRoots:
+      if r.len > 0 and r notin roots:
+        roots.add r
+  else:
+    proc addAncestors(startDir: string) =
+      var cur = startDir
+      for _ in 0 .. 4:
+        if cur.len == 0: break
+        if cur notin roots:
+          roots.add cur
+        let p = parentDir(cur)
+        if p == cur: break
+        cur = p
+    try: addAncestors(getCurrentDir()) except OSError: discard
+    try: addAncestors(getAppDir()) except OSError: discard
+    if RepoBuildDir notin roots:
+      roots.add RepoBuildDir
+
+  for libDir in collectLocalOidnDirs(roots):
+    for name in OidnLibNames:
+      let p = libDir / name
+      if fileExists(p):
+        pushUnique(p)
+
+  # 3. Standard system paths via dlopen search.
+  for name in OidnLibNames:
+    pushUnique(name)
+
+proc findOidnLibrary*(
+    searchRoots: openArray[string] = @[],
+    ldLibraryPath = getEnv("LD_LIBRARY_PATH")
+): string =
+  ## Return the highest-priority OIDN shared library path or system soname.
+  let cands = oidnLibraryCandidates(searchRoots, ldLibraryPath)
+  if cands.len > 0: cands[0] else: OidnLibNames[0]
+
+proc oidnHasHipModule*(libPath = ""): bool =
+  ## Return true when a sibling `libOpenImageDenoise_device_hip.so*` exists alongside `libPath`
+  ## (or alongside the loaded/resolved OIDN library when `libPath` is empty).
+  let p =
+    if libPath.len > 0: libPath
+    elif gOidnLoaded and gOidn.path.len > 0: gOidn.path
+    else: findOidnLibrary()
+  let d = parentDir(p)
+  d.len > 0 and dirHasHipModule(d)
+
+proc loadOidnFrom(cand: string, api: var OidnApi): bool =
+  let lib = loadLib(cand)
+  if lib == nil:
+    return false
+  template bindSymReq(field, symName, fnType: untyped) =
+    let s = lib.symAddr(symName)
+    if s == nil:
+      unloadLib(lib)
+      return false
+    api.field = cast[fnType](s)
+
+  template bindSymOpt(field, symName, fnType: untyped) =
+    let s = lib.symAddr(symName)
+    if s != nil:
+      api.field = cast[fnType](s)
+
+  api = OidnApi(handle: lib, path: cand)
+  bindSymReq(newDevice, "oidnNewDevice", OidnNewDeviceFn)
+  bindSymReq(commitDevice, "oidnCommitDevice", OidnCommitDeviceFn)
+  bindSymReq(getDeviceError, "oidnGetDeviceError", OidnGetDeviceErrorFn)
+  bindSymReq(releaseDevice, "oidnReleaseDevice", OidnReleaseDeviceFn)
+  bindSymReq(newFilter, "oidnNewFilter", OidnNewFilterFn)
+  bindSymReq(setSharedFilterImage, "oidnSetSharedFilterImage", OidnSetSharedFilterImageFn)
+  bindSymReq(setFilterBool, "oidnSetFilterBool", OidnSetFilterBoolFn)
+  bindSymReq(commitFilter, "oidnCommitFilter", OidnCommitFilterFn)
+  bindSymReq(executeFilter, "oidnExecuteFilter", OidnExecuteFilterFn)
+  bindSymReq(releaseFilter, "oidnReleaseFilter", OidnReleaseFilterFn)
+
+  bindSymOpt(getNumPhysicalDevices, "oidnGetNumPhysicalDevices", OidnGetNumPhysicalDevicesFn)
+  bindSymOpt(getPhysicalDeviceInt, "oidnGetPhysicalDeviceInt", OidnGetPhysicalDeviceIntFn)
+  bindSymOpt(setFilterInt, "oidnSetFilterInt", OidnSetFilterIntFn)
+  bindSymOpt(getPhysicalDeviceString, "oidnGetPhysicalDeviceString", OidnGetPhysicalDeviceStringFn)
+  bindSymOpt(newDeviceByID, "oidnNewDeviceByID", OidnNewDeviceByIDFn)
+  bindSymOpt(newBufferWithStorage, "oidnNewBufferWithStorage", OidnNewBufferWithStorageFn)
+  bindSymOpt(writeBuffer, "oidnWriteBuffer", OidnWriteBufferFn)
+  bindSymOpt(readBuffer, "oidnReadBuffer", OidnReadBufferFn)
+  bindSymOpt(getBufferData, "oidnGetBufferData", OidnGetBufferDataFn)
+  bindSymOpt(releaseBuffer, "oidnReleaseBuffer", OidnReleaseBufferFn)
+  bindSymOpt(setFilterImage, "oidnSetFilterImage", OidnSetFilterImageFn)
+  true
+
+proc ensureOidnLoaded() =
+  if gOidnLoaded:
+    return
+  withLock gOidnLock:
+    if gOidnLoaded:
+      return
+    let cands = oidnLibraryCandidates()
+    var api: OidnApi
+    for cand in cands:
+      if loadOidnFrom(cand, api):
+        gOidn = api
+        gOidnLoaded = true
+        return
+    raise newException(IOError,
+      "OIDN shared library unavailable (probed: " & cands.join(", ") & ")")
+
+proc loadedOidnLibraryPath*(): string =
+  ## Ensure OIDN is dynamically loaded and return the resolved library path/soname.
+  ensureOidnLoaded()
+  gOidn.path
+
+proc oidnNewDevice(kind: cint): pointer =
+  ensureOidnLoaded()
+  gOidn.newDevice(kind)
+
+proc oidnCommitDevice(device: pointer) =
+  gOidn.commitDevice(device)
+
+proc oidnGetDeviceError(device: pointer, message: ptr cstring): cint =
+  ensureOidnLoaded()
+  gOidn.getDeviceError(device, message)
+
+proc oidnReleaseDevice(device: pointer) =
+  if gOidn.releaseDevice != nil:
+    gOidn.releaseDevice(device)
+
+proc oidnNewFilter(device: pointer, kind: cstring): pointer =
+  gOidn.newFilter(device, kind)
+
+proc oidnSetSharedFilterImage(filter: pointer, name: cstring, data: pointer, format: cint,
+  width, height, offset, pixelStride, rowStride: csize_t) =
+  gOidn.setSharedFilterImage(filter, name, data, format, width, height, offset, pixelStride, rowStride)
+
+proc oidnSetFilterBool(filter: pointer, name: cstring, value: bool) =
+  gOidn.setFilterBool(filter, name, value)
+
+proc oidnCommitFilter(filter: pointer) =
+  gOidn.commitFilter(filter)
+
+proc oidnExecuteFilter(filter: pointer) =
+  gOidn.executeFilter(filter)
+
+proc oidnReleaseFilter(filter: pointer) =
+  if gOidn.releaseFilter != nil:
+    gOidn.releaseFilter(filter)
 
 proc check(device:pointer) =
   var message:cstring
@@ -62,20 +322,64 @@ func cinematic*(settings: Take): Take =
 when not defined(sculptProduction):
   # Development only. HIP devices require actual device buffers. A pointer to
   # a Nim sequence is host memory, even on a machine with unified addressing.
-  {.push dynlib:"libOpenImageDenoise.so.2",cdecl,importc.}
-  proc oidnGetNumPhysicalDevices():cint
-  proc oidnGetPhysicalDeviceInt(id:cint,key:cstring):cint
-  proc oidnSetFilterInt(filter:pointer,key:cstring,value:cint)
-  proc oidnGetPhysicalDeviceString(id:cint,key:cstring):cstring
-  proc oidnNewDeviceByID(id:cint):pointer
-  proc oidnNewBufferWithStorage(device:pointer,bytes:csize_t,storage:cint):pointer
-  proc oidnWriteBuffer(buffer:pointer,offset,bytes:csize_t,data:pointer)
-  proc oidnReadBuffer(buffer:pointer,offset,bytes:csize_t,data:pointer)
-  proc oidnGetBufferData(buffer:pointer):pointer
-  proc oidnReleaseBuffer(buffer:pointer)
-  proc oidnSetFilterImage(filter:pointer,key:cstring,buffer:pointer,format:cint,
-                          w,h,offset,pixelStride,rowStride:csize_t)
-  {.pop.}
+  proc requireOidnDevSym(sym: pointer, name: string) =
+    if sym == nil:
+      raise newException(IOError, "OIDN library (" & gOidn.path & ") is missing required symbol " & name)
+
+  proc oidnGetNumPhysicalDevices(): cint =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.getNumPhysicalDevices), "oidnGetNumPhysicalDevices")
+    gOidn.getNumPhysicalDevices()
+
+  proc oidnGetPhysicalDeviceInt(id: cint, key: cstring): cint =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.getPhysicalDeviceInt), "oidnGetPhysicalDeviceInt")
+    gOidn.getPhysicalDeviceInt(id, key)
+
+  proc oidnSetFilterInt(filter: pointer, key: cstring, value: cint) =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.setFilterInt), "oidnSetFilterInt")
+    gOidn.setFilterInt(filter, key, value)
+
+  proc oidnGetPhysicalDeviceString(id: cint, key: cstring): cstring =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.getPhysicalDeviceString), "oidnGetPhysicalDeviceString")
+    gOidn.getPhysicalDeviceString(id, key)
+
+  proc oidnNewDeviceByID(id: cint): pointer =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.newDeviceByID), "oidnNewDeviceByID")
+    gOidn.newDeviceByID(id)
+
+  proc oidnNewBufferWithStorage(device: pointer, bytes: csize_t, storage: cint): pointer =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.newBufferWithStorage), "oidnNewBufferWithStorage")
+    gOidn.newBufferWithStorage(device, bytes, storage)
+
+  proc oidnWriteBuffer(buffer: pointer, offset, bytes: csize_t, data: pointer) =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.writeBuffer), "oidnWriteBuffer")
+    gOidn.writeBuffer(buffer, offset, bytes, data)
+
+  proc oidnReadBuffer(buffer: pointer, offset, bytes: csize_t, data: pointer) =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.readBuffer), "oidnReadBuffer")
+    gOidn.readBuffer(buffer, offset, bytes, data)
+
+  proc oidnGetBufferData(buffer: pointer): pointer =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.getBufferData), "oidnGetBufferData")
+    gOidn.getBufferData(buffer)
+
+  proc oidnReleaseBuffer(buffer: pointer) =
+    if gOidn.releaseBuffer != nil:
+      gOidn.releaseBuffer(buffer)
+
+  proc oidnSetFilterImage(filter: pointer, key: cstring, buffer: pointer, format: cint,
+                          w, h, offset, pixelStride, rowStride: csize_t) =
+    ensureOidnLoaded()
+    requireOidnDevSym(cast[pointer](gOidn.setFilterImage), "oidnSetFilterImage")
+    gOidn.setFilterImage(filter, key, buffer, format, w, h, offset, pixelStride, rowStride)
 
   type HipState = object
     device,filter:pointer
@@ -153,7 +457,10 @@ when not defined(sculptProduction):
         break
     if state.device==nil:
       check(nil)
-      raise newException(IOError,"No OIDN HIP device named " & model & ". Check the OIDN HIP plugin and GPU access.")
+      raise newException(IOError,"No OIDN HIP device named " & model &
+        ". Distribution packages often omit the HIP module. Put an OIDN release that has it first, for example " &
+        "LD_LIBRARY_PATH=$PWD/build/oidn-2.5.1.x86_64.linux/lib. HIP_VISIBLE_DEVICES=0 also hides a second card. " &
+        "Reach that one with ROCR_VISIBLE_DEVICES=1.")
     oidnCommitDevice(state.device)
     check(state.device)
     result=state

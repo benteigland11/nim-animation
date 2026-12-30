@@ -11,9 +11,6 @@ import ./dsl
 import ./diff
 import ./glsl
 
-when defined(animWithGl):
-  import ../device/api as deviceApi
-
 # ---------------------------------------------------------------------------
 # Built-in showcase G5 fields
 # ---------------------------------------------------------------------------
@@ -155,18 +152,6 @@ proc runDiffExperiment*(g: FieldGraph, samples: openArray[Vec4],
   var fwdGpuMs = -1.0
   var fwdGpuOk = false
   var fwdGpuRenderer = "cpu-only"
-  when defined(animWithGl):
-    block:
-      var ledger: deviceApi.ResourceCounters
-      let cfg = deviceApi.DispatchConfig(preferHardware: preferHardware)
-      let tg0 = getMonoTime()
-      let gRep = deviceApi.dispatchWithConfig(fwdShaderRep.value, sampleSeq, cfg, ledger)
-      let tg1 = getMonoTime()
-      if kernelApi.isOk(gRep):
-        fwdGpuMs = float64(inNanoseconds(tg1 - tg0)) / 1e6
-        fwdGpuOk = true
-        fwdGpuRenderer = gRep.value.device.renderer
-
   rows.add(FieldBenchRow(
     methodKind: dmForward,
     buildMs: float64(inNanoseconds(tfBuild1 - tfBuild0)) / 1e6,
@@ -210,18 +195,6 @@ proc runDiffExperiment*(g: FieldGraph, samples: openArray[Vec4],
   var symGpuMs = -1.0
   var symGpuOk = false
   var symGpuRenderer = "cpu-only"
-  when defined(animWithGl):
-    block:
-      var ledger: deviceApi.ResourceCounters
-      let cfg = deviceApi.DispatchConfig(preferHardware: preferHardware)
-      let tg0 = getMonoTime()
-      let gRep = deviceApi.dispatchWithConfig(symShaderRep.value, sampleSeq, cfg, ledger)
-      let tg1 = getMonoTime()
-      if kernelApi.isOk(gRep):
-        symGpuMs = float64(inNanoseconds(tg1 - tg0)) / 1e6
-        symGpuOk = true
-        symGpuRenderer = gRep.value.device.renderer
-
   rows.add(FieldBenchRow(
     methodKind: dmSymbolic,
     buildMs: float64(inNanoseconds(tsBuild1 - tsBuild0)) / 1e6,
@@ -262,18 +235,6 @@ proc runDiffExperiment*(g: FieldGraph, samples: openArray[Vec4],
   var cdGpuMs = -1.0
   var cdGpuOk = false
   var cdGpuRenderer = "cpu-only"
-  when defined(animWithGl):
-    block:
-      var ledger: deviceApi.ResourceCounters
-      let cfg = deviceApi.DispatchConfig(preferHardware: preferHardware)
-      let tg0 = getMonoTime()
-      let gRep = deviceApi.dispatchWithConfig(cdShaderRep.value, sampleSeq, cfg, ledger)
-      let tg1 = getMonoTime()
-      if kernelApi.isOk(gRep):
-        cdGpuMs = float64(inNanoseconds(tg1 - tg0)) / 1e6
-        cdGpuOk = true
-        cdGpuRenderer = gRep.value.device.renderer
-
   rows.add(FieldBenchRow(
     methodKind: dmCentralDiff,
     buildMs: float64(inNanoseconds(tcBuild1 - tcBuild0)) / 1e6,

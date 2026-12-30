@@ -160,6 +160,21 @@ suite "sculpt/class_a_surface":
     check dirty.dye[0] < rockerPt.dye[0]
     expect ValueError:
       discard markIVClearcoat(roadWear = 1.1)
+    # A fight takes paint off, more of it later on, and never puts any back.
+    proc bare(battle: float32): tuple[n: int, coat: float32] =
+      let worn = paint.scarred(battle)
+      for i in 0..<1500:
+        let k = i.float32
+        let q = evalFinishAt(worn, vec3(0.9'f32, 0.25'f32+(k*0.0037'f32) mod 0.5'f32, -2.2'f32+(k*0.0131'f32) mod 4.4'f32))
+        if q.metal > 0.6'f32: inc result.n
+        result.coat += q.coat/1500
+    let (fresh, midway, after) = (bare(0), bare(0.5), bare(0.9))
+    check fresh.n == 0 and midway.n <= after.n and after.n in 10..500
+    check fresh.coat > 0.99'f32 and midway.coat < fresh.coat and after.coat < midway.coat
+    # Red paint from what it went through, on the nose and nowhere else.
+    let nose = evalFinishAt(paint.scarred(0, 1), vec3(0.4, 0.5, -1))
+    check nose.dye == evalFinishAt(paint, vec3(0.4, 0.5, -1)).dye
+    check scarred(weatheredAsphaltFinish(), 1).params == weatheredAsphaltFinish().params
     # Weathered asphalt finish exposes valid GPU program
     let asphalt = weatheredAsphaltFinish()
     check asphalt.program.glsl != nil

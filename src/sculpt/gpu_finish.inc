@@ -3,9 +3,9 @@
 #include <dlfcn.h>
 #include <unistd.h>
 
-enum { COLOR, ALBEDO, NORMAL, CLEAN, SETTINGS, MOTION, PREV, NEXT, LOW, TMP, RESOLVED_Z, RESOLVED_ID, UNCERTAINTY, NF };
+enum { COLOR, ALBEDO, NORMAL, CLEAN, SETTINGS, MOTION, PREV, NEXT, LOW, TMP, RESOLVED_Z, RESOLVED_ID, UNCERTAINTY, SUM, KEEP_Z, KEEP_ID, NF };
 typedef struct {
-  GLuint program, buf[NF], rayMap;
+  GLuint program, gather, buf[NF], rayMap;
   size_t cap[NF];
 } FinishGL;
 
@@ -18,8 +18,10 @@ void sculpt_finish_close(SculptGpuPt *pt, SculptGpuLedger *ledger) {
       if (ledger) ledger->buffers_destroyed++;
     }
   }
-  if (f->program) {
-    glDeleteProgram(f->program);
+  for (int i=0; i<2; ++i) {
+    GLuint program=i?f->gather:f->program;
+    if (!program) continue;
+    glDeleteProgram(program);
     if (ledger) ledger->programs_destroyed++;
   }
   free(f);
@@ -122,6 +124,131 @@ static void finish_pass(int pass,int band,int w,int h) {
   glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT|GL_BUFFER_UPDATE_BARRIER_BIT);
 }
 
+static int finish_bindings(SculptGpuPt *pt,char *err,int cap) {
+  // Restore resident tree and index bindings before the next refit dispatch.
+  for (int i=0;i<SCULPT_GPU_MAX_SSBOS;i++)
+    glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,pt->ssbos[i]);
+  GLenum status=glGetError();
+  if (status==GL_NO_ERROR) return 0;
+  snprintf(err,cap,"GPU finishing error 0x%x",status);
+  return 1;
+}
+
+static void copy_words(GLuint from,GLuint to,size_t bytes) {
+  glBindBuffer(GL_COPY_READ_BUFFER,from);
+  glBindBuffer(GL_COPY_WRITE_BUFFER,to);
+  glCopyBufferSubData(GL_COPY_READ_BUFFER,GL_COPY_WRITE_BUFFER,0,0,bytes);
+}
+
+/* Add one traced shutter slice to the exposure. The last call leaves the mean
+ * colour, albedo and normal in the shared images, and the middle slice's depth
+ * and labels in 8 and 9, exactly where a single exposure would have them. */
+int32_t sculpt_finish_gather(SculptGpuPt *pt,const char *source,int64_t pixels,int slice,int slices,int middle,
+                             SculptGpuLedger *ledger,char *err,int cap) {
+  FinishGL *f=pt->finish;
+  if (!f || slice<0 || slice>=slices) { snprintf(err,cap,"No open exposure"); return 1; }
+  if (!f->gather) {
+    GLuint trace=pt->program;
+    pt->program=0;
+    int rc=sculpt_gpu_compile(pt,source,ledger,err,cap);
+    f->gather=pt->program;
+    pt->program=trace;
+    if (rc) return rc;
+  }
+  const size_t n=pixels;
+  const int last=slice==slices-1;
+  glMemoryBarrier(GL_ALL_BARRIER_BITS);
+  glUseProgram(f->gather);
+  finish_buffer(f,SUM,0,n*48,NULL);
+  for (int i=0;i<3;i++) glBindBufferBase(GL_SHADER_STORAGE_BUFFER,5+i,f->buf[i]);
+  const int64_t most=65535ll*128;
+  for (int64_t first=0;first<pixels;first+=most) {
+    int64_t count=pixels-first<most?pixels-first:most;
+    glUniform4i(0,(int)pixels,(int)first,slice,slices);
+    glDispatchCompute((GLuint)((count+127)/128),1,1);
+  }
+  glMemoryBarrier(GL_ALL_BARRIER_BITS);
+  if (slice==middle && !last) for (int i=0;i<2;i++) {
+    glBindBuffer(GL_COPY_WRITE_BUFFER,f->buf[KEEP_Z+i]);
+    if (f->cap[KEEP_Z+i]<n*4) {
+      glBufferData(GL_COPY_WRITE_BUFFER,n*4,NULL,GL_DYNAMIC_COPY);
+      f->cap[KEEP_Z+i]=n*4;
+    }
+    copy_words(pt->ssbos[8+i],f->buf[KEEP_Z+i],n*4);
+  }
+  if (!last) return finish_bindings(pt,err,cap);
+  if (slice!=middle) for (int i=0;i<2;i++) copy_words(f->buf[KEEP_Z+i],pt->ssbos[8+i],n*4);
+  // The filter reads these images through HIP, outside the GL queue.
+  glFinish();
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER,0,pt->ssbos[0]);
+  GLenum status=glGetError();
+  if (status==GL_NO_ERROR) return 0;
+  snprintf(err,cap,"Shutter exposure error 0x%x",status);
+  return 1;
+}
+
+static void film_passes(FinishGL *f,int w,int h,int glow,int packed) {
+  const int a=(w+3)/4,b=(h+3)/4;
+  if (glow) {
+    finish_pass(2,0,a,b);
+    for(int band=0;band<3;band++) {
+      finish_pass(3,band,a,b);
+      finish_pass(4,band,a,b);
+      finish_pass(5,band,w,h);
+    }
+  }
+  finish_pass(6,0,w,h);
+  // History is complete and no host ID pass was requested. Reuse the
+  // resolved ID scratch for three packed words per four display pixels.
+  if (packed) finish_pass(7,0,(w+3)/4,h);
+}
+
+static int film_result(SculptGpuPt *pt,int packed,uint64_t bytes,void *result,double *ms) {
+  FinishGL *f=pt->finish;
+  if (pt->timer_query) {
+    GLuint64 ns=0;
+    glEndQuery(GL_TIME_ELAPSED);
+    glGetQueryObjectui64v(pt->timer_query,GL_QUERY_RESULT,&ns);
+    *ms=ns/1e6;
+  }
+  pt_fetch(pt,f->buf[packed?RESOLVED_ID:COLOR],bytes,result);
+  unsigned invalid=0;
+  glBindBuffer(GL_SHADER_STORAGE_BUFFER,f->buf[SETTINGS]);
+  glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,24,4,&invalid);
+  return invalid!=0;
+}
+
+/* Finish a linear picture the host has drawn on, after sculpt_finish_read with
+ * film=0. Only the rows it changed travel back. */
+int32_t sculpt_finish_paint(SculptGpuPt *pt,int w,int h,int glow,int film,const float *linear,
+                            int first,int rows,void *result,uint64_t bytes,double *ms,char *err,int cap) {
+  FinishGL *f=pt->finish;
+  const size_t n=(size_t)w*h,row=(size_t)w*16;
+  const int packed=film==2;
+  if (!f || !film || !result || bytes!=n*(packed?3:16) || first<0 || rows<0 || first+rows>h) {
+    snprintf(err,cap,"Invalid painted picture");
+    return 1;
+  }
+  glUseProgram(f->program);
+  if (rows) {
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER,f->buf[COLOR]);
+    glBufferSubData(GL_SHADER_STORAGE_BUFFER,first*row,rows*row,linear+(size_t)first*w*4);
+  }
+  const size_t blur=glow?(size_t)((w+3)/4)*((h+3)/4)*16:16;
+  finish_buffer(f,SETTINGS,0,16,NULL);
+  finish_buffer(f,LOW,10,blur,NULL);
+  finish_buffer(f,TMP,11,blur,NULL);
+  if (packed) finish_buffer(f,RESOLVED_ID,13,n*4,NULL);
+  glBindBufferBase(GL_SHADER_STORAGE_BUFFER,4,f->buf[COLOR]);
+  glMemoryBarrier(GL_ALL_BARRIER_BITS);
+  if (pt->timer_query) glBeginQuery(GL_TIME_ELAPSED,pt->timer_query);
+  film_passes(f,w,h,glow,packed);
+  int invalid=film_result(pt,packed,bytes,result,ms);
+  if (finish_bindings(pt,err,cap)) return 1;
+  if (invalid) { snprintf(err,cap,"Nonfinite overlay"); return 1; }
+  return 0;
+}
+
 int32_t sculpt_finish_read(SculptGpuPt *pt, int w,int h,void *settings,int size,void *poses,int length,
                           int scale,int feedback,int glow,int film,float *linear,void *result,uint64_t bytes,double *ms,char *err,int cap) {
   FinishGL *f=pt->finish;
@@ -166,41 +293,12 @@ int32_t sculpt_finish_read(SculptGpuPt *pt, int w,int h,void *settings,int size,
     }
   }
   if (linear) {
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER,f->buf[COLOR]);
-    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,n*16,linear);
+    pt_fetch(pt,f->buf[COLOR],n*16,linear);
   }
-  if (film) {
-    if (glow) {
-      finish_pass(2,0,a,b);
-      for(int band=0;band<3;band++) {
-        finish_pass(3,band,a,b);
-        finish_pass(4,band,a,b);
-        finish_pass(5,band,w,h);
-      }
-    }
-    finish_pass(6,0,w,h);
-    // History is complete and no host ID pass was requested. Reuse the
-    // resolved ID scratch for three packed words per four display pixels.
-    if (packed) finish_pass(7,0,(w+3)/4,h);
-  }
-  if (pt->timer_query) {
-    GLuint64 ns=0;
-    glEndQuery(GL_TIME_ELAPSED);
-    glGetQueryObjectui64v(pt->timer_query,GL_QUERY_RESULT,&ns);
-    *ms=ns/1e6;
-  }
-  glBindBuffer(GL_SHADER_STORAGE_BUFFER,f->buf[packed?RESOLVED_ID:COLOR]);
-  glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,0,bytes,result);
-  unsigned invalid=0;
-  glBindBuffer(GL_SHADER_STORAGE_BUFFER,f->buf[SETTINGS]);
-  glGetBufferSubData(GL_SHADER_STORAGE_BUFFER,24,4,&invalid);
+  if (film) film_passes(f,w,h,glow,packed);
+  int invalid=film_result(pt,packed,bytes,result,ms);
   GLuint swap=f->buf[PREV]; f->buf[PREV]=f->buf[NEXT]; f->buf[NEXT]=swap;
-  // Restore resident tree and index bindings before the next refit dispatch.
-  for (int i=0;i<SCULPT_GPU_MAX_SSBOS;i++)
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER,i,pt->ssbos[i]);
-  GLenum status=glGetError();
+  if (finish_bindings(pt,err,cap)) return 1;
   if (invalid) { snprintf(err,cap,"Nonfinite HIP output"); return 1; }
-  if (status==GL_NO_ERROR) return 0;
-  snprintf(err,cap,"GPU finishing error 0x%x",status);
-  return 1;
+  return 0;
 }

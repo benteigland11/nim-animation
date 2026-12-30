@@ -1,5 +1,5 @@
 ## Articulated hand, optical finishes and bone-mounted nails shared by shot authors.
-import std/[math,strutils]
+import std/[math,strutils,tables]
 import ./anatomy, ./surface, ./handcage
 from ./effects import noise3
 export anatomy
@@ -416,3 +416,557 @@ func wornResponse(p:ShadingPoint,s:var SurfaceResponse) {.raises:[].} =
 func wornSkin*(albedo=vec3(0.283,0.13,0.074)):Finish =
   ## Sun-weathered variant for close work with castHand and its grips.
   enamel(albedo,0,0.5,sss=0.24,sssRadius=vec3(0.0025,0.00081,0.00043)).coated(shader=wornResponse)
+
+# ---------------------------------------------------------------------------
+# Zero-Clip Cylindrical Bar Projection & Crew / Marshalling Hand Postures
+# ---------------------------------------------------------------------------
+
+proc projectOutsideBar*(mesh: var Mesh, barCenter, barAxis: Vec3,
+                        barRadiusM: float32, clearanceMm = 2.5'f32) =
+  ## Project every vertex of `mesh` lying inside the cylinder `(barCenter, barAxis, barRadiusM)`
+  ## radially outward to `barRadiusM + clearanceMm * 0.001 m` so bare or gloved fingers
+  ## mathematically cannot clip a steel rail, handrail, pole, or tool handle.
+  if mesh == nil or mesh.vertices.len == 0: return
+  if not (isFinite(barCenter) and isFinite(barAxis) and length(barAxis) > 1e-6'f32 and
+          isFinite(barRadiusM) and barRadiusM > 0'f32 and
+          isFinite(clearanceMm) and clearanceMm >= 0'f32):
+    raise newException(ValueError, "projectOutsideBar requires valid barCenter, non-zero barAxis, barRadiusM > 0, clearanceMm >= 0")
+  let axis = unit(barAxis)
+  let safeR = barRadiusM + clearanceMm * 0.001'f32 + 1e-5'f32
+  let fallback = unit(cross(axis, if abs(axis[1]) < 0.9'f32: vec3(0'f32, 1'f32, 0'f32) else: vec3(1'f32, 0'f32, 0'f32)))
+  var moved = false
+  for i in 0 ..< mesh.vertices.len:
+    let p = mesh.vertices[i].rawVec3
+    let rel = p - barCenter
+    let along = dot(rel, axis)
+    let radial = rel - axis * along
+    let dist = length(radial)
+    if dist < safeR:
+      let radDir = if dist > 1e-7'f32: radial * (1.0'f32 / dist) else: fallback
+      let projected = barCenter + axis * along + radDir * safeR
+      mesh.vertices[i] = localPoint(projected[0], projected[1], projected[2])
+      moved = true
+  if moved and mesh.triangles.len > 0 and mesh.normals.len == mesh.vertices.len:
+    var accum = newSeq[Vec3](mesh.vertices.len)
+    for tri in mesh.triangles:
+      let a = mesh.vertices[tri[0]].rawVec3
+      let b = mesh.vertices[tri[1]].rawVec3
+      let c = mesh.vertices[tri[2]].rawVec3
+      let fn = cross(b - a, c - a)
+      accum[tri[0]] = accum[tri[0]] + fn
+      accum[tri[1]] = accum[tri[1]] + fn
+      accum[tri[2]] = accum[tri[2]] + fn
+    for i in 0 ..< mesh.normals.len:
+      let n = accum[i]
+      if length(n) > 1e-8'f32:
+        mesh.normals[i] = Normal[Local](unit(n))
+
+proc projectAbovePlane*(mesh: var Mesh, toWorld: Pose, planeY: float32,
+                        clearanceM = 0.002'f32, blendBandM = 0.014'f32) =
+  ## Project every vertex of `mesh` lying below `planeY + clearanceM` in world space
+  ## cleanly onto the support plane (with smooth C1 cubic feathering inside
+  ## `[planeY + clearanceM, planeY + clearanceM + blendBandM]` so fingertips flatten
+  ## gently onto a tabletop without crinkling), then recompute smooth vertex normals.
+  if mesh == nil or mesh.vertices.len == 0: return
+  if not (isFinite(toWorld) and isFinite(planeY) and isFinite(clearanceM) and
+          isFinite(blendBandM) and blendBandM >= 0'f32):
+    raise newException(ValueError, "projectAbovePlane requires finite pose, planeY, clearanceM, and blendBandM >= 0")
+  let invRep = inverse(toWorld)
+  if invRep.issues.len > 0:
+    raise newException(ValueError, "projectAbovePlane requires an invertible toWorld pose")
+  let invWorld = invRep.value
+  let targetY = planeY + clearanceM
+  let floorY = targetY + 1e-5'f32
+
+  var minY = Inf.float32
+  var worldPos = newSeq[Vec3](mesh.vertices.len)
+  for i in 0 ..< mesh.vertices.len:
+    let w = apply(toWorld, mesh.vertices[i]).rawVec3
+    worldPos[i] = w
+    if w[1] < minY:
+      minY = w[1]
+
+  if minY >= floorY:
+    return
+
+  # Ramp C1 feathering smoothly with genuine penetration so tiny sub-millimetre
+  # floating-point residuals after a rigid lift do not needlessly deform upper vertices.
+  let penetration = max(0'f32, targetY - minY)
+  let feather = if blendBandM > 1e-6'f32:
+      clamp(penetration / max(blendBandM * 0.25'f32, 1e-4'f32), 0'f32, 1'f32)
+    else:
+      0'f32
+
+  var moved = false
+  for i in 0 ..< mesh.vertices.len:
+    let w = worldPos[i]
+    let y = w[1]
+    var newY = y
+    if y < floorY:
+      newY = floorY
+    elif feather > 0'f32 and y < floorY + blendBandM:
+      let u = (y - floorY) / blendBandM
+      # Cubic Hermite g(u) = u^2 * (2 - u): g(0)=0, g'(0)=0, g(1)=1, g'(1)=1.
+      let c1Y = floorY + blendBandM * (u * u * (2.0'f32 - u))
+      newY = y + (c1Y - y) * feather
+    if newY != y:
+      let liftedLocal = apply(invWorld, localPoint(w[0], newY, w[2]))
+      mesh.vertices[i] = liftedLocal
+      moved = true
+
+  if moved and mesh.triangles.len > 0 and mesh.normals.len == mesh.vertices.len:
+    var accum = newSeq[Vec3](mesh.vertices.len)
+    for tri in mesh.triangles:
+      let a = mesh.vertices[tri[0]].rawVec3
+      let b = mesh.vertices[tri[1]].rawVec3
+      let c = mesh.vertices[tri[2]].rawVec3
+      let fn = cross(b - a, c - a)
+      accum[tri[0]] = accum[tri[0]] + fn
+      accum[tri[1]] = accum[tri[1]] + fn
+      accum[tri[2]] = accum[tri[2]] + fn
+    for i in 0 ..< mesh.normals.len:
+      let n = accum[i]
+      if length(n) > 1e-8'f32:
+        mesh.normals[i] = Normal[Local](unit(n))
+
+proc seatHandOnPlane*(hand: var HandModel, mountPose: var Pose, planeY: float32,
+                      clearanceM = 0.002'f32, maxLiftM = 0.045'f32) =
+  ## Ground a resting hand cleanly onto a horizontal support plane `y = planeY`:
+  ## 1. Measures exact world-space minimum Y across `hand.flesh` under `mountPose`.
+  ## 2. If penetrating, lifts `mountPose` along world +Y by up to `maxLiftM` so the
+  ##    hand rises naturally onto the tabletop rather than squashing.
+  ## 3. Projects any remaining vertices onto `planeY + clearanceM` via `projectAbovePlane`
+  ##    so every palm and fingertip vertex satisfies `worldY >= planeY + clearanceM - 1e-5`.
+  if not (isFinite(mountPose) and isFinite(planeY) and isFinite(clearanceM) and
+          isFinite(maxLiftM) and maxLiftM >= 0'f32):
+    raise newException(ValueError, "seatHandOnPlane requires finite mountPose, planeY, clearanceM, and maxLiftM >= 0")
+  if hand.flesh == nil or hand.flesh.vertices.len == 0:
+    return
+
+  var minY = Inf.float32
+  for v in hand.flesh.vertices:
+    let wy = apply(mountPose, v).rawVec3[1]
+    if wy < minY:
+      minY = wy
+
+  let targetY = planeY + clearanceM
+  if minY < targetY:
+    let lift = min(maxLiftM, targetY - minY)
+    if lift > 0'f32:
+      mountPose = moveBy(0'f32, lift, 0'f32) * mountPose
+    projectAbovePlane(hand.flesh, mountPose, planeY, clearanceM = clearanceM)
+
+proc openSignalHand*(levels = 2): HandModel =
+  ## Crisp flat open-palm marshalling / traffic / deck signal hand posture.
+  var p = defaultHumanHandPose()
+  p.thumbMeta = joint(18'f32, 22'f32, 42'f32)
+  p.thumbProx = joint(6'f32)
+  p.thumbDist = joint(4'f32)
+  p.indexProx = joint(3'f32, -2'f32)
+  p.indexMid  = joint(6'f32)
+  p.indexDist = joint(4'f32)
+  p.middleProx = joint(3'f32, 0'f32)
+  p.middleMid  = joint(6'f32)
+  p.middleDist = joint(4'f32)
+  p.ringProx = joint(4'f32, 2'f32)
+  p.ringMid  = joint(7'f32)
+  p.ringDist = joint(4'f32)
+  p.pinkyProx = joint(6'f32, 3'f32)
+  p.pinkyMid  = joint(8'f32)
+  p.pinkyDist = joint(5'f32)
+  castHand(p, levels = levels)
+
+proc shieldHand*(levels = 2): HandModel =
+  ## Slightly cupped wind/glare-shielding hand posture raised over brow or helmet visor.
+  var p = defaultHumanHandPose()
+  p.thumbMeta = joint(22'f32, 10'f32, 48'f32)
+  p.thumbProx = joint(14'f32)
+  p.thumbDist = joint(12'f32)
+  p.indexProx = joint(24'f32, -4'f32)
+  p.indexMid  = joint(28'f32)
+  p.indexDist = joint(16'f32)
+  p.middleProx = joint(26'f32, 0'f32)
+  p.middleMid  = joint(30'f32)
+  p.middleDist = joint(18'f32)
+  p.ringProx = joint(28'f32, 3'f32)
+  p.ringMid  = joint(32'f32)
+  p.ringDist = joint(18'f32)
+  p.pinkyProx = joint(30'f32, 5'f32)
+  p.pinkyMid  = joint(34'f32)
+  p.pinkyDist = joint(18'f32)
+  castHand(p, levels = levels)
+
+proc thumbsUpHand*(levels = 2): HandModel =
+  ## Unmistakable All-Clear thumbs-up gesture (4 fingers curled tight into fist, thumb extended).
+  var p = defaultHumanHandPose()
+  p.thumbMeta = joint(-8'f32, 32'f32, 18'f32)
+  p.thumbProx = joint(-6'f32)
+  p.thumbDist = joint(-8'f32)
+  p.indexProx = joint(82'f32, -4'f32)
+  p.indexMid  = joint(96'f32)
+  p.indexDist = joint(62'f32)
+  p.middleProx = joint(84'f32, 0'f32)
+  p.middleMid  = joint(98'f32)
+  p.middleDist = joint(64'f32)
+  p.ringProx = joint(84'f32, 4'f32)
+  p.ringMid  = joint(96'f32)
+  p.ringDist = joint(62'f32)
+  p.pinkyProx = joint(80'f32, 6'f32)
+  p.pinkyMid  = joint(92'f32)
+  p.pinkyDist = joint(58'f32)
+  castHand(p, levels = levels)
+
+# ---------------------------------------------------------------------------
+# Expressive Dialogue / Waiter Cradle Hand Poses & Face-Safe Surface Seating
+# ---------------------------------------------------------------------------
+
+func blendHandPose*(a, b: HumanHandPose, u: float32): HumanHandPose =
+  ## Smooth linear interpolation of every joint angle between `a` and `b`
+  ## (`u` clamped to `[0, 1]`). Because `castHand(p, levels)` always emits
+  ## fixed topology, blending hand poses preserves Vulkan GPU warm-refit.
+  if not isFinite(u):
+    raise newException(ValueError, "blendHandPose requires finite blend factor u")
+  let t = clamp(u, 0'f32, 1'f32)
+  if t <= 0'f32: return a
+  if t >= 1'f32: return b
+  result = a
+  for _, dst, target in fieldPairs(result, b):
+    dst.flex = dst.flex + (target.flex - dst.flex) * t
+    dst.spread = dst.spread + (target.spread - dst.spread) * t
+    dst.twist = dst.twist + (target.twist - dst.twist) * t
+
+func conversationalOpenHandPose*(): HumanHandPose =
+  ## Natural relaxed open-palm talking hand with gentle progressive finger cascade.
+  result = defaultHumanHandPose()
+  result.wrist = joint(-10'f32, 3'f32)
+  result.thumbMeta = joint(12'f32, 24'f32, 32'f32)
+  result.thumbProx = joint(8'f32)
+  result.thumbDist = joint(6'f32)
+  result.indexProx = joint(14'f32, -5'f32)
+  result.indexMid  = joint(16'f32)
+  result.indexDist = joint(10'f32)
+  result.middleProx = joint(18'f32, 0'f32)
+  result.middleMid  = joint(20'f32)
+  result.middleDist = joint(12'f32)
+  result.ringProx = joint(24'f32, 3'f32)
+  result.ringMid  = joint(26'f32)
+  result.ringDist = joint(14'f32)
+  result.pinkyProx = joint(32'f32, 6'f32)
+  result.pinkyMid  = joint(34'f32)
+  result.pinkyDist = joint(18'f32)
+
+proc conversationalOpenHand*(levels = 2): HandModel =
+  ## Relaxed conversational open-palm talking hand mesh (`castHand`).
+  castHand(conversationalOpenHandPose(), levels = levels)
+
+func chinCradleHandPose*(): HumanHandPose =
+  ## Soft romantic jaw/cheek cradle hand pose for propped-elbow listening beats.
+  result = defaultHumanHandPose()
+  result.wrist = joint(-14'f32, 4'f32)
+  result.thumbMeta = joint(18'f32, 14'f32, 44'f32)
+  result.thumbProx = joint(14'f32)
+  result.thumbDist = joint(10'f32)
+  result.indexProx = joint(24'f32, -4'f32)
+  result.indexMid  = joint(26'f32)
+  result.indexDist = joint(14'f32)
+  result.middleProx = joint(28'f32, 0'f32)
+  result.middleMid  = joint(30'f32)
+  result.middleDist = joint(16'f32)
+  result.ringProx = joint(36'f32, 3'f32)
+  result.ringMid  = joint(40'f32)
+  result.ringDist = joint(20'f32)
+  result.pinkyProx = joint(44'f32, 6'f32)
+  result.pinkyMid  = joint(46'f32)
+  result.pinkyDist = joint(24'f32)
+
+proc chinCradleHand*(levels = 2): HandModel =
+  ## Soft romantic jaw/cheek cradle hand mesh (`castHand`).
+  castHand(chinCradleHandPose(), levels = levels)
+
+func claspedTableHandPose*(over = true): HumanHandPose =
+  ## Poised folded hands for resting or attentive listening at a table.
+  ## `over = true` gently drapes over the supporting lower hand (`over = false`).
+  result = defaultHumanHandPose()
+  if over:
+    result.wrist = joint(-12'f32, 2'f32)
+    result.thumbMeta = joint(16'f32, 12'f32, 34'f32)
+    result.thumbProx = joint(12'f32)
+    result.thumbDist = joint(8'f32)
+    result.indexProx = joint(20'f32, -3'f32)
+    result.indexMid  = joint(26'f32)
+    result.indexDist = joint(14'f32)
+    result.middleProx = joint(23'f32, 0'f32)
+    result.middleMid  = joint(29'f32)
+    result.middleDist = joint(15'f32)
+    result.ringProx = joint(27'f32, 2'f32)
+    result.ringMid  = joint(32'f32)
+    result.ringDist = joint(17'f32)
+    result.pinkyProx = joint(30'f32, 4'f32)
+    result.pinkyMid  = joint(34'f32)
+    result.pinkyDist = joint(18'f32)
+  else:
+    result.wrist = joint(-15'f32, 2'f32)
+    result.thumbMeta = joint(12'f32, 16'f32, 28'f32)
+    result.thumbProx = joint(8'f32)
+    result.thumbDist = joint(6'f32)
+    result.indexProx = joint(12'f32, -3'f32)
+    result.indexMid  = joint(14'f32)
+    result.indexDist = joint(8'f32)
+    result.middleProx = joint(15'f32, 0'f32)
+    result.middleMid  = joint(17'f32)
+    result.middleDist = joint(9'f32)
+    result.ringProx = joint(17'f32, 2'f32)
+    result.ringMid  = joint(19'f32)
+    result.ringDist = joint(11'f32)
+    result.pinkyProx = joint(20'f32, 4'f32)
+    result.pinkyMid  = joint(22'f32)
+    result.pinkyDist = joint(12'f32)
+
+proc claspedTableHand*(over = true, levels = 2): HandModel =
+  ## Poised folded tabletop hand mesh (`castHand`).
+  castHand(claspedTableHandPose(over = over), levels = levels)
+
+func plateCradleHandPose*(curl = 0.25'f32): HumanHandPose =
+  ## Parisian fine-dining waiter palm-up under-plate/tray cradle hand:
+  ## wrist gently extended back with supportive lightly arched finger pads
+  ## underneath the plate foot/bevel and thumb tucked cleanly at the side.
+  if not isFinite(curl):
+    raise newException(ValueError, "plateCradleHandPose requires finite curl")
+  let c = clamp(curl, 0'f32, 1'f32)
+  result = defaultHumanHandPose()
+  result.wrist = joint(-26'f32, 2'f32)
+  result.thumbMeta = joint(14'f32, 22'f32, 24'f32)
+  result.thumbProx = joint(10'f32)
+  result.thumbDist = joint(8'f32)
+  result.indexProx = joint(10'f32 + 12'f32 * c, -4'f32)
+  result.indexMid  = joint(12'f32 + 14'f32 * c)
+  result.indexDist = joint(8'f32 + 8'f32 * c)
+  result.middleProx = joint(12'f32 + 12'f32 * c, 0'f32)
+  result.middleMid  = joint(14'f32 + 14'f32 * c)
+  result.middleDist = joint(9'f32 + 8'f32 * c)
+  result.ringProx = joint(15'f32 + 12'f32 * c, 3'f32)
+  result.ringMid  = joint(17'f32 + 14'f32 * c)
+  result.ringDist = joint(11'f32 + 8'f32 * c)
+  result.pinkyProx = joint(18'f32 + 12'f32 * c, 5'f32)
+  result.pinkyMid  = joint(20'f32 + 14'f32 * c)
+  result.pinkyDist = joint(12'f32 + 8'f32 * c)
+
+proc plateCradleHand*(curl = 0.25'f32, levels = 1): HandModel =
+  ## Palm-up waiter under-plate/tray cradle hand mesh (`castHand`).
+  castHand(plateCradleHandPose(curl = curl), levels = levels)
+
+proc seatHandOutsideSurface*(hand: var HandModel, mountPose: var Pose,
+                             surfacePts, surfaceNormals: openArray[Vec3],
+                             pushDir: Vec3, clearanceM = 0.0025'f32,
+                             maxPushM = 0.015'f32) =
+  ## Face-safe counterpart to `seatHandOnPlane`: ensures zero finger-through-cheek
+  ## penetration against an arbitrary sampled surface (`surfacePts`, `surfaceNormals`):
+  ## 1. Rigidly translates `mountPose` along `unit(pushDir)` by up to `maxPushM`
+  ##    to clear the bulk of any overlap without distorting the hand silhouette.
+  ## 2. Projects any residual penetrating vertices gently outward along the local
+  ##    surface normal (with C1 cubic feathering on the first pass) so every vertex
+  ##    satisfies `dot(w - surfacePts[k], unit(surfaceNormals[k])) >= clearanceM`,
+  ##    then recomputes smooth vertex normals.
+  if not (isFinite(mountPose) and isFinite(pushDir) and length(pushDir) > 1e-6'f32 and
+          isFinite(clearanceM) and isFinite(maxPushM) and maxPushM >= 0'f32):
+    raise newException(ValueError,
+      "seatHandOutsideSurface requires finite mountPose, non-zero pushDir, finite clearanceM, and maxPushM >= 0")
+  if surfacePts.len != surfaceNormals.len:
+    raise newException(ValueError, "seatHandOutsideSurface requires equal-length surfacePts and surfaceNormals")
+  if hand.flesh == nil or hand.flesh.vertices.len == 0 or surfacePts.len == 0:
+    return
+  if inverse(mountPose).issues.len > 0:
+    raise newException(ValueError, "seatHandOutsideSurface requires an invertible mountPose")
+
+  let pDir = unit(pushDir)
+  var norms = newSeq[Vec3](surfaceNormals.len)
+  for j in 0 ..< surfacePts.len:
+    if not (isFinite(surfacePts[j]) and isFinite(surfaceNormals[j]) and length(surfaceNormals[j]) > 1e-6'f32):
+      raise newException(ValueError, "seatHandOutsideSurface requires finite surface points and non-zero normals")
+    norms[j] = unit(surfaceNormals[j])
+
+  # Compute exact world-space AABB of the hand to prune far-away surface samples
+  # via the triangle inequality without affecting exact nearest-point results.
+  let nVerts = hand.flesh.vertices.len
+  var worldPos = newSeq[Vec3](nVerts)
+  var hMin = vec3(Inf.float32, Inf.float32, Inf.float32)
+  var hMax = vec3(-Inf.float32, -Inf.float32, -Inf.float32)
+  for i in 0 ..< nVerts:
+    let w = apply(mountPose, hand.flesh.vertices[i]).rawVec3
+    worldPos[i] = w
+    for c in 0..2:
+      if w[c] < hMin[c]: hMin[c] = w[c]
+      if w[c] > hMax[c]: hMax[c] = w[c]
+
+  var activeIdx: seq[int]
+  if surfacePts.len > 128:
+    let diag = length(hMax - hMin)
+    var minBoxDist = Inf.float32
+    var boxDists = newSeq[float32](surfacePts.len)
+    for j in 0 ..< surfacePts.len:
+      let p = surfacePts[j]
+      var d2 = 0'f32
+      for c in 0..2:
+        let clamped = clamp(p[c], hMin[c], hMax[c])
+        let dc = p[c] - clamped
+        d2 += dc * dc
+      let d = sqrt(d2)
+      boxDists[j] = d
+      if d < minBoxDist: minBoxDist = d
+    let cutoff = minBoxDist + diag + maxPushM + 0.02'f32
+    activeIdx = newSeqOfCap[int](surfacePts.len)
+    for j in 0 ..< surfacePts.len:
+      if boxDists[j] <= cutoff:
+        activeIdx.add j
+    if activeIdx.len == 0:
+      for j in 0 ..< surfacePts.len: activeIdx.add j
+  else:
+    activeIdx = newSeqOfCap[int](surfacePts.len)
+    for j in 0 ..< surfacePts.len: activeIdx.add j
+
+  # Spatial voxel hash (`cellSize = 0.016 m`) over `activeIdx` turns O(N_hand * N_face)
+  # (~27k x 24k = 650M checks -> 15 s/frame) into O(N_hand) (~2 ms/frame) with exact nearest results
+  # inside the 3x3x3 neighborhood (`>= 16 mm`, well beyond `clearanceM + blendBandM`).
+  const cellSize = 0.016'f32
+  const invCell = 1.0'f32 / cellSize
+  var fMin = vec3(Inf.float32, Inf.float32, Inf.float32)
+  var fMax = vec3(-Inf.float32, -Inf.float32, -Inf.float32)
+  var grid = initTable[(int32, int32, int32), seq[int]]()
+  for j in activeIdx:
+    let p = surfacePts[j]
+    for c in 0..2:
+      if p[c] < fMin[c]: fMin[c] = p[c]
+      if p[c] > fMax[c]: fMax[c] = p[c]
+    let key = (int32(floor(p[0] * invCell)), int32(floor(p[1] * invCell)), int32(floor(p[2] * invCell)))
+    grid.mgetOrPut(key, @[]).add j
+
+  proc nearestSurfaceNear(w: Vec3, pts: openArray[Vec3],
+                          gridRef: Table[(int32, int32, int32), seq[int]],
+                          boxLo, boxHi: Vec3, padM: float32): int {.inline.} =
+    # Vertices farther than `padM` from the face AABB cannot violate clearance.
+    if w[0] < boxLo[0] - padM or w[0] > boxHi[0] + padM or
+       w[1] < boxLo[1] - padM or w[1] > boxHi[1] + padM or
+       w[2] < boxLo[2] - padM or w[2] > boxHi[2] + padM:
+      return -1
+    let gx = int32(floor(w[0] * invCell))
+    let gy = int32(floor(w[1] * invCell))
+    let gz = int32(floor(w[2] * invCell))
+    var bestIdx = -1
+    var bestD2 = Inf.float32
+    for dx in -1'i32 .. 1'i32:
+      for dy in -1'i32 .. 1'i32:
+        for dz in -1'i32 .. 1'i32:
+          let bucket = gridRef.getOrDefault((gx + dx, gy + dy, gz + dz))
+          for j in bucket:
+            let diff = w - pts[j]
+            let d2 = dot(diff, diff)
+            if d2 < bestD2:
+              bestD2 = d2
+              bestIdx = j
+    if bestIdx >= 0:
+      return bestIdx
+    # Fallback to exact search over 5x5x5 cells (covers up to 32 mm radius) if vertex sits in a coarse gap.
+    for dx in -2'i32 .. 2'i32:
+      for dy in -2'i32 .. 2'i32:
+        for dz in -2'i32 .. 2'i32:
+          if abs(dx) <= 1 and abs(dy) <= 1 and abs(dz) <= 1: continue
+          let bucket = gridRef.getOrDefault((gx + dx, gy + dy, gz + dz))
+          for j in bucket:
+            let diff = w - pts[j]
+            let d2 = dot(diff, diff)
+            if d2 < bestD2:
+              bestD2 = d2
+              bestIdx = j
+    bestIdx
+
+  # Stage 1: Rigid push along pDir (up to maxPushM).
+  let floorClear = clearanceM + 1e-5'f32
+  let queryPad = max(maxPushM, clearanceM + 0.015'f32) + 0.02'f32
+  var neededPush = 0'f32
+  for i in 0 ..< nVerts:
+    let w = worldPos[i]
+    let k = nearestSurfaceNear(w, surfacePts, grid, fMin, fMax, queryPad)
+    if k < 0: continue
+    let sd = dot(w - surfacePts[k], norms[k])
+    if sd < floorClear:
+      let deficit = floorClear - sd
+      let proj = dot(pDir, norms[k])
+      if proj > 0.25'f32:
+        neededPush = max(neededPush, deficit / proj)
+      elif proj > 0.05'f32:
+        neededPush = max(neededPush, deficit)
+
+  if neededPush > 0'f32:
+    let rigidPush = min(maxPushM, neededPush)
+    if rigidPush > 0'f32:
+      let shift = pDir * rigidPush
+      mountPose = moveBy(shift[0], shift[1], shift[2]) * mountPose
+      for i in 0 ..< nVerts:
+        worldPos[i] = worldPos[i] + shift
+
+  # Stage 2: Gentle per-vertex outward projection along local surface normal
+  # (C1 cubic feathering on first pass, clean exactness passes if needed).
+  let invWorld = inverse(mountPose).value
+  const blendBandM = 0.010'f32
+  let stage2Pad = floorClear + blendBandM + 0.016'f32
+  var moved = false
+  for pass in 0 ..< 3:
+    var minSd = Inf.float32
+    var nearestIdx = newSeq[int](nVerts)
+    var sds = newSeq[float32](nVerts)
+    for i in 0 ..< nVerts:
+      let k = nearestSurfaceNear(worldPos[i], surfacePts, grid, fMin, fMax, stage2Pad)
+      if k < 0:
+        nearestIdx[i] = -1
+        sds[i] = Inf.float32
+        continue
+      let sd = dot(worldPos[i] - surfacePts[k], norms[k])
+      nearestIdx[i] = k
+      sds[i] = sd
+      if sd < minSd: minSd = sd
+
+    if minSd >= floorClear:
+      break
+
+    let penetration = max(0'f32, clearanceM - minSd)
+    let feather = if pass == 0:
+        clamp(penetration / max(blendBandM * 0.25'f32, 1e-4'f32), 0'f32, 1'f32)
+      else:
+        0'f32
+
+    var passMoved = false
+    for i in 0 ..< nVerts:
+      let k = nearestIdx[i]
+      if k < 0: continue
+      let sd = sds[i]
+      let n = norms[k]
+      var delta = 0'f32
+      if sd < floorClear:
+        delta = floorClear - sd
+      elif feather > 0'f32 and sd < floorClear + blendBandM:
+        let u = (sd - floorClear) / blendBandM
+        let c1Sd = floorClear + blendBandM * (u * u * (2.0'f32 - u))
+        delta = (c1Sd - sd) * feather
+      if delta != 0'f32:
+        let wNew = worldPos[i] + n * delta
+        worldPos[i] = wNew
+        hand.flesh.vertices[i] = apply(invWorld, localPoint(wNew[0], wNew[1], wNew[2]))
+        moved = true
+        passMoved = true
+    if not passMoved:
+      break
+
+  if moved and hand.flesh.triangles.len > 0 and hand.flesh.normals.len == hand.flesh.vertices.len:
+    var accum = newSeq[Vec3](hand.flesh.vertices.len)
+    for tri in hand.flesh.triangles:
+      let a = hand.flesh.vertices[tri[0]].rawVec3
+      let b = hand.flesh.vertices[tri[1]].rawVec3
+      let c = hand.flesh.vertices[tri[2]].rawVec3
+      let fn = cross(b - a, c - a)
+      accum[tri[0]] = accum[tri[0]] + fn
+      accum[tri[1]] = accum[tri[1]] + fn
+      accum[tri[2]] = accum[tri[2]] + fn
+    for i in 0 ..< hand.flesh.normals.len:
+      let n = accum[i]
+      if length(n) > 1e-8'f32:
+        hand.flesh.normals[i] = Normal[Local](unit(n))

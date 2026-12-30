@@ -61,3 +61,30 @@ block:
   doAssert a.rgba[left][0] > 5*b.rgba[left][0]
   doAssert b.rgba[right][0] > 5*a.rgba[right][0]
   echo "PASS moving the emitter reverses the shadow with fixed depth and labels"
+
+block:
+  # Mixed Embree opaque (mask=1) + glass/translucent (mask=2) shadow rays:
+  # 1) Glass transmits exact Fresnel factor (1 - r0^2) * refract.
+  # 2) Opaque blocker behind glass still blocks completely.
+  let glass = enamel(vec3(0.95,0.95,0.95),metal=0,roughness=0.02,refract=0.9,ior=1.5)
+  let r0 = (1.5'f32 - 1'f32) / (1.5'f32 + 1'f32)
+  let expectedTrans = 0.9'f32 * (1'f32 - r0 * r0)
+  proc shadowGlass(withOpaqueBehind: bool): Vec3 =
+    var shot = composeShot(Tick(0),worldPoint(0,0,3),worldPoint(0,0,0),degrees(0.001))
+    let lamp = enamel(vec3(0,0,0),glow=vec3(1,1,1))
+    assembly shot.art, root():
+      part "receiver",card(3),white
+      part "source",card(0.36),lamp,moveBy(1,0,1)
+      part "pane",card(0.8),glass,moveBy(0.5,0,0.5)
+    if withOpaqueBehind:
+      assembly shot.art, root():
+        part "blocker",card(0.8),black,moveBy(0.7,0,0.7)
+    let image = render(shot.art,5,5,meshLights(0),512,2,true)
+    let c = image.rgba[12]
+    [c[0],c[1],c[2]]
+  let throughGlass = shadowGlass(false)
+  let blockedBehindGlass = shadowGlass(true)
+  doAssert abs(throughGlass[0]/clear[0] - expectedTrans) < 0.02,
+    "Expected glass transmission " & $expectedTrans & ", got " & $(throughGlass[0]/clear[0])
+  doAssert blockedBehindGlass == default(Vec3), "Opaque blocker behind glass must block completely"
+  echo "PASS mixed Embree opaque+glass masked shadows (trans=", throughGlass[0]/clear[0], ")"

@@ -2,7 +2,7 @@
 ## axis proves the whole meshes disjoint, even for nonconvex shapes.
 import std/[strutils,tables]
 import ./api
-from ../../cg/modeling_mesh_clearance_nim/src/mesh_clearance_lib import ContactSurface, contactSurface, firstContact, Clearance
+from ../../cg/modeling_mesh_clearance_nim/src/mesh_clearance_lib import ContactSurface, contactSurface, firstContact, Clearance, meshClearance
 
 type ClearanceHull* = object
   points:seq[Vec3]
@@ -91,14 +91,16 @@ func gap(a,b:Box):float32 =
   for i in 0..2:
     result=max(result,max(a.lo[i]-b.hi[i],b.lo[i]-a.hi[i]))
 
-proc scanClearance*(art:Sculpture,profile:ClearanceProfile):ClearanceScan =
+proc scanClearance*(art:Sculpture,profile:ClearanceProfile,refine=false):ClearanceScan =
   ## Full mounted vertices at this instant. First reject against the whole
   ## assembly, then each leaf. Only project nearby pairs on oriented axes.
   ## Issues include unresolved pairs, even if one solid contains another.
+  ## For a close pass, refine tries the nearest surface points' axis.
+  ## Only a separating projection of both complete leaves proves a gap.
   if profile.subject.len==0:raise newException(ValueError,"Missing clearance profile")
-  var leaves:seq[tuple[id:string,box:Box,hull:ClearanceHull]]
+  var leaves:seq[tuple[id:string,box:Box,hull:ClearanceHull,index:int]]
   var envelope=empty()
-  for piece in art.pieces:
+  for i,piece in art.pieces:
     let id=string(piece.id)
     if not id.startsWith(profile.subject):continue
     let hull=piece.clearanceHull
@@ -106,7 +108,7 @@ proc scanClearance*(art:Sculpture,profile:ClearanceProfile):ClearanceScan =
     for p in hull.points:box.expand(p)
     envelope.expand(box.lo)
     envelope.expand(box.hi)
-    leaves.add (id,box,hull)
+    leaves.add (id,box,hull,i)
   result.subjects=leaves.len
   if leaves.len==0:raise newException(ValueError,"No pieces under " & profile.subject)
   result.closest.bound=Inf.float32
@@ -128,13 +130,48 @@ proc scanClearance*(art:Sculpture,profile:ClearanceProfile):ClearanceScan =
       if broad>cutoff:continue
       if other.points.len==0:other=piece.clearanceHull
       inc result.projections
-      let bound=max(broad,leaf.hull.clearanceBound(other))
+      var bound=max(broad,leaf.hull.clearanceBound(other))
+      if refine and bound<=profile.margin and piece.mesh.triangles.len>0 and
+          art.pieces[leaf.index].mesh.triangles.len>0:
+        let near=meshClearance(leaf.hull.points,art.pieces[leaf.index].mesh.triangles,
+                               other.points,piece.mesh.triangles)
+        if near.distance>1e-7:
+          var axis:Vec3
+          for i in 0..2:axis[i]=(near.pointA[i]-near.pointB[i]).float32
+          bound=max(bound,axisGap(leaf.hull,other,unit(axis)))
       let pair=ClearancePair(subject:leaf.id,obstacle:id,bound:bound)
       if bound<result.closest.bound:result.closest=pair
       if bound<=profile.margin:result.issues.add pair
   if result.obstacles==0:raise newException(ValueError,"No clearance obstacles")
   if profile.joint.len>0 and result.joined==0:
     raise newException(ValueError,"Missing joint " & profile.joint)
+
+type PackingPlan* = object
+  profiles:seq[ClearanceProfile]
+
+func packingPlan*(mounts:openArray[string],margin:float32):PackingPlan =
+  ## Declare independent storage units. A const plan rejects duplicate or
+  ## nested paths at compile time. No mating-joint exceptions in a bay.
+  if mounts.len==0:raise newException(ValueError,"Empty packing plan")
+  for path in mounts:
+    let entry=clearanceProfile(path,margin)
+    for old in result.profiles:
+      if entry.subject.startsWith(old.subject) or old.subject.startsWith(entry.subject):
+        raise newException(ValueError,"Overlapping packing units " & path & " and " & old.subject)
+    result.profiles.add entry
+
+proc requirePacking*(art:Sculpture,plan:PackingPlan):ClearancePair =
+  ## Each unit against the entire rest of the model, including unlisted
+  ## parts and fully enclosed solids. Internal fit needs finer units.
+  if plan.profiles.len==0:raise newException(ValueError,"Missing packing plan")
+  result.bound=Inf.float32
+  for entry in plan.profiles:
+    let scan=art.scanClearance(entry)
+    if scan.closest.bound<result.bound:result=scan.closest
+  if result.bound<=plan.profiles[0].margin:
+    raise newException(ValueError,"Cannot certify parked clearance for " &
+      result.subject & " against " & result.obstacle & " (bound " &
+      $result.bound & " m, required > " & $plan.profiles[0].margin & " m)")
 
 func slidePast*(carrier:Pose,axis:Vec3,inset,margin:float32,
                 stops:openArray[tuple[pose:Pose,halfSize:Vec3]]):Pose =
@@ -170,8 +207,10 @@ func apart(a,b:Box):bool =
   for k in 0..2:
     if a.hi[k]<b.lo[k] or b.hi[k]<a.lo[k]:return true
 
-proc assemblyCrossings*(model:Sculpture,group:proc(id:string):string):seq[AssemblyCrossing] =
+proc assemblyCrossings*(model:Sculpture,group:proc(id:string):string,
+                        testPair:proc(a,b:string):bool=nil):seq[AssemblyCrossing] =
   ## First touching triangle mesh pair per assembly pair. Empty names opt out.
+  ## Optional testPair receives candidate names in lexical order before narrow phase.
   ## No inference of solid containment. A common rigid transform can be omitted.
 
   var banks:OrderedTable[string,Bank]
@@ -192,6 +231,7 @@ proc assemblyCrossings*(model:Sculpture,group:proc(id:string):string):seq[Assemb
   for a,left in banks:
     for b,right in banks:
       if a>=b or apart(left.box,right.box):continue
+      if testPair!=nil and not testPair(a,b):continue
       block pair:
         for x in left.skins:
           if apart(x.box,right.box):continue

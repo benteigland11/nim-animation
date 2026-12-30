@@ -1,7 +1,7 @@
 ## Screen-space history for named pieces. Motion follows the camera and each
 ## piece's mount. Guide and colour changes limit reuse on deforming surfaces.
 import std/[math, tables]
-import ./api, ./studio
+import ./api, ./studio, ./rows
 import ../../cg/modeling_visibility_footprint_nim/src/visibility_footprint_lib
 
 type
@@ -137,13 +137,13 @@ func compatible(a,b:Vec3):bool {.inline.} =
   let bb = dot(b,b)
   ab > 0 and min(aa,bb) > 0.01'f32 and ab*ab > 0.36'f32*aa*bb
 
-proc restoreDetail(image:var Image, resolved:seq[Vec4], age:seq[uint16]) =
+proc restoreRows(image:var Image, resolved:seq[Vec4], age:seq[uint16], first,past:int) =
   ## Bilinear resampling attenuates contrast. Restore a bounded fraction
   ## of the integrated high frequencies only in the delivered copy. Never
   ## feed this correction back into the next frame or across an ID boundary.
   let w = image.width.int
   let h = image.height.int
-  for y in 0..<h:
+  for y in first..<past:
     for x in 0..<w:
       let i = y*w+x
       let original = image.rgba[i]
@@ -170,6 +170,12 @@ proc restoreDetail(image:var Image, resolved:seq[Vec4], age:seq[uint16]) =
         let bound = min(abs(centre[k]-original[k]),0.12'f32*centre[k]+0.0008'f32)
         image.rgba[i][k] = clamp(centre[k]+clamp(0.75'f32*band,-bound,bound),low[k],high[k])
 
+proc restoreDetail(image:var Image, resolved:seq[Vec4], age:seq[uint16]) =
+  # Neighbours are read from `resolved`, never from the picture being written.
+  let (im,src,years) = (addr image,unsafeAddr resolved,unsafeAddr age)
+  acrossRows(image.height.int, proc(first,past:int) {.gcsafe,raises:[ValueError].} =
+    im[].restoreRows(src[],years[],first,past))
+
 proc integrate(hist:var TemporalHistory, cur:PrevSceneState, img:var Image,
                guides:Guides, limit:int, gamma:float32, filtered:static bool) =
   let w = img.width.int
@@ -188,84 +194,95 @@ proc integrate(hist:var TemporalHistory, cur:PrevSceneState, img:var Image,
     let normals = guides.normal.len == n and hist.normal.len == n
     let albedos = guides.albedo.len == n and hist.albedo.len == n
     var next = img.rgba
-    for i,label in img.labels:
-      let x = i mod w
-      let y = i div w
-      var prior: Vec3
-      var support, speed: float32
-      var count = 1
-      if label == 0:
-        # A miss has no surface transform. Moving camera plates must stay live.
-        when filtered:
-          continue
+    # Each pixel reads the last frame and writes only itself.
+    let (pic,past0,now0,was0,made,years,pairs) = (addr img,addr hist,unsafeAddr cur,unsafeAddr guides,addr next,addr age,unsafeAddr matches)
+    acrossRows(h, proc(first,past:int) {.gcsafe,raises:[ValueError].} =
+      template img:untyped = pic[]
+      template hist:untyped = past0[]
+      template cur:untyped = now0[]
+      template guides:untyped = was0[]
+      template next:untyped = made[]
+      template age:untyped = years[]
+      template matches:untyped = pairs[]
+      for i in first*w..<past*w:
+        let label = img.labels[i]
+        let x = i mod w
+        let y = i div w
+        var prior: Vec3
+        var support, speed: float32
+        var count = 1
+        if label == 0:
+          # A miss has no surface transform. Moving camera plates must stay live.
+          when filtered:
+            continue
+          else:
+            if hist.labels[i] != 0: continue
+            for k in 0..2: prior[k] = hist.rgba[i][k]
+            support = 1
+            count = hist.historyLen[i].int
         else:
-          if hist.labels[i] != 0: continue
-          for k in 0..2: prior[k] = hist.rgba[i][k]
-          support = 1
-          count = hist.historyLen[i].int
-      else:
-        if label.int >= matches.len: continue
-        let m = matches[label]
-        let p = project(cur,hist.prevScene,m,x,y,w,h,img.depthM[i])
-        if p.depth <= 0: continue
-        let taps = visibleFootprint(w,h,hist.labels,hist.depthM,p.x,p.y,
-          m.previousLabel,p.depth,max(0.001'f32,0.012'f32*p.depth))
-        if taps.coverage < 0.35'f32: continue
-        for t in 0..<taps.count:
-          let (j,weight) = taps.taps[t]
-          if normals and not compatible(guides.normal[i],hist.normal[j]): continue
-          if albedos:
-            let change = guides.albedo[i]-hist.albedo[j]
-            if dot(change,change) > 0.04'f32: continue
-          for k in 0..2: prior[k] += weight*hist.rgba[j][k]
-          support += weight
-          count = max(count,hist.historyLen[j].int)
-        if support < 0.35'f32: continue
-        prior = prior*(1/support)
-        let dx = p.x-x.float32
-        let dy = p.y-y.float32
-        speed = sqrt(dx*dx+dy*dy)
+          if label.int >= matches.len: continue
+          let m = matches[label]
+          let p = project(cur,hist.prevScene,m,x,y,w,h,img.depthM[i])
+          if p.depth <= 0: continue
+          let taps = visibleFootprint(w,h,hist.labels,hist.depthM,p.x,p.y,
+            m.previousLabel,p.depth,max(0.001'f32,0.012'f32*p.depth))
+          if taps.coverage < 0.35'f32: continue
+          for t in 0..<taps.count:
+            let (j,weight) = taps.taps[t]
+            if normals and not compatible(guides.normal[i],hist.normal[j]): continue
+            if albedos:
+              let change = guides.albedo[i]-hist.albedo[j]
+              if dot(change,change) > 0.04'f32: continue
+            for k in 0..2: prior[k] += weight*hist.rgba[j][k]
+            support += weight
+            count = max(count,hist.historyLen[j].int)
+          if support < 0.35'f32: continue
+          prior = prior*(1/support)
+          let dx = p.x-x.float32
+          let dy = p.y-y.float32
+          speed = sqrt(dx*dx+dy*dy)
 
-      # Restrict history to the current 3x3 neighbourhood, before film or grain.
-      var sum, squares: Vec3
-      for dy in -1..1:
-        let row = clamp(y+dy,0,h-1)*w
-        for dx in -1..1:
-          let c = img.rgba[row+clamp(x+dx,0,w-1)]
-          for k in 0..2:
-            sum[k] += c[k]
-            squares[k] += c[k]*c[k]
-      let current = img.rgba[i]
-      let samples = min(limit,count+1)
-      var trust = min(1'f32,support)*(1-1/samples.float32)
-      when filtered:
-        # A blinking lid, glint or swaying tip can move relative to its mount.
-        # Reject strong changes rather than dragging them along with the pose.
-        var delta, scale: float32
-        for k in 0..2:
-          delta += abs(prior[k]-current[k])
-          scale += prior[k]+current[k]
-        let contrast = delta/(scale+0.035'f32)
-        trust *= clamp((0.45'f32-contrast)*3.5'f32,0'f32,1'f32)
-        trust /= 1+speed*0.055'f32
-      else:
-        trust *= 1-min(0.5'f32,speed*0.03'f32)
-      if trust <= 0: continue
-      for k in 0..2:
-        let mean = sum[k]/9
-        let radius = gamma*sqrt(max(0'f32,squares[k]/9-mean*mean))
+        # Restrict history to the current 3x3 neighbourhood, before film or grain.
+        var sum, squares: Vec3
+        for dy in -1..1:
+          let row = clamp(y+dy,0,h-1)*w
+          for dx in -1..1:
+            let c = img.rgba[row+clamp(x+dx,0,w-1)]
+            for k in 0..2:
+              sum[k] += c[k]
+              squares[k] += c[k]*c[k]
+        let current = img.rgba[i]
+        let samples = min(limit,count+1)
+        var trust = min(1'f32,support)*(1-1/samples.float32)
         when filtered:
-          # A one-pixel strand can itself sit at the variance bound. Allow
-          # small changes on both sides of its value to avoid darkening it
-          # with a one-sided clamp as the sampling noise alternates.
-          let reach = radius/3
-          let target = clamp(prior[k],min(current[k]-reach,mean-radius),
-                                      max(current[k]+reach,mean+radius))
-          next[i][k] = current[k]+trust*(target-current[k])
+          # A blinking lid, glint or swaying tip can move relative to its mount.
+          # Reject strong changes rather than dragging them along with the pose.
+          var delta, scale: float32
+          for k in 0..2:
+            delta += abs(prior[k]-current[k])
+            scale += prior[k]+current[k]
+          let contrast = delta/(scale+0.035'f32)
+          trust *= clamp((0.45'f32-contrast)*3.5'f32,0'f32,1'f32)
+          trust /= 1+speed*0.055'f32
         else:
-          let clamped = clamp(prior[k],max(0'f32,mean-radius),mean+radius)
-          next[i][k] = current[k]+trust*(clamped-current[k])
-      age[i] = samples.uint16
+          trust *= 1-min(0.5'f32,speed*0.03'f32)
+        if trust <= 0: continue
+        for k in 0..2:
+          let mean = sum[k]/9
+          let radius = gamma*sqrt(max(0'f32,squares[k]/9-mean*mean))
+          when filtered:
+            # A one-pixel strand can itself sit at the variance bound. Allow
+            # small changes on both sides of its value to avoid darkening it
+            # with a one-sided clamp as the sampling noise alternates.
+            let reach = radius/3
+            let target = clamp(prior[k],min(current[k]-reach,mean-radius),
+                                        max(current[k]+reach,mean+radius))
+            next[i][k] = current[k]+trust*(target-current[k])
+          else:
+            let clamped = clamp(prior[k],max(0'f32,mean-radius),mean+radius)
+            next[i][k] = current[k]+trust*(clamped-current[k])
+        age[i] = samples.uint16)
     hist.rgba = move(next)
     when filtered: restoreDetail(img,hist.rgba,age)
     else: img.rgba = hist.rgba

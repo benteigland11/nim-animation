@@ -1,6 +1,6 @@
 ## GLSL 430 compute shader lowering for Ticket G5-KERN (src/fields/glsl.nim).
 ## Emits the exact SPEC §8.2 three-buffer std430 contract (bindings 0, 1, 2)
-## directly compatible with src/device/api.nim `ports.Dispatch`.
+## GLSL text lowering is kept. The old OpenGL dispatch in src/device was removed.
 ## Supports:
 ## - Forward-mode AD (`lowerField`, `lowerFieldWithBudget`)
 ## - Value-only (`lowerFieldValueOnly`)

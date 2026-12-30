@@ -75,10 +75,13 @@ func mathIssue*(
 # ---------------------------------------------------------------------------
 
 func isFinite*(x: float32): bool {.inline.} =
-  classify(x) notin {fcNan, fcInf, fcNegInf}
+  # Straight from the bits: every vertex of every frame is asked this.
+  when nimvm: classify(x) notin {fcNan, fcInf, fcNegInf}
+  else: (cast[uint32](x) and 0x7f800000'u32) != 0x7f800000'u32
 
 func isFinite*(x: float64): bool {.inline.} =
-  classify(x) notin {fcNan, fcInf, fcNegInf}
+  when nimvm: classify(x) notin {fcNan, fcInf, fcNegInf}
+  else: (cast[uint64](x) and 0x7ff0000000000000'u64) != 0x7ff0000000000000'u64
 
 func isFinite*(v: Vec3): bool {.inline.} =
   isFinite(v[0]) and isFinite(v[1]) and isFinite(v[2])

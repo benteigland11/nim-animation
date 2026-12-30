@@ -15,6 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 GUIDE = ROOT / "docs/SCULPT.md"
+EXAMPLES_GUIDE = ROOT / "docs/EXAMPLES.md"
+PIPELINES_GUIDE = ROOT / "docs/PIPELINES.md"
 # Optional project catalog, kept with private film sets.
 FILM_GUIDE = ROOT / "world/CATALOG.md"
 sys.dont_write_bytecode = True
@@ -24,11 +26,14 @@ from bm25_rank import Bm25Index, DEFAULT_STOPWORDS
 # Public symbols in an include belong to the enclosing module.
 INCLUDES = {"strideposture": "procession", "dynamicwalk": "recovery", "departure": "procession", "humanwall": "tailoring", "legcloth": "procession", "bodysurface": "procession", "gpu_finish": "gpu_trace", "gpu_refit": "gpu_trace", "gpu_ray": "gpu_trace", "dual_surface": "surface", "diction": "speech", "hairlocks": "coiffure", "hairdrape": "casting", "checkpoint_io": "dynamics", "transport": "studio", "spectral_transport": "studio"}
 LINK = re.compile(r"\[([^\]]+)\]\(\.\./([\w/]+\.nim)\)")
+EXAMPLE_LINK = re.compile(r"\[([^\]]+)\]\(\.\./([\w./-]+\.(?:nim|md))\)")
+EXAMPLE_STYLES = ("composeScene", "story", "actionScore", "stageCast", "envControl", "direct", "audio-rig")
 # Direct top-level exports and named public material declarations. Other
 # generated names and re-exports are outside this lexical index. 'check --nim' verifies the imports.
-# Inside a type/const block a bare name followed by *(...) is multiplication.
+# Inside a type/const block a bare name followed by *(...) is multiplication,
+# and *= without whitespace is Nim's multiply-assign operator (not an export).
 EXPORT = re.compile(r"^(?:(?:proc|func|template|macro|iterator|type|let|const|var) |  (?!\w+\*\s*\())"
-                    r"([A-Za-z]\w*)\*(?=\s*(?:\(|\[|=|\{))")
+                    r"([A-Za-z]\w*)\*(?=\s+=|\s*[\(\[\{])")
 
 
 PUBLIC_MATERIAL = re.compile(r"^(?:material|craftMaterial) pub ([A-Za-z]\w*):")
@@ -42,6 +47,8 @@ DOMAIN_STEMS = {
     "compose": {
         "compose", "scene_stage", "director", "actionscore", "effects",
         "filmmaking", "screenplay", "feature", "motion", "api",
+        "studio_pipeline", "scene_cli", "cue_sheet",
+        "named_directives_lib", "cue_declarations_lib",
     },
     "cast": {
         "stagecast", "staging", "actorplan", "acting", "anatomy", "anatomyview",
@@ -56,45 +63,52 @@ DOMAIN_STEMS = {
         "rounddance", "skeletaldynamics", "skinfinish", "skirts", "snatch",
         "speech", "speechmotion", "stageroute", "strand_pose", "stride",
         "strideposture", "subtext", "tailoring", "upperarm", "wardroberack",
+        "mocap", "vehicle_frame",
     },
     "set": {
         "room_dsl", "environment", "architecture", "interior", "storefront",
         "cafecraft", "terrain", "alpine", "basin_world", "outskirts_sets",
         "downtown_sets", "coords", "props", "ship_and_space", "earth_atlas",
         "water", "swell", "wicker", "bouquet", "gpu_interior", "flight",
+        "buildings", "roadwreck", "finishbatch",
     },
     "geometry": {
         "surface_network", "mech_kit", "spatial_grammar", "class_a_surface",
-        "auto_body", "forms", "implicit", "subdiv", "asset_craft", "carving",
+        "auto_body", "forms", "implicit", "subdiv", "asset_craft", "prop_assembly", "carving",
         "craft", "ornament_ops", "precision_craft", "letterpress", "bridge",
         "vehicle_shell", "folding", "tambour", "gearwork", "yarn", "fleece",
         "textile", "prop_affordance", "palette", "craft_materials", "materials",
-        "surface", "dual_surface", "industrial",
+        "surface", "dual_surface", "industrial", "coachline", "finishbatch",
     },
     "physics": {
         "rigid", "grounded_rig", "morph_plan", "landinggear", "dynamics",
         "rolling", "sliding", "socketrail", "loadbank", "sandbed", "surge",
         "breakup", "sheetguide", "checkpoint_io", "fracture_vfx",
         "prop_affordance", "spatial_grammar", "flight",
+        "sparks", "jank", "mocap", "roadwreck", "passwake", "vehicle_frame",
+        "momentum_choreo", "airflow",
     },
     "vfx": {
         "fracture_vfx", "sandwake", "volumes", "atmosphere", "caustics",
         "entropy", "optical_print", "effects", "lighting", "living", "studio",
         "transport", "denoise", "gpu_trace", "hit_program", "render_device",
         "finalrender", "temporal",
+        "sparks", "passwake", "aov_comp", "cue_sheet", "airflow",
     },
     "camera": {
         "camerawork", "cinema", "director", "effects", "actionscore",
         "finalrender", "optical_print", "motion", "trace", "meter", "filmmaking",
+        "fightcam", "aov_comp",
     },
     "sound": {
-        "foley", "motorscore", "speech", "prosody", "phonation",
-        "fracture_vfx", "compose", "scene_stage",
+        "foley", "robotfoley", "motorscore", "speech", "prosody", "phonation",
+        "fracture_vfx", "compose", "scene_stage", "cue_sheet",
     },
     "verify": {
         "contacts", "clearance", "preflight", "meter", "trace", "render_device",
         "compose", "surface_network", "grounded_rig", "morph_plan",
         "prop_affordance", "spatial_grammar", "palette",
+        "fightcam", "studio_pipeline", "momentum_choreo", "scene_cli",
     },
 }
 
@@ -120,8 +134,10 @@ BRIEF_SECTIONS = {
         "  Looks:          (none = daylight), lookDaylight(), lookGoldenHourSalon(wsLeft), lookIndustrialYard(), lookNightPort(),",
         "                  lookDesertDusk(), lookOvercastStudio()",
         "  Scene Macro:    composeScene(\"name\"): look ... / set: / hero: / actors: / fx: / cameras:",
-        "  Escape Hatches: overrideFinish prefix, finish | layer: (ex, ctx) | raw: (scene, stage)",
-        "  Render:         scene.renderFrame(f, take(w, s, workers, height = h).cinematic, prefix, exportPng = true)",
+        "  Escape Hatches: overrideFinish prefix, finish | layer: (ex, ctx) | raw: (scene, stage)   # small hooks only",
+        "  Scene CLI/Cues: import sculpt/scene_cli -> runSceneCli(sc, ...) | import sculpt/cue_sheet -> CueSheet",
+        "  Grow Language:  Keep shots thin (~50-150 LOC); lift repeating patterns into Nim macros/templates (.agents/skills/grow-the-language/SKILL.md)",
+        "  Render:         build with -d:sculptDevelopment -d:animWithGl, then <scene> --render  # Sculpt GPU path tracer; add --cpu for the CPU",
     ],
     "cast": [
         "## Cast (One-Line Actors & Blocking inside composeScene)",
@@ -212,9 +228,11 @@ BRIEF_SECTIONS = {
         "  5-Pass Order: 1) Silhouette & Fit -> 2) Dressed Clearance -> 3) Secondary Motion -> 4) Physical Light Sweep & Metering -> 5) Final Render",
         "  1. Scaffold:   ./sculpt new scene.nim --template interior|character|transformer|destruction|outdoor",
         "  2. Audit:      ./sculpt inspect scene.nim [--frames 0,24] [--audio mix.wav] [--json]  (dressed assemblyCrossings, maxExtent < 1.0, auditScene)",
-        "  3. Scout:      ./sculpt scout scene.nim [--frames 0,24] [--width 608] [--spp 2] [--light-sweep] [--meter]  (2-spp OIDN + metrics.py -> meter.json + sheet.png)",
+        "  3. Scout:      ./sculpt scout scene.nim [--frames 0,24,48] [--width 608] [--spp 2] [--light-sweep] [--playblast] [--arcs] [--meter]  (2-spp OIDN + metrics.py -> meter.json + sheet.png)",
         "  4. Diff/Sheet: ./sculpt sheet --compare before.png after.png --out diff.png   |   ./sculpt sheet frames/ --out sheet.png --audit audit.json",
-        "  5. Audio/Test: ./sculpt audio-check mix.wav [--json]   |   ./sculpt test <topic_or_file>   |   ./sculpt find <query>",
+        "  5. Studio:     ./sculpt turntable asset.nim [--rigs overcast,rake,night] [--meter]  |  ./sculpt comp aov_dir/ --out graded.png  |  ./sculpt dailies --wipe v1.mp4 v2.mp4 --out wipe.mp4",
+        "  6. Deliver:    ./sculpt deliver frames/ --out master.mp4 [--audio mix.wav] [--mobile mobile.mp4] [--check-motion] [--json]",
+        "  7. Audio/Test: ./sculpt audio-check mix.wav [--json]   |   ./sculpt test <topic_or_file>   |   ./sculpt find <query>   |   ./sculpt examples",
     ],
 }
 
@@ -318,7 +336,13 @@ class Topic:
     @property
     def module(self):
         stem = Path(self.source).stem
-        return "world/api" if self.source.startswith("world/") else "sculpt/" + INCLUDES.get(stem, stem)
+        if self.source.startswith("world/"):
+            return "world/api"
+        if self.source.startswith("src/sculpt/"):
+            return "sculpt/" + INCLUDES.get(stem, stem)
+        if self.source.startswith("src/"):
+            return self.source.removeprefix("src/").removesuffix(".nim")
+        return self.source.removesuffix(".nim")
 
     @property
     def domains(self):
@@ -488,6 +512,137 @@ def find(topics, query, limit):
     return (exact + [t for t in ranked if t not in exact])[:limit]
 
 
+@dataclass
+class ExampleEntry:
+    slug: str
+    path: str
+    domains: tuple[str, ...]
+    summary: str
+    guide: str | None
+    style: str
+
+    def to_dict(self):
+        return {
+            "example": self.slug,
+            "path": self.path,
+            "domains": list(self.domains),
+            "summary": self.summary,
+            "guide": self.guide,
+            "style": self.style,
+        }
+
+
+def example_link(cell, expected_ext=None):
+    match = EXAMPLE_LINK.fullmatch(cell)
+    if not match:
+        raise ValueError(f"expected a repository relative link, got {cell!r}")
+    label, path = match.groups()
+    if expected_ext and not path.endswith(expected_ext):
+        raise ValueError(f"expected {expected_ext} link, got {path!r}")
+    target = (ROOT / path).resolve()
+    if not target.is_file() or not target.is_relative_to(ROOT):
+        raise ValueError(f"missing or external file {path}")
+    return label, path
+
+
+def examples_catalog(strict=True):
+    entries = {}
+    errors = []
+    if not EXAMPLES_GUIDE.is_file():
+        if strict:
+            raise ValueError(f"Missing examples catalog: {EXAMPLES_GUIDE.relative_to(ROOT)}")
+        return entries
+    valid_domains = set(DOMAINS)
+    valid_styles = set(EXAMPLE_STYLES)
+    rel_guide = EXAMPLES_GUIDE.relative_to(ROOT)
+    for number, line in enumerate(EXAMPLES_GUIDE.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.startswith("|") or line.startswith(("| Example ", "|---")):
+            continue
+        try:
+            parts = [c.strip() for c in line.strip("|").split("|")]
+            if len(parts) != 5:
+                raise ValueError(f"expected 5 columns, got {len(parts)}")
+            ex_cell, dom_cell, summary, guide_cell, style = parts
+            slug, path = example_link(ex_cell, expected_ext=".nim")
+            if not re.fullmatch(r"[a-z][a-z0-9-]*", slug) or slug in entries:
+                raise ValueError(f"invalid or duplicate example slug {slug!r}")
+            if not path.startswith("examples/"):
+                raise ValueError(f"example path must live under examples/, got {path!r}")
+            domains = tuple(d.strip() for d in dom_cell.split(",") if d.strip())
+            if not domains or any(d not in valid_domains for d in domains):
+                raise ValueError(f"invalid domains {dom_cell!r} for {slug}")
+            if not summary:
+                raise ValueError(f"empty summary for {slug}")
+            guide = None if guide_cell == "—" else example_link(guide_cell, expected_ext=".md")[1]
+            if style not in valid_styles:
+                raise ValueError(f"invalid style {style!r} for {slug} (expected one of {', '.join(EXAMPLE_STYLES)})")
+            entries[slug] = ExampleEntry(slug, path, domains, summary, guide, style)
+        except ValueError as error:
+            errors.append(f"{rel_guide}:{number}: {error}")
+    if errors:
+        if strict:
+            raise ValueError("\n".join(errors))
+        print("\n".join(errors), file=sys.stderr)
+    if strict and not entries:
+        raise ValueError(f"No examples in {rel_guide}")
+    return entries
+
+
+def find_examples(entries, query, limit=3):
+    items = list(entries.values()) if isinstance(entries, dict) else list(entries)
+    if not items or limit < 1:
+        return []
+    key = normalize(query)
+    exact = [e for e in items if normalize(e.slug) == key]
+    index = Bm25Index(
+        {"slug": 5, "summary": 3, "domains": 2, "style": 1.5, "path": 1.0},
+        stopwords=(DEFAULT_STOPWORDS - {"new"}) | {"how", "make", "animate", "add", "build"},
+    )
+    by_slug = {}
+    for e in items:
+        by_slug[e.slug] = e
+        path_words = " ".join(Path(e.path).with_suffix("").parts[1:])
+        index.add(e.slug, {
+            "slug": e.slug.replace("-", " "),
+            "summary": e.summary,
+            "domains": " ".join(e.domains),
+            "style": e.style,
+            "path": path_words.replace("_", " "),
+        })
+    ranked = [by_slug[h.doc_id] for h in index.search(query, limit=limit)]
+    return (exact + [e for e in ranked if e not in exact])[:limit]
+
+
+def display_example(entry):
+    doms = ", ".join(entry.domains)
+    guide = f"   ·   guide: {entry.guide}" if entry.guide else ""
+    print(f"{entry.slug}   [{entry.style}]   ({doms})")
+    print(f"  {entry.path}{guide}")
+    print(f"  {entry.summary}")
+
+
+def cmd_examples(words, domain=None, limit=None, as_json=False):
+    entries = examples_catalog(strict=False)
+    if domain:
+        entries = {k: v for k, v in entries.items() if domain in v.domains}
+    query = " ".join(words).strip() if words else ""
+    if query:
+        lim = limit if limit is not None else 5
+        matches = find_examples(entries, query, limit=lim)
+    else:
+        matches = list(entries.values())
+        if limit is not None:
+            matches = matches[:limit]
+    if as_json:
+        print(json.dumps([e.to_dict() for e in matches], ensure_ascii=False))
+    elif not matches:
+        print("No matching examples. Run ./sculpt examples to browse all.", file=sys.stderr)
+    else:
+        for e in matches:
+            display_example(e)
+    return 0 if matches else 1
+
+
 def check(topics, nim):
     for name, exports in production_api().items():
         if name not in topics or not topics[name].test:
@@ -521,9 +676,13 @@ def check(topics, nim):
             subprocess.run(["nim", "check", "--path:src", "--path:.", "--hints:off",
                             f"--nimcache:{tmp}/cache",
                             "--warning:UnusedImport:off", str(path)], cwd=ROOT, check=True)
+    ex_note = ""
+    if EXAMPLES_GUIDE.is_file():
+        examples = examples_catalog(strict=True)
+        ex_note = f" {len(examples)} reference examples."
     print(f"{len(topics)} topics, {len(files)} source files, "
           f"{sum(len(declarations(f)) for f in files)} named exports. "
-          f"{sum(t.test is not None for t in topics.values())} topics link to tests.")
+          f"{sum(t.test is not None for t in topics.values())} topics link to tests.{ex_note}")
     if nim:
         print("Nim verified the indexed names through their recommended imports.")
 
@@ -576,9 +735,24 @@ def test(topic):
     run_nim_test(topic.name, topic.test, flags=flags, check_oidn=topic.name in ("denoise", "cinematic"))
 
 
+def cmd_pipelines():
+    if not PIPELINES_GUIDE.is_file():
+        raise FileNotFoundError(f"Missing studio pipelines menu: {PIPELINES_GUIDE}")
+    text = PIPELINES_GUIDE.read_text(encoding="utf-8")
+    try:
+        sys.stdout.write(text)
+        if text and not text.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        return 0
+    return 0
+
+
 def cmd_brief(domain="all"):
     if domain == "all":
         print("# Sculpt Quick Brief (6-Principle Craft Philosophy & 5-Pass Discipline)")
+        print("  Pipelines: ./sculpt pipelines (docs/PIPELINES.md) — pick the workflow for your shot")
         print("  1. One Mathematical Contract (surfaceNetwork + trimmedOpeningPatch + onSurface)  2. Craft Foundry First (emitCasework/layeredStack/hydraulicRam)")
         print("  3. Sub-Second Scout Loop (./sculpt scout 2spp@608px, 5-pass order)              4. Audit Dressed World (inspect + lookdev/metrics.py + audio-check)")
         print("  5. Physical Sky & Light Sweeps (lateAfternoonCloudSky + fmAgX + --light-sweep)  6. Never Accept Visible Defects (./sculpt sheet --compare before after)")
@@ -590,75 +764,6 @@ def cmd_brief(domain="all"):
     for line in BRIEF_SECTIONS[domain]:
         print(line)
     return 0
-
-
-def _inspect_cli_snippet(scene_name, duration_sec):
-    return f"""proc parseStrFlag(flag, defaultVal: string): string =
-  result = defaultVal
-  var i = 1
-  while i <= paramCount():
-    let arg = paramStr(i)
-    if arg.startsWith(flag & "="):
-      return arg[(flag.len + 1) .. ^1]
-    elif arg == flag and i < paramCount():
-      return paramStr(i + 1)
-    inc i
-
-proc parseIntFlag(flag: string, defaultVal: int): int =
-  let raw = parseStrFlag(flag, "")
-  if raw.len > 0: parseInt(raw.strip()) else: defaultVal
-
-proc parseInspectFrames(): seq[int] =
-  let raw = parseStrFlag("--frames", "0,24")
-  for tok in raw.split(','):
-    let s = tok.strip()
-    if s.len > 0:
-      result.add parseInt(s)
-  if result.len == 0:
-    result = @[0, 24]
-
-proc hasFlag(flag: string): bool =
-  for i in 1 .. paramCount():
-    if paramStr(i) == flag:
-      return true
-  false
-
-proc runInspect(scene: ComposedScene, frames: seq[int]) =
-  let report = auditScene(scene, sampleFrames = frames)
-  let audio = scene.compileAudio(secs({duration_sec}))
-  let astats = audio.audioSummary()
-  var payload = report.toJson()
-  payload["audioImpacts"] = %astats.impacts
-  payload["audioControls"] = %astats.controlTracks
-  echo payload.pretty()
-  if not report.ok:
-    quit(1)
-
-proc runScout(scene: ComposedScene, defaultOutDir: string, lightSweep: bool) =
-  let frames = parseInspectFrames()
-  let outDir = parseStrFlag("--out", defaultOutDir)
-  let width = parseIntFlag("--width", 608)
-  let height = parseIntFlag("--height", max(64, (width * 9 + 8) div 16))
-  let spp = parseIntFlag("--spp", 2)
-  let writeLin = hasFlag("--linear")
-  let sr =
-    if lightSweep:
-      scoutLightSweep(scene, frames[0], outDir, width = width, height = height,
-                      samples = spp, writeLinear = writeLin)
-    else:
-      scoutScene(scene, frames, outDir, width = width, height = height,
-                 samples = spp, writeLinear = writeLin)
-  let payload = %*{{
-    "mode": (if lightSweep: "light-sweep" else: "scout"),
-    "outDir": outDir,
-    "frames": sr.frames,
-    "linearFiles": sr.linearFiles,
-    "auditJsonPath": sr.auditJsonPath,
-    "elapsedMs": sr.elapsedMs,
-    "msPerFrame": sr.msPerFrame,
-  }}
-  echo payload.pretty()
-"""
 
 
 def story_template(scene_name):
@@ -693,8 +798,7 @@ def render_scene_template(template_name, scene_name):
 
     if template_name == "interior":
         return f"""## {scene_name} — Architectural Interior Scene (`sculpt/compose`)
-import std/[json, os, strutils]
-import sculpt/[compose, preflight]
+import sculpt/[compose, scene_cli]
 
 architecturalRoom {safe_ident}Room:
   size = (6.8, 8.0, 4.2)
@@ -734,22 +838,14 @@ proc buildScene*(): ComposedScene =
         topFinish = warmOak(), woodFinish = warmOak(grain = 1), brassFinish = agedBrass()
       )
 
-{_inspect_cli_snippet(scene_name, 4.0)}
 when isMainModule:
-  let scene = buildScene()
-  if hasFlag("--inspect"):
-    runInspect(scene, parseInspectFrames())
-  elif hasFlag("--scout") or hasFlag("--light-sweep"):
-    runScout(scene, "build/{scene_name}_scout", hasFlag("--light-sweep"))
-  else:
-    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
-    discard scene.renderStills("build/{scene_name}", [0, 48], cfg)
+  var scene = buildScene()
+  runSceneCli(scene, defaultFrames = [0, 48], defaultOutDir = "build/{scene_name}", audioDurationSec = 4.0'f32)
 """
 
     if template_name == "character":
         return f"""## {scene_name} — Character Blocking & Prop Interaction Scene (`sculpt/compose`)
-import std/[json, os, strutils]
-import sculpt/[compose, preflight]
+import sculpt/[compose, scene_cli]
 
 architecturalRoom {safe_ident}Cafe:
   size = (5.8, 6.2, 3.6)
@@ -791,22 +887,14 @@ proc buildScene*(): ComposedScene =
         topFinish = warmOak(), woodFinish = warmOak(grain = 1), brassFinish = agedBrass()
       )
 
-{_inspect_cli_snippet(scene_name, 4.5)}
 when isMainModule:
-  let scene = buildScene()
-  if hasFlag("--inspect"):
-    runInspect(scene, parseInspectFrames())
-  elif hasFlag("--scout") or hasFlag("--light-sweep"):
-    runScout(scene, "build/{scene_name}_scout", hasFlag("--light-sweep"))
-  else:
-    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
-    discard scene.renderStills("build/{scene_name}", [0, 48], cfg)
+  var scene = buildScene()
+  runSceneCli(scene, defaultFrames = [0, 48], defaultOutDir = "build/{scene_name}", audioDurationSec = 4.5'f32)
 """
 
     if template_name == "transformer":
         return f"""## {scene_name} — Grounded Transforming Mechanism Scene (`sculpt/compose`)
-import std/[json, os, strutils]
-import sculpt/[compose, preflight]
+import sculpt/[compose, scene_cli]
 
 const {safe_ident}Duration = secs(2.5)
 
@@ -868,24 +956,17 @@ proc buildScene*(rigTake: RigidTake): ComposedScene =
       cut "approach", at = secs(0.0), eye = (2.6, 1.25, 3.2), aim = (0.0, 0.72, 0.0), mm = 32, fstop = 5.6
       cut "standing", at = secs(1.5), eye = (2.2, 1.40, 2.8), aim = (0.0, 0.85, 0.0), mm = 35, fstop = 5.6
 
-{_inspect_cli_snippet(scene_name, 2.5)}
 when isMainModule:
   let outDir = "build/{scene_name}"
   let rigTake = bakeRig({safe_ident}Rig, outDir, "{scene_name}")
-  let scene = buildScene(rigTake)
-  if hasFlag("--inspect"):
-    runInspect(scene, parseInspectFrames())
-  elif hasFlag("--scout") or hasFlag("--light-sweep"):
-    runScout(scene, outDir & "_scout", hasFlag("--light-sweep"))
-  else:
-    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
-    discard scene.renderStills(outDir, [0, 36], cfg)
+  var scene = buildScene(rigTake)
+  runSceneCli(scene, defaultFrames = [0, 36], defaultOutDir = outDir, audioDurationSec = 2.5'f32)
 """
 
     if template_name == "destruction":
         return f"""## {scene_name} — Physics Destruction & Fracture VFX Scene (`sculpt/compose`)
-import std/[json, os, strutils]
-import sculpt/[compose, preflight]
+import std/os
+import sculpt/[compose, scene_cli]
 
 proc buildBreachRig*(): tuple[recipe: Recipe, shards: seq[ShardBody]] =
   var r = rigidScene(secs(2.5), hz = 240)
@@ -916,26 +997,20 @@ proc buildScene*(shards: seq[ShardBody], breachTake: RigidTake): ComposedScene =
     cameras:
       cut "impact", at = secs(0.0), eye = (2.4, 1.4, 3.8), aim = (0.0, 1.1, 0.0), mm = 32, fstop = 4.0
 
-{_inspect_cli_snippet(scene_name, 2.5)}
 when isMainModule:
   let outDir = "build/{scene_name}"
   let (breachRig, shards) = buildBreachRig()
   let breachTake = bakeRig(breachRig, outDir, "{scene_name}")
-  let scene = buildScene(shards, breachTake)
-  if hasFlag("--inspect"):
-    runInspect(scene, parseInspectFrames())
-  elif hasFlag("--scout") or hasFlag("--light-sweep"):
-    runScout(scene, outDir & "_scout", hasFlag("--light-sweep"))
-  else:
+  var scene = buildScene(shards, breachTake)
+  let cli = parseSceneCliArgs()
+  if cli.mode == scmRender:
     discard renderFractureFoleyWav(breachTake, outDir / "{scene_name}_foley.wav")
-    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
-    discard scene.renderStills(outDir, [0, 24], cfg)
+  runSceneCli(scene, defaultFrames = [0, 24], defaultOutDir = outDir, cliArgs = cli, audioDurationSec = 2.5'f32)
 """
 
     if template_name == "outdoor":
         return f"""## {scene_name} — Outdoor WorldEnvironment Terrain & Actor Scene (`sculpt/compose`)
-import std/[json, os, strutils]
-import sculpt/[compose, preflight]
+import sculpt/[compose, scene_cli]
 
 func {safe_ident}Height(x, z: float32): float32 =
   ## Gentle ground near the path that climbs into hills around it.
@@ -1022,16 +1097,9 @@ proc buildScene*(): ComposedScene =
       cut "establish", at = secs(0.0), eye = (-1.9, 1.5, 3.9), aim = (0.7, 1.15, -0.5), mm = 30, fstop = 5.6
       cut "follow",    at = secs(1.5), eye = (3.7, 1.6, 2.2), aim = (1.1, 1.25, -0.5), mm = 35, fstop = 4.0
 
-{_inspect_cli_snippet(scene_name, 3.5)}
 when isMainModule:
-  let scene = buildScene()
-  if hasFlag("--inspect"):
-    runInspect(scene, parseInspectFrames())
-  elif hasFlag("--scout") or hasFlag("--light-sweep"):
-    runScout(scene, "build/{scene_name}_scout", hasFlag("--light-sweep"))
-  else:
-    let cfg = take(width = 720, samples = 16, workers = 8, height = 440).cinematic
-    discard scene.renderStills("build/{scene_name}", [0, 36], cfg)
+  var scene = buildScene()
+  runSceneCli(scene, defaultFrames = [0, 36], defaultOutDir = "build/{scene_name}", audioDurationSec = 3.5'f32)
 """
 
     raise ValueError(f"Unknown template: {template_name}")
@@ -1049,6 +1117,12 @@ def cmd_new(dest_str, template_name="interior", force=False):
     dest.write_text(content, encoding="utf-8")
     print(f"Created {template_name} scene scaffold: {dest}")
     print(f"Next: ./sculpt {'story' if template_name == 'story' else 'inspect'} {dest}")
+    if template_name != "story":
+        binary = dest.with_suffix("")
+        print("Build (Sculpt GPU path tracer):")
+        print(f"  nim c -d:release --threads:on -d:sculptDevelopment -d:animWithGl --path:src --path:. -o:{binary} {dest}")
+        print("Render (GPU by default; add --cpu to render on the CPU):")
+        print(f"  {binary} --render")
     return 0
 
 
@@ -1144,7 +1218,7 @@ def cmd_inspect(scene_str, frames="0,24", audio_path=None, as_json=False):
         report["compileStderr"] = (check_proc.stderr or check_proc.stdout).strip()
 
     source_text = scene_path.read_text(encoding="utf-8")
-    supports_inspect = ("--inspect" in source_text) or ("auditScene" in source_text)
+    supports_inspect = ("--inspect" in source_text) or ("auditScene" in source_text) or ("runSceneCli" in source_text)
 
     if compile_ok and supports_inspect:
         with quota_safe_tempdir(prefix="sculpt-inspect-") as tmp:
@@ -1253,8 +1327,8 @@ def _natural_sort_key(path):
 def _run_lookdev_meter(png_paths, out_dir, scene_name, mode):
     metrics_py = None
     for cand in (
-        ROOT / ".cartograph/departments/lookdev/metrics.py",
         ROOT / "departments/lookdev/metrics.py",
+        ROOT / ".cartograph/departments/lookdev/metrics.py",
     ):
         if cand.is_file():
             metrics_py = cand
@@ -1313,7 +1387,7 @@ def _run_lookdev_meter(png_paths, out_dir, scene_name, mode):
 
 
 def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
-              meter=False, out_dir_str=None, as_json=False):
+              playblast=False, arcs=False, meter=False, out_dir_str=None, as_json=False):
     scene_path = Path(scene_str)
     if not scene_path.is_file():
         alt = ROOT / scene_str
@@ -1323,13 +1397,13 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
             raise FileNotFoundError(f"Scene file not found: {scene_str}")
     scene_path = scene_path.resolve()
 
-    mode = "light-sweep" if light_sweep else "scout"
+    mode = "playblast" if playblast else ("light-sweep" if light_sweep else "scout")
     if out_dir_str:
         out_dir = Path(out_dir_str)
         if not out_dir.is_absolute():
             out_dir = (Path.cwd() / out_dir).resolve()
     else:
-        suffix = "_light_sweep" if light_sweep else "_scout"
+        suffix = "_playblast" if playblast else ("_light_sweep" if light_sweep else "_scout")
         out_dir = (ROOT / "build" / f"{scene_path.stem}{suffix}").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1353,14 +1427,17 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
                 print(err_text, file=sys.stderr)
             return 1
 
+        mode_flag = "--playblast" if playblast else ("--light-sweep" if light_sweep else "--scout")
         run_cmd = [
             str(bin_path),
-            "--light-sweep" if light_sweep else "--scout",
+            mode_flag,
             f"--frames={frames}",
             f"--out={out_dir}",
             f"--width={width}",
             f"--spp={spp}",
         ]
+        if arcs:
+            run_cmd.append("--arcs")
         if meter:
             run_cmd.append("--linear")
         rproc = subprocess.run(run_cmd, cwd=ROOT, capture_output=True, text=True,
@@ -1390,39 +1467,63 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
              if p.is_file() and p.suffix.lower() == ".png" and p.name != "sheet.png"),
             key=_natural_sort_key,
         )
-    if not png_paths:
+
+    video_path = None
+    if isinstance(scout_payload, dict):
+        for key in ("video", "mp4", "playblastMp4", "outMp4"):
+            raw_v = scout_payload.get(key)
+            if isinstance(raw_v, str) and raw_v:
+                cand_v = Path(raw_v)
+                if not cand_v.is_absolute():
+                    cand_v = (ROOT / cand_v).resolve()
+                if cand_v.is_file():
+                    video_path = cand_v
+                    break
+    if video_path is None:
+        mp4s = sorted((p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() == ".mp4"),
+                      key=_natural_sort_key)
+        if mp4s:
+            video_path = mp4s[-1]
+
+    if not png_paths and video_path is None:
         raise ValueError(f"Scout produced no PNG frames in {out_dir}")
 
     meter_path = None
     meter_data = None
-    if meter:
+    if meter and png_paths:
         meter_path, meter_data = _run_lookdev_meter(png_paths, out_dir, scene_path.stem, mode)
 
-    # Automatically stitch contact sheet at <outDir>/sheet.png
-    sheet_path = out_dir / "sheet.png"
+    # Automatically stitch contact sheet at <outDir>/sheet.png when PNG frames are present
+    sheet_path = None
+    sheet_summary = None
     audit_path = out_dir / "audit.json"
-    sheet_tool = ROOT / "tools/sculpt_sheet.py"
-    sheet_cmd = [
-        sys.executable, str(sheet_tool),
-        *[str(p) for p in png_paths],
-        "--out", str(sheet_path),
-        "--title", f"{scene_path.stem} {'Light Sweep' if light_sweep else 'Scout'} ({width}px, {spp}spp)",
-        "--json",
-    ]
-    if audit_path.is_file():
-        sheet_cmd.extend(["--audit", str(audit_path)])
-    sproc = subprocess.run(sheet_cmd, cwd=ROOT, capture_output=True, text=True)
-    if sproc.returncode != 0:
-        raise ValueError(f"Contact sheet generation failed: {sproc.stderr or sproc.stdout}")
-    sheet_summary = extract_json_payload(sproc.stdout)
+    if png_paths:
+        sheet_path = out_dir / "sheet.png"
+        sheet_tool = ROOT / "tools/sculpt_sheet.py"
+        mode_title = "Playblast" if playblast else ("Light Sweep" if light_sweep else "Scout")
+        sheet_cmd = [
+            sys.executable, str(sheet_tool),
+            *[str(p) for p in png_paths],
+            "--out", str(sheet_path),
+            "--title", f"{scene_path.stem} {mode_title} ({width}px, {spp}spp)",
+            "--json",
+        ]
+        if audit_path.is_file():
+            sheet_cmd.extend(["--audit", str(audit_path)])
+        sproc = subprocess.run(sheet_cmd, cwd=ROOT, capture_output=True, text=True)
+        if sproc.returncode != 0:
+            raise ValueError(f"Contact sheet generation failed: {sproc.stderr or sproc.stdout}")
+        sheet_summary = extract_json_payload(sproc.stdout)
 
     result = {
         "ok": True,
         "scene": str(scene_path),
         "mode": mode,
+        "arcs": bool(arcs),
         "outDir": str(out_dir),
         "frames": [str(p) for p in png_paths],
-        "sheet": str(sheet_path),
+        "video": str(video_path) if video_path else None,
+        "sheet": str(sheet_path) if sheet_path else None,
         "sheetSummary": sheet_summary,
         "auditPath": str(audit_path) if audit_path.is_file() else None,
         "meterPath": str(meter_path) if meter_path else None,
@@ -1444,6 +1545,140 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
                     print(f"  [{iss['severity'].upper()}] f={iss.get('frame')} {iss.get('code')}: {iss.get('message')}")
                     if iss.get("hint"):
                         print(f"      -> {iss['hint']}")
+        if video_path:
+            print(f"  video: {video_path}")
+        if sheet_path:
+            print(f"  sheet: {sheet_path}")
+        if meter_data and meter_data.get("summary"):
+            ms = meter_data["summary"]
+            print(
+                f"  meter: {meter_path}  "
+                f"(DR {ms['minDrStops']}..{ms['maxDrStops']} stops, "
+                f"clipW<={ms['maxClippedWhitePct']}%, nonFinite={ms['totalNonFinite']}, "
+                f"hueSkewP95<={ms['maxHueSkewP95Deg']} deg)"
+            )
+    return 0
+
+
+def cmd_turntable(asset_str, rigs="overcast,rake,night", angles="0,90,180,270",
+                  width=512, height=384, spp=4, meter=False, out_dir_str=None, as_json=False):
+    asset_path = Path(asset_str)
+    if not asset_path.is_file():
+        alt = ROOT / asset_str
+        if alt.is_file():
+            asset_path = alt
+        else:
+            raise FileNotFoundError(f"Asset file not found: {asset_str}")
+    asset_path = asset_path.resolve()
+
+    if out_dir_str:
+        out_dir = Path(out_dir_str)
+        if not out_dir.is_absolute():
+            out_dir = (Path.cwd() / out_dir).resolve()
+    else:
+        out_dir = (ROOT / "build" / f"{asset_path.stem}_turntable").resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cache_dir = quota_safe_cache_dir("sculpt_turntable_cache")
+    tt_payload = None
+    with quota_safe_tempdir(prefix="sculpt-turntable-") as tmp:
+        bin_path = Path(tmp) / "turntable_bin"
+        compile_cmd = [
+            "nim", "c", "--hints:off", "-d:release", "--threads:on",
+            "--path:src", "--path:.",
+            f"--nimcache:{cache_dir}", f"-o:{bin_path}", str(asset_path),
+        ]
+        cproc = subprocess.run(compile_cmd, cwd=ROOT, capture_output=True, text=True,
+                               env=dict(os.environ, TMPDIR=tmp))
+        if cproc.returncode != 0:
+            err_text = (cproc.stderr or cproc.stdout).strip()
+            if as_json:
+                print(json.dumps({"ok": False, "asset": str(asset_path), "compileError": err_text}, indent=2))
+            else:
+                print(f"[FAIL] turntable compile {asset_path.name}", file=sys.stderr)
+                print(err_text, file=sys.stderr)
+            return 1
+
+        run_cmd = [
+            str(bin_path),
+            "--turntable",
+            f"--rigs={rigs}",
+            f"--angles={angles}",
+            f"--out={out_dir}",
+            f"--width={width}",
+            f"--height={height}",
+            f"--spp={spp}",
+        ]
+        if meter:
+            run_cmd.append("--linear")
+        rproc = subprocess.run(run_cmd, cwd=ROOT, capture_output=True, text=True,
+                               env=dict(os.environ, TMPDIR=tmp))
+        if rproc.returncode != 0:
+            err_text = (rproc.stderr or rproc.stdout).strip()
+            if as_json:
+                print(json.dumps({"ok": False, "asset": str(asset_path), "runError": err_text}, indent=2))
+            else:
+                print(f"[FAIL] turntable run {asset_path.name}", file=sys.stderr)
+                print(err_text, file=sys.stderr)
+            return rproc.returncode
+        tt_payload = extract_json_payload(rproc.stdout)
+
+    png_paths = []
+    if isinstance(tt_payload, dict) and isinstance(tt_payload.get("frames"), list):
+        for raw_p in tt_payload["frames"]:
+            cand = Path(raw_p)
+            if not cand.is_absolute():
+                cand = (ROOT / cand).resolve()
+            if cand.is_file() and cand.suffix.lower() == ".png":
+                png_paths.append(cand)
+    if not png_paths:
+        png_paths = sorted(
+            (p for p in out_dir.iterdir()
+             if p.is_file() and p.suffix.lower() == ".png" and p.name != "sheet.png"),
+            key=_natural_sort_key,
+        )
+    if not png_paths:
+        raise ValueError(f"Turntable produced no PNG frames in {out_dir}")
+
+    meter_path = None
+    meter_data = None
+    if meter:
+        meter_path, meter_data = _run_lookdev_meter(png_paths, out_dir, asset_path.stem, "turntable")
+
+    sheet_path = out_dir / "sheet.png"
+    sheet_tool = ROOT / "tools/sculpt_sheet.py"
+    angle_count = len([a for a in str(angles).split(",") if a.strip()])
+    sheet_cmd = [
+        sys.executable, str(sheet_tool),
+        *[str(p) for p in png_paths],
+        "--out", str(sheet_path),
+        "--title", f"{asset_path.stem} LookDev Turntable ({rigs} | {width}x{height}, {spp}spp)",
+        "--json",
+    ]
+    if angle_count > 0 and len(png_paths) % angle_count == 0:
+        sheet_cmd.extend(["--cols", str(angle_count)])
+    sproc = subprocess.run(sheet_cmd, cwd=ROOT, capture_output=True, text=True)
+    if sproc.returncode != 0:
+        raise ValueError(f"Turntable sheet generation failed: {sproc.stderr or sproc.stdout}")
+    sheet_summary = extract_json_payload(sproc.stdout)
+
+    result = {
+        "ok": True,
+        "asset": str(asset_path),
+        "rigs": [r.strip() for r in str(rigs).split(",") if r.strip()],
+        "angles": [a.strip() for a in str(angles).split(",") if a.strip()],
+        "outDir": str(out_dir),
+        "frames": [str(p) for p in png_paths],
+        "sheet": str(sheet_path),
+        "sheetSummary": sheet_summary,
+        "meterPath": str(meter_path) if meter_path else None,
+        "meter": meter_data,
+        "turntable": tt_payload,
+    }
+    if as_json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(f"[PASS] turntable {asset_path.name}: {len(png_paths)} frame(s) ({rigs})")
         print(f"  sheet: {sheet_path}")
         if meter_data and meter_data.get("summary"):
             ms = meter_data["summary"]
@@ -1454,6 +1689,123 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
                 f"hueSkewP95<={ms['maxHueSkewP95Deg']} deg)"
             )
     return 0
+
+
+def cmd_comp(aov_dir, out_path, out_lin=None, preset=None, exposure=None, contrast=None,
+             saturation=None, sky_gain=None, fog_density=None, fog_start=None,
+             bloom=None, vignette=None, anamorphic_streak=None, streak_threshold=None,
+             streak_tint=None, chroma_aberration=None, vector_blur=None,
+             diffuse_gain=None, specular_gain=None, emission_gain=None,
+             isolate_piece=None, isolate_gain=None, meter=False, as_json=False):
+    tool = ROOT / "tools/sculpt_comp.py"
+    if not tool.is_file():
+        raise FileNotFoundError(f"Missing AOV compositor tool: {tool}")
+    cmd = [sys.executable, str(tool), aov_dir, "--out", out_path]
+    if out_lin is not None:
+        cmd.extend(["--out-lin", out_lin])
+    if preset is not None:
+        cmd.extend(["--preset", preset])
+    if exposure is not None:
+        cmd.extend(["--exposure", str(exposure)])
+    if contrast is not None:
+        cmd.extend(["--contrast", str(contrast)])
+    if saturation is not None:
+        cmd.extend(["--saturation", str(saturation)])
+    if sky_gain is not None:
+        cmd.extend(["--sky-gain", sky_gain])
+    if fog_density is not None:
+        cmd.extend(["--fog-density", str(fog_density)])
+    if fog_start is not None:
+        cmd.extend(["--fog-start", str(fog_start)])
+    if bloom is not None:
+        cmd.extend(["--bloom", str(bloom)])
+    if vignette is not None:
+        cmd.extend(["--vignette", str(vignette)])
+    if anamorphic_streak is not None:
+        cmd.extend(["--anamorphic-streak", str(anamorphic_streak)])
+    if streak_threshold is not None:
+        cmd.extend(["--streak-threshold", str(streak_threshold)])
+    if streak_tint is not None:
+        cmd.extend(["--streak-tint", streak_tint])
+    if chroma_aberration is not None:
+        cmd.extend(["--chroma-aberration", str(chroma_aberration)])
+    if vector_blur is not None:
+        cmd.extend(["--vector-blur", str(vector_blur)])
+    if diffuse_gain is not None:
+        cmd.extend(["--diffuse-gain", diffuse_gain])
+    if specular_gain is not None:
+        cmd.extend(["--specular-gain", specular_gain])
+    if emission_gain is not None:
+        cmd.extend(["--emission-gain", emission_gain])
+    if isolate_piece is not None:
+        cmd.extend(["--isolate-piece", isolate_piece])
+    if isolate_gain is not None:
+        cmd.extend(["--isolate-gain", isolate_gain])
+    if meter:
+        cmd.append("--meter")
+    if as_json:
+        cmd.append("--json")
+    proc = subprocess.run(cmd)
+    return proc.returncode
+
+
+def cmd_dailies(input_mp4=None, out_path=None, wipe=None, mode="side", shot=None,
+                version=None, lens=None, notes=None, before_label="v1",
+                after_label="v2", title=None, as_json=False):
+    tool = ROOT / "tools/sculpt_dailies.py"
+    if not tool.is_file():
+        raise FileNotFoundError(f"Missing studio dailies tool: {tool}")
+    cmd = [sys.executable, str(tool)]
+    if wipe:
+        cmd.extend(["--wipe", wipe[0], wipe[1], "--mode", mode,
+                    "--before-label", before_label, "--after-label", after_label])
+    else:
+        cmd.append(input_mp4)
+    cmd.extend(["--out", out_path])
+    if shot is not None:
+        cmd.extend(["--shot", shot])
+    if version is not None:
+        cmd.extend(["--version", version])
+    if lens is not None:
+        cmd.extend(["--lens", lens])
+    if notes is not None:
+        cmd.extend(["--notes", notes])
+    if title is not None:
+        cmd.extend(["--title", title])
+    if as_json:
+        cmd.append("--json")
+    proc = subprocess.run(cmd)
+    return proc.returncode
+
+
+def cmd_deliver(frames_dir, out_path, audio=None, fps=24, frames=None, crf=15,
+                preset="slow", mobile=None, check_motion=False, clean_frames=False,
+                as_json=False):
+    tool = ROOT / "tools/sculpt_deliver.py"
+    if not tool.is_file():
+        raise FileNotFoundError(f"Missing delivery pipeline tool: {tool}")
+    cmd = [
+        sys.executable, str(tool),
+        frames_dir,
+        "--out", out_path,
+        "--fps", str(fps),
+        "--crf", str(crf),
+        "--preset", preset,
+    ]
+    if audio is not None:
+        cmd.extend(["--audio", audio])
+    if frames is not None:
+        cmd.extend(["--frames", str(frames)])
+    if mobile is not None:
+        cmd.extend(["--mobile", mobile])
+    if check_motion:
+        cmd.append("--check-motion")
+    if clean_frames:
+        cmd.append("--clean-frames")
+    if as_json:
+        cmd.append("--json")
+    proc = subprocess.run(cmd)
+    return proc.returncode
 
 
 def cmd_story(plan_str, out=None, against=None, as_json=False):
@@ -1525,9 +1877,9 @@ def display(item, expanded):
         print("  " + (f"{item['verify']}   ·   {item['test']}" if item["test"] else "No linked test yet."))
 
 
-def main():
+def build_parser():
     cli = argparse.ArgumentParser(prog="./sculpt", description=__doc__,
-        epilog="Try: ./sculpt brief   ·   ./sculpt new demo.nim --template character   ·   ./sculpt find hand grip")
+        epilog="Try: ./sculpt brief   ·   ./sculpt pipelines   ·   ./sculpt examples   ·   ./sculpt new demo.nim --template character   ·   ./sculpt find hand grip")
     commands = cli.add_subparsers(dest="command")
     for verb, help_text in [("find", "Search by task, example or symbol"),
                             ("list", "Browse all topics"),
@@ -1547,6 +1899,14 @@ def main():
             sub.add_argument("topic")
         elif verb == "check":
             sub.add_argument("--nim", action="store_true", help="Also type-check import paths and symbols")
+
+    p_examples = commands.add_parser("examples", help="Browse or search verified reference example scenes")
+    p_examples.add_argument("words", nargs="*", help="Optional search query to rank matching examples")
+    p_examples.add_argument("--domain", choices=list(DOMAINS), help="Filter examples by filmmaking domain")
+    p_examples.add_argument("--limit", type=int, default=None, help="Maximum number of examples to return")
+    p_examples.add_argument("--json", action="store_true")
+
+    commands.add_parser("pipelines", help="Print the studio Pipelines Menu (docs/PIPELINES.md)")
 
     p_brief = commands.add_parser("brief", help="Print compact LLM-first capability cheatsheet")
     p_brief.add_argument("--domain", choices=["all", *DOMAINS], default="all")
@@ -1586,20 +1946,101 @@ def main():
     p_sheet.add_argument("--audit", default=None, help="Optional audit.json for PASS/WARN/FAIL badges")
     p_sheet.add_argument("--json", action="store_true")
 
-    p_scout = commands.add_parser("scout", help="Fast 2-spp OIDN scout / light-sweep render + radiometric metering + sheet")
+    p_scout = commands.add_parser("scout", help="Fast 2-spp OIDN scout / light-sweep / playblast render + metering + sheet")
     p_scout.add_argument("scene", help="Path to scene .nim file")
     p_scout.add_argument("--frames", default="0,24,48", help="Comma-separated frame indices (default: 0,24,48)")
     p_scout.add_argument("--width", type=int, default=608, help="Scout image width in pixels (default: 608)")
     p_scout.add_argument("--spp", type=int, default=2, help="Samples per pixel (default: 2)")
     p_scout.add_argument("--light-sweep", action="store_true", help="Run directional sun-azimuth light sweep on first frame")
+    p_scout.add_argument("--playblast", action="store_true", help="Render fast low-spp motion playblast MP4")
+    p_scout.add_argument("--arcs", action="store_true", help="Overlay motion trajectory arcs on scout/playblast frames")
     p_scout.add_argument("--meter", action="store_true", help="Emit LIN1 buffers & run LookDev metrics.py -> meter.json")
     p_scout.add_argument("--out", default=None, help="Output directory (default: build/<scene>_scout)")
     p_scout.add_argument("--json", action="store_true")
 
+    p_tt = commands.add_parser("turntable", help="Render multi-rig lookdev turntable matrix + metering + sheet")
+    p_tt.add_argument("asset", help="Path to asset .nim file supporting --turntable")
+    p_tt.add_argument("--rigs", default="overcast,rake,night", help="Comma-separated lighting rigs (default: overcast,rake,night)")
+    p_tt.add_argument("--angles", default="0,90,180,270", help="Comma-separated yaw angles in degrees (default: 0,90,180,270)")
+    p_tt.add_argument("--width", type=int, default=512, help="Frame width in pixels (default: 512)")
+    p_tt.add_argument("--height", type=int, default=384, help="Frame height in pixels (default: 384)")
+    p_tt.add_argument("--spp", type=int, default=4, help="Samples per pixel (default: 4)")
+    p_tt.add_argument("--meter", action="store_true", help="Emit LIN1 buffers & run LookDev metrics.py -> meter.json")
+    p_tt.add_argument("--out", default=None, help="Output directory (default: build/<asset>_turntable)")
+    p_tt.add_argument("--json", action="store_true")
+
+    p_comp = commands.add_parser("comp", help="Re-grade & composite AOV layers (beauty/depth/sky) via tools/sculpt_comp.py")
+    p_comp.add_argument("aov_dir", help="Directory containing exported AOV buffers")
+    p_comp.add_argument("--out", required=True, help="Output graded PNG path")
+    p_comp.add_argument("--out-lin", default=None, help="Optional output graded linear (.lin) path")
+    p_comp.add_argument("--preset", choices=["neutral", "dusk", "cinema", "alpine"], default=None,
+                        help="Look grade preset (default: neutral)")
+    p_comp.add_argument("--exposure", type=float, default=None, help="Exposure stop offset (default: 0.0)")
+    p_comp.add_argument("--contrast", type=float, default=None, help="Contrast multiplier (default: 1.0)")
+    p_comp.add_argument("--saturation", type=float, default=None, help="Saturation multiplier (default: 1.0)")
+    p_comp.add_argument("--sky-gain", default=None, help="Sky RGB gain triple r,g,b (default: 1,1,1)")
+    p_comp.add_argument("--fog-density", type=float, default=None, help="Depth fog density (default: 0.0)")
+    p_comp.add_argument("--fog-start", type=float, default=None, help="Depth fog start distance in metres (default: 12.0)")
+    p_comp.add_argument("--bloom", type=float, default=None, help="Bloom intensity (default: 0.04)")
+    p_comp.add_argument("--anamorphic-streak", type=float, default=None, help="Linear-HDR anamorphic streak flare strength (default: 0.0)")
+    p_comp.add_argument("--streak-threshold", type=float, default=None, help="Linear-HDR streak threshold (default: 2.5)")
+    p_comp.add_argument("--streak-tint", default=None, help="Anamorphic streak RGB tint r,g,b (default: 0.62,0.78,1.15)")
+    p_comp.add_argument("--chroma-aberration", type=float, default=None, help="Radial corner lateral chromatic aberration in px (default: 0.0)")
+    p_comp.add_argument("--vignette", type=float, default=None, help="Vignette strength (default: 0.15)")
+    p_comp.add_argument("--vector-blur", type=float, default=None, help="Depth-aware Tile-Max VectorBlur shutter scale (default: 0.0)")
+    p_comp.add_argument("--diffuse-gain", default=None, help="Scene-linear LPE diffuse lobe RGB gain r,g,b (default: 1,1,1)")
+    p_comp.add_argument("--specular-gain", default=None, help="Scene-linear LPE specular lobe RGB gain r,g,b (default: 1,1,1)")
+    p_comp.add_argument("--emission-gain", default=None, help="Scene-linear LPE emission lobe RGB gain r,g,b (default: 1,1,1)")
+    p_comp.add_argument("--isolate-piece", default=None, help="Cryptomatte piece name prefix to isolate & grade")
+    p_comp.add_argument("--isolate-gain", default=None, help="Linear RGB gain for --isolate-piece mask r,g,b (default: 1,1,1)")
+    p_comp.add_argument("--meter", action="store_true", help="Run LookDev metrics.py on the graded output")
+    p_comp.add_argument("--json", action="store_true")
+
+    p_dailies = commands.add_parser("dailies", help="Burn in studio dailies slate/timecode or render BEFORE/AFTER wipe MP4")
+    p_dailies.add_argument("input", nargs="?", default=None, help="Input MP4 for single-shot dailies burn-in")
+    p_dailies.add_argument("--out", required=True, help="Output MP4 path")
+    p_dailies.add_argument("--wipe", nargs=2, metavar=("BEFORE", "AFTER"), default=None,
+                           help="Render BEFORE vs AFTER comparison movie")
+    p_dailies.add_argument("--mode", choices=["side", "split"], default="side",
+                           help="Comparison layout for --wipe (default: side)")
+    p_dailies.add_argument("--shot", default=None, help="Shot name for burn-in header")
+    p_dailies.add_argument("--version", default=None, help="Version badge for burn-in header (e.g. v02)")
+    p_dailies.add_argument("--lens", default=None, help="Lens annotation for footer (e.g. 35mm)")
+    p_dailies.add_argument("--notes", default=None, help="Optional reviewer notes for footer")
+    p_dailies.add_argument("--before-label", default="v1", help="Badge label for BEFORE panel (default: v1)")
+    p_dailies.add_argument("--after-label", default="v2", help="Badge label for AFTER panel (default: v2)")
+    p_dailies.add_argument("--title", default=None, help="Title banner for --wipe comparison")
+    p_dailies.add_argument("--json", action="store_true")
+
+    p_deliver = commands.add_parser("deliver", help="Encode & verify BT.709 H.264 MP4 (+ optional 48 kHz AAC & mobile MP4)")
+    p_deliver.add_argument("frames_dir", help="Directory containing numbered .png or .ppm frames")
+    p_deliver.add_argument("--out", required=True, help="Output master BT.709 MP4 path")
+    p_deliver.add_argument("--audio", default=None, help="Optional 48 kHz WAV audio file to mux & validate")
+    p_deliver.add_argument("--fps", type=int, default=24, help="Frame rate (default: 24)")
+    p_deliver.add_argument("--frames", type=int, default=None, help="Optional frame count (default: auto-detect)")
+    p_deliver.add_argument("--crf", type=int, default=15, help="Master x264 CRF quality (default: 15)")
+    p_deliver.add_argument("--preset", default="slow", help="x264 encoding preset (default: slow)")
+    p_deliver.add_argument("--mobile", default=None, help="Optional mobile MP4 path (<= 1008 px wide, crf 19)")
+    p_deliver.add_argument("--check-motion", action="store_true",
+                           help="Verify decoded frame uniqueness & blocked-camera near-black luminance guard")
+    p_deliver.add_argument("--clean-frames", action="store_true",
+                           help="Remove source frame files after encode & verification pass")
+    p_deliver.add_argument("--json", action="store_true")
+    return cli, p_sheet
+
+
+def main():
+    cli, p_sheet = build_parser()
     args = cli.parse_args()
     if not args.command:
         cli.print_help()
         return 0
+    if args.command == "examples":
+        if args.limit is not None and args.limit < 1:
+            cli.error("--limit must be positive")
+        return cmd_examples(args.words, domain=args.domain, limit=args.limit, as_json=args.json)
+    if args.command == "pipelines":
+        return cmd_pipelines()
     if args.command == "brief":
         return cmd_brief(args.domain)
     if args.command == "new":
@@ -1618,8 +2059,37 @@ def main():
                          compare=args.compare, footer=args.footer, as_json=args.json)
     if args.command == "scout":
         return cmd_scout(args.scene, frames=args.frames, width=args.width, spp=args.spp,
-                         light_sweep=args.light_sweep, meter=args.meter,
-                         out_dir_str=args.out, as_json=args.json)
+                         light_sweep=args.light_sweep, playblast=args.playblast, arcs=args.arcs,
+                         meter=args.meter, out_dir_str=args.out, as_json=args.json)
+    if args.command == "turntable":
+        return cmd_turntable(args.asset, rigs=args.rigs, angles=args.angles,
+                             width=args.width, height=args.height, spp=args.spp,
+                             meter=args.meter, out_dir_str=args.out, as_json=args.json)
+    if args.command == "comp":
+        return cmd_comp(args.aov_dir, args.out, out_lin=args.out_lin, preset=args.preset,
+                        exposure=args.exposure, contrast=args.contrast, saturation=args.saturation,
+                        sky_gain=args.sky_gain, fog_density=args.fog_density, fog_start=args.fog_start,
+                        bloom=args.bloom, vignette=args.vignette,
+                        anamorphic_streak=args.anamorphic_streak, streak_threshold=args.streak_threshold,
+                        streak_tint=args.streak_tint, chroma_aberration=args.chroma_aberration,
+                        vector_blur=args.vector_blur, diffuse_gain=args.diffuse_gain,
+                        specular_gain=args.specular_gain, emission_gain=args.emission_gain,
+                        isolate_piece=args.isolate_piece, isolate_gain=args.isolate_gain,
+                        meter=args.meter, as_json=args.json)
+    if args.command == "dailies":
+        if args.wipe and args.input:
+            cli.error("Pass either input MP4 or --wipe BEFORE AFTER, not both")
+        if not args.wipe and not args.input:
+            cli.error("Provide input MP4 or --wipe BEFORE AFTER")
+        return cmd_dailies(input_mp4=args.input, out_path=args.out, wipe=args.wipe,
+                           mode=args.mode, shot=args.shot, version=args.version,
+                           lens=args.lens, notes=args.notes, before_label=args.before_label,
+                           after_label=args.after_label, title=args.title, as_json=args.json)
+    if args.command == "deliver":
+        return cmd_deliver(args.frames_dir, args.out, audio=args.audio, fps=args.fps,
+                           frames=args.frames, crf=args.crf, preset=args.preset,
+                           mobile=args.mobile, check_motion=args.check_motion,
+                           clean_frames=args.clean_frames, as_json=args.json)
 
     topics = catalog(strict=args.command == "check")
     if args.command == "check":
@@ -1660,6 +2130,13 @@ def main():
     else:
         for t in matches:
             display(t.describe(query), args.command == "show")
+        if args.command == "find" and EXAMPLES_GUIDE.is_file():
+            ref_hits = find_examples(examples_catalog(strict=False), query, limit=2)
+            if ref_hits:
+                print("\nReference examples (run './sculpt examples' to browse all):")
+                for ex in ref_hits:
+                    guide_note = f"   ({ex.guide})" if ex.guide else ""
+                    print(f"  {ex.slug:18} [{ex.style}] {ex.path}{guide_note} — {ex.summary}")
     return 0 if matches else 1
 
 

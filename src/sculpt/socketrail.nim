@@ -140,3 +140,64 @@ func pinnedSlide*(stroke,engagement,clearance:float32,
 
 func slideAt*(plan:PinnedSlide,t:Seconds):SlideSample =
   SlideSample(travel:plan.lift.at(t),withdrawal:plan.pull.at(t))
+
+import ../../cg/modeling_actuator_cascade_nim/src/actuator_cascade_lib
+export ActuatorCascade, StrokeWindow, actuatorCascade
+
+template driveBank*(first, last, overlap, effort: untyped): untyped =
+  ## Lower a constant bank to a fixed array of release and seat times.
+  ## Effort is relative travel / speed. At 0 overlap each drive waits
+  ## for the previous seat, at 1 they all release together.
+  block:
+    const schedule = actuatorCascade(first, last, overlap, effort)
+    schedule
+
+func cascadeAt*[N:static[int]](bank:ActuatorCascade[N], t:Seconds,
+                              rest, closed:float32):array[N,float32] =
+  ## Map the independent linear feeds to an existing actuator's local clock.
+  for i, stroke in bank:
+    result[i] = lerp(rest, closed, stroke.travelAt(t.toFloat32))
+
+type ShuttleBank*[N:static[int]] = object
+  ## Every plate has its own outward and return stroke. Keep the actual
+  ## release and impact times available to the sound department.
+  outward*,inward*:ActuatorCascade[N]
+
+func shuttleBank*[N:static[int]](outward,inward:ActuatorCascade[N],
+                                 reverseReturn=false):ShuttleBank[N] =
+  ## Pair two driveBank schedules at compile time. A slow plate may still
+  ## be lifting while a faster neighbour has already started home.
+  for i in 0..<N:
+    let lift=outward[i]
+    let seat=inward[if reverseReturn:N-1-i else:i]
+    if not (lift.release<lift.seat and lift.seat<=seat.release and
+            seat.release<seat.seat and seat.seat-lift.release<Inf):
+      raise newException(ValueError,"Shuttle must lift before returning to its seat")
+    result.outward[i]=lift
+    result.inward[i]=seat
+
+func opening*[N:static[int]](bank:ShuttleBank[N],i:int,t:Seconds):float32 =
+  ## Keep recoil local to the plate. Never shake its parent carriage.
+  let now=t.toFloat32
+  let seat=bank.inward[i]
+  bank.outward[i].travelAt(now)-seat.travelAt(now)+
+    0.085'f32*abs(stopRecoil(now-seat.seat,7.4,23))
+
+func nestedBank*[N,K:static[int]](carriers:ShuttleBank[N],
+    outward,inward:array[K,float32],overlap,delay:float32):array[N,ShuttleBank[K]] =
+  ## Fit K local drives to each parent's two strokes, trailing by delay
+  ## seconds. Rotate the effort pattern per carrier and reverse the return
+  ## order. Each row stays indexable by physical slot in both directions.
+  static: doAssert K>0 and N>0
+  if not (delay>=0 and delay<Inf):
+    raise newException(ValueError,"Expected a finite nonnegative follower delay")
+  for row in 0..<N:
+    let lift=carriers.outward[row]
+    let seat=carriers.inward[row]
+    var rise,fall:array[K,float32]
+    for slot in 0..<K:
+      rise[slot]=outward[(row+slot) mod K]
+      fall[slot]=inward[(K-row mod K+slot) mod K]
+    result[row]=shuttleBank(
+      actuatorCascade(lift.release+delay,lift.seat+delay,overlap,rise),
+      actuatorCascade(seat.release+delay,seat.seat+delay,overlap,fall),true)

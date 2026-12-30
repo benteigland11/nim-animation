@@ -43,5 +43,6 @@ custom.varying.setLen(custom.vertices.len)
 rejects batch.stampMesh(light,custom,axis,1,1,1)
 batch.stampBox(light,0,0,0,1,1,1)
 let baked=batch.finishSet("block",palette)
-doAssert baked.pieces.len==1
+rejects batch.stampBox(light,0,0,0,1,1,1)
+doAssert baked.pieces.len==1 and baked.pieces[0].mesh.triangles.len==12
 echo "PASS typed finish bins, ordering, transformed normals, UVs, indices and invalid inputs"

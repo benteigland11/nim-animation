@@ -24,13 +24,11 @@ python3 physics/check.py "$out/plan.json" build/rigid/bake
 
 For a fresh checkout build the baker first. Use a local checkout containing
 the [pinned commit](revision) or clone the repository. Only the committed
-src and cg trees are compiled. This build used Nim 2.4.4, isolated from the
-Nim 2.2.10 used for Sculpt. The pinned physics source fails to compile under
-2.2.10 in pbf_solver.nim.
+src and cg trees are compiled. It builds with the same Nim 2.4.4 as Sculpt.
+Set `NIM_PHYSICS_COMPILER` only to try a different compiler.
 
 ```sh
 git clone https://github.com/benteigland11/nim-physics.git build/nim-physics
-export NIM_PHYSICS_COMPILER=/path/to/nim-2.4.4/bin/nim
 bash physics/build.sh build/nim-physics build/rigid
 ```
 
@@ -66,6 +64,36 @@ scene.writePlan("plan.json")
   disables contact between the two connected bodies. JSON suits small
   rehearsals. The writer stores every body at every step, including static
   ones, and the plan is limited to two million body samples.
+
+## Fighters with muscles
+
+`build.sh` also builds `build/rigid/ragdoll`, an active ragdoll simulator on the
+same pinned solver. [ragdoll.nim](../src/sculpt/ragdoll.nim) writes its plans and
+runs it. Pass `ragdoll` or `bake` as the fourth argument to build only one.
+`./sculpt test ragdoll` bakes takes and checks that a fighter can stand, that a limp
+thirty tonnes hands back under 2% of its energy when dropped, that a tackle in the air
+keeps its momentum, and that a frail knee tears while the other one holds. Without the simulator it tests the reader only.
+
+- Bodies are boxes fitted to the dressed machine, on pins with stops. Bodies of one
+  machine never collide with each other.
+- Muscles are servos with a torque and speed limit. A hit from outside loosens them.
+- Grips are clutches. They slip past `hold` newtons and never weld two bodies.
+- A joint with a `hold` breaks past it, from 1/25 s into the take. What comes off loses its
+  muscles and no longer carries or balances its owner.
+- The road is a height field that sinks under load, so weight digs in and ploughs.
+  The recorded gouges break the visible road.
+- Armour slides at about 0.27 against 1.15 for soles. Higher values stop a thrown body dead.
+
+## A car on real tyres
+
+`build.sh` also builds `build/rigid/drive`: nim-physics' four-wheel vehicle, with a driver who
+can only turn the wheel and press the pedals. [roadcar.nim](../src/sculpt/roadcar.nim) writes
+its plans and runs it. Pass `drive` as the fourth argument to build only this one.
+`./sculpt test roadcar` checks launches, stops, corners, a slide backwards, an about turn and a J-turn in reverse.
+
+nim-physics settles a parked car with a damping force added on top of tyre friction, without a
+limit. Below walking pace, spinning wheels then grip several times harder than the tyre can.
+`drive.nim` turns it down with `vDamp = 0.01`.
 
 ## Render and inspect
 

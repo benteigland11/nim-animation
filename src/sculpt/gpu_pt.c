@@ -189,12 +189,49 @@ int32_t sculpt_gpu_init(SculptGpuPt *pt, int32_t prefer_hardware, int32_t force_
   return 0;
 }
 
+// Reading card memory from the host is slow, a word at a time over the bus. Let
+// the card copy into host memory first, and read that.
+static void pt_fetch(SculptGpuPt *pt, GLuint source, int64_t bytes, void *dst) {
+  if (bytes >= 262144 && bytes > pt->staging_cap) {
+    if (pt->staging) glDeleteBuffers(1, &pt->staging);
+    pt->staging = 0; pt->staging_cap = 0; pt->staging_map = NULL;
+    const GLbitfield how = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
+    glGenBuffers(1, &pt->staging);
+    glBindBuffer(GL_COPY_WRITE_BUFFER, pt->staging);
+    glBufferStorage(GL_COPY_WRITE_BUFFER, (GLsizeiptr)bytes, NULL, how | GL_CLIENT_STORAGE_BIT);
+    pt->staging_map = glMapBufferRange(GL_COPY_WRITE_BUFFER, 0, (GLsizeiptr)bytes, how);
+    if (pt->staging_map) pt->staging_cap = bytes;
+    else {
+      // Out of mappable memory. The plain way below still works.
+      glDeleteBuffers(1, &pt->staging);
+      pt->staging = 0;
+      while (glGetError() != GL_NO_ERROR) {}
+    }
+  }
+  if (bytes < 262144 || !pt->staging_map) {
+    glBindBuffer(GL_SHADER_STORAGE_BUFFER, source);
+    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)bytes, dst);
+    return;
+  }
+  glBindBuffer(GL_COPY_READ_BUFFER, source);
+  glBindBuffer(GL_COPY_WRITE_BUFFER, pt->staging);
+  glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
+  glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, 0, 0, (GLsizeiptr)bytes);
+  glMemoryBarrier(GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT);
+  glFinish();
+  memcpy(dst, pt->staging_map, (size_t)bytes);
+}
+
 #include "gpu_finish.inc"  /* shared film passes, temporal sampling map and bounded RGB8 readback */
 
 void sculpt_gpu_destroy(SculptGpuPt *pt, SculptGpuLedger *ledger) {
   if (!pt || !pt->active) return;
   eglMakeCurrent((EGLDisplay)pt->display, (EGLSurface)pt->surface, (EGLSurface)pt->surface, (EGLContext)pt->context);
   sculpt_finish_close(pt,ledger);
+  if (pt->staging) glDeleteBuffers(1, &pt->staging);
+  pt->staging = 0;
+  pt->staging_cap = 0;
+  pt->staging_map = NULL;
   if (pt->timer_query != 0) {
     glDeleteQueries(1, &pt->timer_query);
     if (ledger) ledger->queries_destroyed++;
@@ -271,7 +308,17 @@ int32_t sculpt_gpu_upload_ssbo(SculptGpuPt *pt, int32_t slot, const void *data, 
   }
   glBindBuffer(GL_SHADER_STORAGE_BUFFER, pt->ssbos[slot]);
   if (alloc_bytes > pt->ssbo_caps[slot]) {
-    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)alloc_bytes, data, GL_DYNAMIC_DRAW);
+    // Geometry that is patched in place gets spare room, so that a few more
+    // vertices do not mean a new buffer and sending everything again.
+    int spare = data && (slot == 6 || slot == 7 || slot == 12);
+    if (spare) {
+      GLint64 most = 0;
+      glGetInteger64v(GL_MAX_SHADER_STORAGE_BLOCK_SIZE, &most);
+      int64_t roomy = (alloc_bytes + alloc_bytes / 16 + 65536) & ~(int64_t)15;
+      if (roomy <= most) alloc_bytes = roomy;
+    }
+    glBufferData(GL_SHADER_STORAGE_BUFFER, (GLsizeiptr)alloc_bytes, spare ? NULL : data, GL_DYNAMIC_DRAW);
+    if (spare) glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)bytes, data);
     pt->ssbo_caps[slot] = alloc_bytes;
   } else if (data && bytes > 0) {
     glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)bytes, data);
@@ -289,7 +336,7 @@ int32_t sculpt_gpu_upload_ssbo(SculptGpuPt *pt, int32_t slot, const void *data, 
 // owns separate buffers. Only a successful full upload establishes capacity.
 int32_t sculpt_gpu_patch_floats(SculptGpuPt *pt, int32_t slot, const float *data, int64_t size,
                                 const uint32_t *ranges, int32_t count, char *err_buf, int32_t err_cap) {
-  if (!pt || !pt->active || (slot != 6 && slot != 7) || !pt->ssbos[slot] ||
+  if (!pt || !pt->active || (slot != 6 && slot != 7 && slot != 12) || !pt->ssbos[slot] ||
       size < 0 || size > pt->ssbo_caps[slot] / 4 || count < 0 ||
       (count && (!data || !ranges))) return 1;
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, (GLuint)slot, pt->ssbos[slot]);
@@ -405,8 +452,7 @@ int32_t sculpt_gpu_readback_ssbo(SculptGpuPt *pt, int32_t slot, void *dst, int64
                                  char *err_buf, int32_t err_cap) {
   if (!pt || !pt->active || slot < 0 || slot >= SCULPT_GPU_MAX_SSBOS || pt->ssbos[slot] == 0) return 1;
   eglMakeCurrent((EGLDisplay)pt->display, (EGLSurface)pt->surface, (EGLSurface)pt->surface, (EGLContext)pt->context);
-  glBindBuffer(GL_SHADER_STORAGE_BUFFER, pt->ssbos[slot]);
-  glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, (GLsizeiptr)bytes, dst);
+  pt_fetch(pt, pt->ssbos[slot], bytes, dst);
   GLenum err = glGetError();
   if (err != GL_NO_ERROR) {
     snprintf(err_buf, (size_t)err_cap, "GL readback error 0x%x on slot %d", (unsigned)err, slot);

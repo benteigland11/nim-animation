@@ -1,14 +1,15 @@
-// One BLAS contains either native triangles or procedural strand boxes.
+// One BLAS contains either native triangles or procedural strand boxes,
+// partitioned by opaque shadow mask (bit 0 = opaque blocker, bit 1 = non-opaque/unseen).
 // The custom index is the offset in the existing Sculpt primitive stream.
 layout(set=0,binding=14) uniform accelerationStructureEXT sceneTree;
-HitInfo traceBvh(vec3 o,vec3 d,float tMin,float tMax) {
+HitInfo traceBvhMask(vec3 o,vec3 d,float tMin,float tMax,uint mask) {
   HitInfo hit;
   hit.piece=-1;
   hit.dist=tMax;
   hit.frontFace=true;
   if (tMin>=tMax) return hit;
   rayQueryEXT query;
-  rayQueryInitializeEXT(query,sceneTree,gl_RayFlagsOpaqueEXT,255,o,tMin,d,tMax);
+  rayQueryInitializeEXT(query,sceneTree,gl_RayFlagsOpaqueEXT,mask,o,tMin,d,tMax);
   while (rayQueryProceedEXT(query)) {
     if (hasFibers && rayQueryGetIntersectionTypeEXT(query,false)==gl_RayQueryCandidateIntersectionAABBEXT) {
       int id=rayQueryGetIntersectionInstanceCustomIndexEXT(query,false)+
@@ -46,12 +47,18 @@ HitInfo traceBvh(vec3 o,vec3 d,float tMin,float tMax) {
   return hit;
 }
 
-// With no transmitting material in the scene, the first blocker ends the
-// shadow path. Box candidates still require the actual tapered-strand test.
-bool blocked(vec3 o,vec3 d,float tMin,float tMax) {
+HitInfo traceBvh(vec3 o,vec3 d,float tMin,float tMax) {
+  return traceBvhMask(o,d,tMin,tMax,255u);
+}
+
+// Fast hardware any-hit occlusion query with instance mask (1u = opaque blockers,
+// 2u = glass/unseen/semi-transparent, 255u = everything). Box candidates still
+// require the actual tapered-strand test.
+bool blockedMask(vec3 o,vec3 d,float tMin,float tMax,uint mask) {
+  if (tMin>=tMax) return false;
   rayQueryEXT q;
   rayQueryInitializeEXT(q,sceneTree,gl_RayFlagsTerminateOnFirstHitEXT|gl_RayFlagsOpaqueEXT,
-                        255,o,tMin,d,tMax);
+                        mask,o,tMin,d,tMax);
   while (rayQueryProceedEXT(q)) {
     if (hasFibers && rayQueryGetIntersectionTypeEXT(q,false)==gl_RayQueryCandidateIntersectionAABBEXT) {
       int id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false)+rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
@@ -62,4 +69,8 @@ bool blocked(vec3 o,vec3 d,float tMin,float tMax) {
     }
   }
   return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+bool blocked(vec3 o,vec3 d,float tMin,float tMax) {
+  return blockedMask(o,d,tMin,tMax,255u);
 }

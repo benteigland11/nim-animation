@@ -84,7 +84,9 @@ type
     placed,held:set[P]
     owners:array[P,A]
   StageHit* = tuple[id:string,at:Tick,point:Vec3,strength:float32]
+  ReadingKnot* = tuple[sceneTick,planTick:int64]
   StagePlan*[A:enum;P:enum;V:enum] = object
+    readingClock:seq[ReadingKnot]
     actors:array[A,ActorTrack[P]]
     width:array[P,float32]
     feel:array[P,PropFeel]
@@ -115,6 +117,7 @@ type
     blinkPhase,engagement:float32
     body*:WalkBeat
     reach*,closure*:array[2,float32]  ## Arm blend and finger curl are independent.
+    cradle*:array[2,float32]          ## Palm-up platter/tray cradle blend in [0, 1].
     idleCurl:array[2,float32] # passive fingers never drive the grip cue
     wrap:array[2,float32]
     handScale:float32
@@ -236,9 +239,34 @@ func bindProp*[A,P,V](b:var StageBuilder[A,P,V],item:P,spec:PropSpec,preferredSo
   if b.plan.width[item]==0'f32:
     let span=if spec.keepOutCyl.r>0'f32:spec.keepOutCyl.r*2'f32 else:spec.boundsSize[0]
     b.plan.width[item]=clamp(span,0.06'f32,0.45'f32)
-func reading*[A,P,V](b:var StageBuilder[A,P,V],lines:openArray[ActorLine[A]]) =
+func mapPlanToScene*(knots: openArray[ReadingKnot], planTick: Tick): Tick =
+  let p = max(0'i64, int64(planTick))
+  if knots.len == 0:
+    return Tick(p)
+  if p <= knots[0].planTick:
+    return Tick(knots[0].sceneTick)
+  for i in 1 ..< knots.len:
+    let a = knots[i - 1]
+    let b = knots[i]
+    if p <= b.planTick:
+      let dp = b.planTick - a.planTick
+      if dp <= 0'i64:
+        return Tick(b.sceneTick)
+      let u = float64(p - a.planTick) / float64(dp)
+      let s = a.sceneTick + int64(round(u * float64(b.sceneTick - a.sceneTick)))
+      return Tick(max(0'i64, s))
+  let last = knots[^1]
+  Tick(max(0'i64, last.sceneTick + (p - last.planTick)))
+
+func reading*[A,P,V](b:var StageBuilder[A,P,V],lines:openArray[ActorLine[A]],
+                     clock:openArray[ReadingKnot]=[]) =
   ## The same cast recording feeds the speaker and every listener.
   if b.lines.len>0:raise newException(ValueError,"Duplicate reading")
+  for i,k in clock:
+    if k.sceneTick<0 or k.planTick<0 or (i>0 and
+        (k.sceneTick<=clock[i-1].sceneTick or k.planTick<clock[i-1].planTick)):
+      raise newException(ValueError,"Expected an ordered dialogue clock")
+  b.plan.readingClock= @clock
   b.lines= @lines
 func directs*[A,P,V](b:var StageBuilder[A,P,V],a:A,note:DirectionNote) =
   b.ledger.requireActor(a)
@@ -606,7 +634,8 @@ proc stageEdit*[A,P,V](s:StagePlan[A,P,V],camera:proc(v:V):Composition {.closure
 func blendTime(t,first,last:int64):float32 =
   ease(0,1,(t-first).float32/(last-first).float32)
 func feet[P](track:ActorTrack[P],t:Tick,bend=0'f32,weight=0'f32,brace=0'f32,mug=false,wrap=false,
-             rest=0'f32,heightFn:proc(x,z:float32):float32 {.closure.}=nil):WalkBeat =
+             rest=0'f32,heightFn:proc(x,z:float32):float32 {.closure.}=nil,
+             cradle=false,bow=0'f32):WalkBeat =
   let r=track.role
   var mark=r.mark
   for step in track.paths:
@@ -624,10 +653,14 @@ func feet[P](track:ActorTrack[P],t:Tick,bend=0'f32,weight=0'f32,brace=0'f32,mug=
     mark=step.dest
   # Hinge at the hips before bending the knees. The stance must be in
   # place when plantedBeat derives the neck and solves both fixed soles.
-  let incline=if wrap:0.49'f32 elif mug:0.325'f32 else:0.34'f32
-  let crouch=if mug:0.002'f32 else:0.163'f32
-  var stance=Stance(incline:incline*bend,turn: -0.075*weight,
-    bank: -0.024*weight,pelvicTurn: -0.032*weight)
+  let incline=if wrap:0.49'f32 elif mug:0.325'f32 elif cradle:0.22'f32 else:0.34'f32
+  let crouch=if mug:0.002'f32 elif cradle:0.195'f32 else:0.163'f32
+  let backShift=if cradle: -0.028'f32*bend+0.018'f32*brace else:0.030'f32*bend+0.018'f32*brace
+  let torsoIncline=if cradle:max(incline*bend,bow) else:incline*bend
+  var stance=Stance(incline:torsoIncline,
+    turn:if cradle: -0.14'f32*weight else: -0.075*weight,
+    bank: -0.024*weight,
+    pelvicTurn:if cradle: -0.055'f32*weight else: -0.032*weight)
   if mug:
     stance.bank= -0.148*weight
     stance.turn= -0.225*weight
@@ -635,7 +668,7 @@ func feet[P](track:ActorTrack[P],t:Tick,bend=0'f32,weight=0'f32,brace=0'f32,mug=
   if rest==0:
     result=r.style.plantedBeat(soles,stance,
       leftLoad=0.5+0.16*weight,pelvisMix=0.5+0.065*weight,
-      back=0.030*bend+0.018*brace,drop=0.012+crouch*bend+0.028*brace,hang=0)
+      back=backShift,drop=0.012+crouch*bend+0.028*brace,hang=0)
   else:
     # At rest the hip rides up over the loaded leg and the other knee gives.
     # The shoulders tip the other way to keep the head over the feet.
@@ -656,7 +689,7 @@ func feet[P](track:ActorTrack[P],t:Tick,bend=0'f32,weight=0'f32,brace=0'f32,mug=
     result=r.style.plantedBeat(soles,stance,
       leftLoad=clamp(0.5+0.16*weight+0.5*load,0'f32,1'f32),
       pelvisMix=clamp(0.5+0.065*weight+0.27*load,0'f32,1'f32),
-      back=0.030*bend+0.018*brace-rest*sway.ahead,lateralOffset=rest*sway.side,
+      back=backShift-rest*sway.ahead,lateralOffset=rest*sway.side,
       drop=0.012+crouch*bend+0.028*brace,hang=0,soleHeading=turned)
   var floorPt=mark.floor
   floorPt[1]=evalGroundY(heightFn,floorPt[0],floorPt[2],floorPt[1])
@@ -807,12 +840,25 @@ func mugMount*[A](state:PropState[A]):Pose =
   ## Ceramic cup authored from its foot, loop on -X, grip 55 mm up.
   translation[Local,Local](state.center-vec3(0,0.055,0))*yaw(radians(state.heading))
 
+func isCradleSocket[A,P,V](s:StagePlan[A,P,V],item:P):bool =
+  if not s.hasPropSpec[item]: return false
+  let spec=s.propSpecs[item]
+  let pref=s.propSocketNames[item]
+  for side in [hsRight,hsLeft]:
+    try:
+      if selectGripSocket(spec,side,pref).kind==gkCradleSupport:
+        return true
+    except ValueError:
+      discard
+  false
+
 func propPose*[A,P,V](s:StagePlan[A,P,V],item:P,t:Tick):Pose =
   ## Full 6-DOF world pose (Local -> World) for `item` at tick `t`,
   ## combining translation, yaw heading, and natural carrying wrist tilt/sway
   ## during lifts and walking strides so liquids respond physically.
   let state=s.propAt(item,t)
   let footDrop=if s.hasPropSpec[item]:s.propSpecs[item].boundsCenter[1] else:0.055'f32
+  let swayScale=if s.isCradleSocket(item):0.25'f32 else:1.0'f32
   var carryPitch=0'f32
   var carryRoll=0'f32
   if state.held:
@@ -832,8 +878,8 @@ func propPose*[A,P,V](s:StagePlan[A,P,V],item:P,t:Tick):Pose =
         let h=m.handlingAt(n,s.feel[item],hand[1]-desk[1]).height
         let drawWave=sin(h*PI.float32)
         let sideSign=if m.grip.primary==leftHand:1'f32 else: -1'f32
-        carryRoll+=sideSign*0.055'f32*drawWave
-        carryPitch-=0.045'f32*drawWave
+        carryRoll+=swayScale*sideSign*0.055'f32*drawWave
+        carryPitch-=swayScale*0.045'f32*drawWave
         break
     for step in track.paths:
       if n<step.start:break
@@ -844,8 +890,8 @@ func propPose*[A,P,V](s:StagePlan[A,P,V],item:P,t:Tick):Pose =
         let walkBlend=ease(0'f32,0.14'f32,elapsed)*ease(0'f32,0.14'f32,remain)
         let phase=w.gait.phase
         let sideSign=if state.grip.primary==leftHand:1'f32 else: -1'f32
-        carryRoll+=walkBlend*(0.055'f32*sin(phase)+0.22'f32*w.stance.bank)
-        carryPitch+=walkBlend*(0.038'f32*cos(2'f32*phase)+sideSign*0.022'f32*sin(phase)+0.18'f32*w.stance.incline)
+        carryRoll+=swayScale*walkBlend*(0.055'f32*sin(phase)+0.22'f32*w.stance.bank)
+        carryPitch+=swayScale*walkBlend*(0.038'f32*cos(2'f32*phase)+sideSign*0.022'f32*sin(phase)+0.18'f32*w.stance.incline)
         break
   translation[Local,Local](state.center)*
     yaw(radians(state.heading))*
@@ -926,6 +972,9 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
   var active=false
   var activeProp:P
   var hasActiveProp=false
+  var cradlePlacing=false
+  var cradleBow=0'f32
+  var cradleDeskY= -1e6'f32
   var assist=1'f32
   var phase=[1'f32,1'f32]
   var through:array[2,bool]
@@ -1007,6 +1056,13 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
     attend=near*glide(ready/0.54)
     let surface=if m.kind==placing:m.target else:m.source
     bend=role.workDepth(surface,floorY)*near*glide(ready/0.97)
+    if m.kind==placing and s.isCradleSocket(m.prop):
+      cradlePlacing=true
+      cradleBow=0.18'f32*near*glide(ready/0.97)
+      if s.hasPropSpec[m.prop]:
+        cradleDeskY=m.target[1]-s.propSpecs[m.prop].boundsCenter[1]
+      else:
+        cradleDeskY=m.target[1]
     weight=side*near*glide(ready/0.71)*(1-0.48*glide((ready-0.54)/0.46))
     if m.walking:
       bend=near*glide(ready/0.94)
@@ -1041,8 +1097,10 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
     for step in track.paths:
       let landed=int64(step.path.arrivalTick)
       rest*=1-blendTime(n,step.start-33600,step.start)*(1-blendTime(n,landed+9600,landed+81600))
-  var w=track.feet(t,bend,weight,cue.brace,grip.vessel,grip.around,rest,s.heightFn)
-  var play=track.acting.playAt(int(n))
+  var w=track.feet(t,bend,weight,cue.brace,grip.vessel,grip.around,rest,s.heightFn,
+    cradle=cradlePlacing,bow=cradleBow)
+  let voiceTick=if s.readingClock.len==0:int(n) else:int(mapPlanToScene(s.readingClock,t))
+  var play=track.acting.playAt(voiceTick)
   let tension=0.41*cue.brace+0.26*cue.effort
   play.brace+=tension*(1-play.brace)
   play.pitch+=0.041*cue.brace+0.015*cue.guard
@@ -1178,7 +1236,39 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
           )
           let rotOff=apply(yaw(radians(result.handYaw[i])),Direction[Local](handOffset)).rawVec3
           wrist=contactWorld+apply(w.placement,Direction[Local](rotOff)).rawVec3
-        of gkFlatPinch,gkRimPinch,gkShaftPower,gkCradleSupport:
+        of gkCradleSupport:
+          result.cradle[i]=strength
+          result.closure[i]=0.25'f32*strength
+          let cradleWithdraw=1'f32-glide((u-0.40'f32)/0.60'f32)
+          let baseCenter=apply(pPose,localPoint(0'f32,solved.socket.localPos[1],0'f32)).rawVec3
+          # During mid-air carry (`fp = 0`), the palm supports directly underneath the platter foot.
+          # During the final ~95 mm of set-down onto a solid tabletop (`fp: 0 -> 1`), the hand
+          # glides smoothly rearward out from underneath onto the rear flared rim so both palm
+          # and shirt cuff stay strictly above the tabletop (`0` table plunge, `0` rim clipping).
+          let floorProx=if cradlePlacing and cradleDeskY > -1e5'f32:
+                          clamp(1'f32-(baseCenter[1]-cradleDeskY)/0.095'f32,0'f32,1'f32)
+                        else: 0'f32
+          let fp=glide(floorProx)
+          if grip==bothHands:
+            let halfUnder=0.42'f32*spec.boundsSize[0]
+            let sideWorld=unit(apply(w.placement,Direction[Local](vec3(sign,0'f32,0'f32))).rawVec3)
+            let anchorWorld=baseCenter+sideWorld*halfUnder
+            result.handYaw[i]= -sign*0.20'f32*strength
+            let handOffset=vec3(
+              sign*(0.028'f32*arc+0.024'f32*cradleWithdraw+0.032'f32*fp),
+              -0.016'f32+0.025'f32*arc+0.062'f32*fp,
+              -0.082'f32-0.12'f32*cradleWithdraw-0.115'f32*fp
+            )
+            let rotOff=apply(yaw(radians(result.handYaw[i])),Direction[Local](handOffset)).rawVec3
+            wrist=anchorWorld+apply(w.placement,Direction[Local](rotOff)).rawVec3
+          else:
+            let handOffset=vec3(
+              sign*(0.018'f32*arc),
+              -0.018'f32+0.025'f32*arc+0.062'f32*fp,
+              -0.082'f32-0.12'f32*cradleWithdraw-0.115'f32*fp
+            )
+            wrist=baseCenter+apply(w.placement,Direction[Local](handOffset)).rawVec3
+        of gkFlatPinch,gkRimPinch,gkShaftPower:
           let anchorWorld=
             if grip==bothHands:
               let halfX=0.5'f32*spec.boundsSize[0]+0.004'f32
@@ -1261,7 +1351,7 @@ func stageAt*[A,P,V](s:StagePlan[A,P,V],a:A,t:Tick):StagePose =
     # watch. With no cue they also glance away, as listeners and talkers do.
     let traits=track.acting.bodyTraits
     let sec=n.float32/48000
-    let habit=gazeTiming(if track.acting.speakingAt(int(n)):talking else:listening)
+    let habit=gazeTiming(if track.acting.speakingAt(voiceTick):talking else:listening)
     let gap=max(0.4'f32,length(result.focus-w.placement.translationPart-vec3(0,1.5,0)))
     let look=habit.lookAt(traits.identity,sec,min(4'f32,4'f32/gap),
       glances=track.looks.len==0 and not active)
@@ -1300,7 +1390,7 @@ func stageLook*(pose:StagePose,role:Performer,build:TorsoBuild,t:Tick):ActingPos
   let note=shiftFocus(mark,mark,0,follow=0.61).pursue(Point[World](aim)).directLook(role,t,face,
     p.reaction,lean=p.lean,
     bank=p.bank,pitchShare=0.48,pitchOffset=p.pitch+0.096*pose.nod)
-  result=w.carryStep(note.carrySpeech(p.posture,nodShare=0.47),build)
+  result=w.carryStep(note.carrySpeech(p,nodShare=0.47),build)
   # Tilt from the base of the neck, not the eye centre. Keep this out
   # of the shoulder transform used for IK, and respect a high eye mark.
   let down=ease(0.16,0.76,-aim[1])
@@ -1312,7 +1402,6 @@ func stageLook*(pose:StagePose,role:Performer,build:TorsoBuild,t:Tick):ActingPos
   let base=w.lift+p.posture.stance.shift+vec3(0,-0.115,0)
   result.body.head=translation[Local,Local](base)*roll(radians(bank))*
     pitch(radians(bow+incline))*translation[Local,Local](base*(-1))*result.body.head
-  result.body.tongue=p.speech.tongue
 
 func finishStage*[A,P,V](b:StageBuilder[A,P,V]):StagePlan[A,P,V] =
   if b.plan.cuts.len==0 or b.plan.cuts[^1].at>=b.plan.span:
@@ -1554,16 +1643,28 @@ proc stagePalm*(pose:StagePose,hands:HandAnchors,i:int):tuple[mount:Pose,hand:Ha
   let sign=2*i.float32-1
   let follow=pose.body.wristWeight*(1-r)
   let axis=pose.body.swingingAxis(hands.axis[i],i,follow)
-  let rot=pitch(radians(arctan2(axis[2],axis[1])*(1-r)+1.5708*r))*
-    roll(radians(-arcsin(axis[0])*(1-r)))*yaw(radians(-sign*1.5708))*stretch(sign,1,1)
+  let cradle=clamp(pose.cradle[i],0'f32,1'f32)
   let hook=pose.hook[i]
   let wrap=pose.wrap[i]
-  let tilt=pitch(radians(0.53616*hook+0.04489*wrap))*roll(radians(sign*(0.11737*hook-0.12216*wrap)))
+  let rot=if cradle>0.01'f32:
+      let yawSpin= -sign*(1.5708'f32+1.5708'f32*cradle)
+      pitch(radians(arctan2(axis[2],axis[1])*(1-r)+1.5708*r))*
+        roll(radians(-arcsin(axis[0])*(1-r)))*yaw(radians(yawSpin))*stretch(sign,1,1)
+    else:
+      pitch(radians(arctan2(axis[2],axis[1])*(1-r)+1.5708*r))*
+        roll(radians(-arcsin(axis[0])*(1-r)))*yaw(radians(-sign*1.5708))*stretch(sign,1,1)
+  let tilt=if cradle>0.01'f32:
+      pitch(radians(0.53616*hook+0.04489*wrap-0.22'f32*cradle))*
+        roll(radians(sign*(0.11737*hook-0.12216*wrap)))
+    else:
+      pitch(radians(0.53616*hook+0.04489*wrap))*roll(radians(sign*(0.11737*hook-0.12216*wrap)))
   let orient=tilt*rot*moveBy(0,0.022,0)
   result.mount=translation[Local,Local](hands.wrist[i])*yaw(radians(pose.handYaw[i]+sign*0.25598*hook))*orient
   let curl=clamp(pose.closure[i]+pose.idleCurl[i],0'f32,1'f32)
   result.hand=if wrap>0:wrappedHand(pose,i,orient)
               elif hook>0:loopHand(hook)
+              elif cradle>0.01'f32:
+                castHand(blendHandPose(roundPose(curl),plateCradleHandPose(curl),cradle),1)
               elif follow>0 and r==0:
                 castHand(pose.body.trailingDigits(roundPose(curl),i,follow),1)
               else:ballGrip(curl,levels=1)

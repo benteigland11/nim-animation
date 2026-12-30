@@ -137,6 +137,32 @@ vec3 detail(ivec2 p,int i,ivec2 size) {
 }
 
 const vec3 luma=vec3(0.2126,0.7152,0.0722);
+vec3 applyGrade(vec3 rgbIn) {
+  if (gradeLiftActive.w<=0.5) return rgbIn;
+  vec3 c=max(max(rgbIn,vec3(0.0))*gradeGainSat.xyz+gradeLiftActive.xyz,vec3(0.0));
+  vec3 invG=gradeInvGammaContrast.xyz;
+  if (any(notEqual(invG,vec3(1.0)))) {
+    c=vec3(
+      c.r>0.0 ? pow(c.r,invG.r) : 0.0,
+      c.g>0.0 ? pow(c.g,invG.g) : 0.0,
+      c.b>0.0 ? pow(c.b,invG.b) : 0.0
+    );
+  }
+  float contrast=gradeInvGammaContrast.w;
+  if (contrast!=1.0) {
+    c=vec3(
+      c.r>0.0 ? 0.18*pow(c.r*(1.0/0.18),contrast) : 0.0,
+      c.g>0.0 ? 0.18*pow(c.g*(1.0/0.18),contrast) : 0.0,
+      c.b>0.0 ? 0.18*pow(c.b*(1.0/0.18),contrast) : 0.0
+    );
+  }
+  float sat=gradeGainSat.w;
+  if (sat!=1.0) {
+    float lum=dot(c,luma);
+    c=max(vec3(0.0),vec3(lum)+sat*(c-vec3(lum)));
+  }
+  return c;
+}
 vec3 mapFilm(vec3 rgbIn) {
   vec3 c=max(rgbIn,vec3(0));
   if (film.x==0u) return clamp(c*(2.51*c+0.03)/(c*(2.43*c+0.59)+0.14),0,1);
@@ -243,7 +269,7 @@ void main() {
   if (!inside) return;
   if (pass==1) {
     if (film.w==1u) {
-      outputPixels[i]=vec4(detail(p,i,size),1);
+      outputPixels[i]=vec4(applyGrade(detail(p,i,size)),1);
     } else {
       // Match modeling_pixel_resolve_nim. Average linear light. Resolve
       // identity by coverage, nearest foreground depth, then scan order.
@@ -261,24 +287,25 @@ void main() {
           votes=count;
         }
       }
-      outputPixels[i]=vec4(mean,1);
+      outputPixels[i]=vec4(applyGrade(mean),1);
       reducedZ[i]=depths[best];
       reducedIds[i]=ids[best];
     }
   } else if (pass==2) {
+    float thresh=gradeExtra.x>0.0 ? gradeExtra.x : 0.95;
     vec3 c=vec3(0);
     for (int y=0;y<4;y++) for(int x=0;x<4;x++) {
       ivec2 q=p*4+ivec2(x,y);
-      if (all(lessThan(q,size))) c+=max(outputPixels[q.y*size.x+q.x].xyz-0.95,vec3(0))/16;
+      if (all(lessThan(q,size))) c+=min(max(outputPixels[q.y*size.x+q.x].xyz-thresh,vec3(0)),vec3(glowLimit))/16;
     }
     light[i]=vec4(c,0);
   } else if (pass==3 || pass==4) {
     vec3 sum=vec3(0);
     int radius=radii[band];
-    for (int k=-2*radius;k<=2*radius;k++) {
+    for (int k=-glowReach*radius;k<=glowReach*radius;k++) {
       int offset=pass==3 ? p.y*small.x+clamp(p.x+k,0,small.x-1) :
                            clamp(p.y+k,0,small.y-1)*small.x+p.x;
-      sum+=(pass==3 ? light[offset].xyz : tmp[offset].xyz)*taps[band*17+abs(k)];
+      sum+=(pass==3 ? light[offset].xyz : tmp[offset].xyz)*taps[band*glowWide+abs(k)];
     }
     if (pass==3) tmp[i]=vec4(sum,0); else light[i]=vec4(sum,0);
   } else if (pass==5) {

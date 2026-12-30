@@ -10,6 +10,7 @@ type
     time: float32
     value: T
     outgoing: Interpolation
+  TrackCue*[T] = Cue[T] ## Unambiguous name when another module also exports a Cue.
   Track*[T] = object
     keys: seq[Cue[T]]
   Rail*[Space] = object

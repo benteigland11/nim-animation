@@ -1,6 +1,5 @@
 ## Included by speech.nim. Keep the recorded timing and acoustic drive. Fit
 ## vowel trajectories and consonant detail once, then sample in any order.
-from std/algorithm import lowerBound
 from std/math import sqrt
 
 const dictionUnits = [partLips,roundLips,corners,upperLipUp,lowerLipDown,
@@ -81,15 +80,14 @@ func tongueTarget(symbol:string,vowel:Expression):TonguePose =
 
 func expressiveSpeech*(phones:openArray[Phone],duration:int,amount=1'f32,
                        effort=1'f32,referenceRms=0.115'f32):SpeechTrack =
-  ## Drop-in track for phrase/deliver and actorPlan. Zero is the original
-  ## performance. No changes to acoustic cues, source ticks or raw articulate.
+  ## Explicit detail mix for diagnostic studies. Timing, closures and the
+  ## acoustic envelope stay active at every setting.
   ## Keep referenceRms fixed across a recording. Set effort=0 to keep the
   ## phonetic detail without the extra response to changes in vocal power.
   if not (amount>=0 and amount<=1):raise newException(ValueError,"Expected diction amount in [0,1]")
   if not (effort>=0 and effort<=1 and referenceRms>0 and referenceRms<=1):
     raise newException(ValueError,"Expected effort in [0,1] and a positive RMS reference up to one")
-  result=speechTrack(phones,duration)
-  if amount==0:return
+  result=baseTrack(phones,duration)
   result.dictionAmount=amount
   result.effortAmount=effort
   result.referenceRms=referenceRms
@@ -98,7 +96,6 @@ func expressiveSpeech*(phones:openArray[Phone],duration:int,amount=1'f32,
     let stop=if i==phones.high:duration else:phones[i+1].tick
     let span=stop-p.tick
     if span==0:continue
-    if shape(p.symbol)[seal]>=lipContact:result.contacts.add p.tick
     # eSpeak can insert a tiny silence at a word boundary.
     if p.symbol in ["_","_:"] and span<720:continue
     let (first,last)=trajectory(p.symbol)
@@ -124,15 +121,6 @@ func targetAt(track:SpeechTrack,t:int,tongue:var TonguePose):Expression =
   tongue=a.tongue
   for dst,y in fields(tongue,b.tongue):dst+=(y-dst)*u
   for k in dictionUnits:result[k]=a.pose[k]+(b.pose[k]-a.pose[k])*u
-
-func contactAt(track:SpeechTrack,tick:int):float32 =
-  # A 42 ms plateau covers the nearest 24 fps sample at every possible
-  # phase. Extend only contact, never the acoustic cue or the whole jaw.
-  let i=track.contacts.lowerBound(tick)
-  var distance=2400
-  if i>0:distance=min(distance,tick-track.contacts[i-1])
-  if i<track.contacts.len:distance=min(distance,track.contacts[i]-tick)
-  lipContact*(1-ease(1008,2400,float32(distance)))
 
 func vocalDrive(plan:Phrasing,tick:int):tuple[mouth,face:float32] =
   # Read the original 10 ms measurements before the voicing gate saturates.
@@ -183,10 +171,9 @@ func shapeDiction(plan:Phrasing,tick:int,s:var DeliverySample) =
         of protrude,roundLips,lipRollOut:forward.weights[i]/forward.total
         else:lips.weights[i]/lips.total
       target[k]+=pose[k]*weight
-  let contact=max(s.face[seal],track.contactAt(tick))
+  let contact=s.face[seal]
   let freedom=1-ease(0.12,lipContact,contact)
   for dst in fields(s.tongue):dst*=track.dictionAmount*freedom
-  s.face[seal]+=track.dictionAmount*(contact-s.face[seal])
   let effort=0.78+0.28*s.voice+0.17*s.emphasis
   let drive=plan.vocalDrive(tick)
   let vowel=ease(0.05,0.18,target[partLips])*freedom

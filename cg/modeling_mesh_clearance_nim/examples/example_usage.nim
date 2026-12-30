@@ -13,3 +13,10 @@ let panel = contactSurface(flap,faces)
 var witness: Clearance
 doAssert not stock.firstContact(panel,0.1,witness)
 doAssert stock.firstContact(panel,0.5,witness)
+# A thin sheet traverses a fixed plate between two clear poses.
+var above,below=plate
+for v in above.mitems:v[1]=1
+for v in below.mitems:v[1]= -1
+var hit:SweepHit
+doAssert sweepContact(sweptSurface(above,below,faces),sweptSurface(plate,plate,faces),0,hit)
+doAssert hit.witnessed and hit.sample==0.5

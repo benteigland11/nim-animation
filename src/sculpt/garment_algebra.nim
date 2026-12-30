@@ -642,12 +642,20 @@ func buildPipingMesh(segs: seq[BoundarySeg], radiusM: float32): Mesh =
   result.uv = newSeqOfCap[array[2, float32]](segs.len * sides * 2)
   result.triangles = newSeqOfCap[array[3, int32]](segs.len * sides * 2)
 
+  var lastTangent = vec3(1.0'f32, 0.0'f32, 0.0'f32)
   for seg in segs:
     let dir = seg.b - seg.a
     let segLen = length(dir)
-    if segLen < 1e-5'f32: continue
-    let tAxis = dir * (1.0'f32 / segLen)
-    let nAvg = unit(seg.na + seg.nb)
+    # Keep deterministic vertex/triangle count across animation frames for GPU warm-refit.
+    let tAxis =
+      if segLen >= 1e-5'f32:
+        let t = dir * (1.0'f32 / segLen)
+        lastTangent = t
+        t
+      else:
+        lastTangent
+    let nSum = seg.na + seg.nb
+    let nAvg = if length(nSum) >= 1e-5'f32: unit(nSum) else: tangentFrame(tAxis).t
     var bAxis = cross(tAxis, nAvg)
     if length(bAxis) < 1e-4'f32:
       bAxis = tangentFrame(tAxis).b
@@ -656,7 +664,9 @@ func buildPipingMesh(segs: seq[BoundarySeg], radiusM: float32): Mesh =
     let uAxis = unit(cross(bAxis, tAxis))
     # Slight outward bias (+0.45*radius along surface normal) so binding hugs the outside of cloth
     let ca = seg.a + seg.na * (radiusM * 0.45'f32)
-    let cb = seg.b + seg.nb * (radiusM * 0.45'f32)
+    var cb = seg.b + seg.nb * (radiusM * 0.45'f32)
+    if length(cb - ca) < 1e-5'f32:
+      cb = ca + tAxis * 1e-5'f32
     let baseIdx = int32(result.vertices.len)
     for k in 0 ..< sides:
       let ang = TwoPi * k.float32 / sides.float32

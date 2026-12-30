@@ -19,14 +19,20 @@ let
   open=rig.pose(0.25)
   lifted=rig.pose(0.25,TonguePose(tip:1,blade:0.7,advance:0.8))
 
-doAssert still.pieces.len==15
+doAssert still.pieces.len==16
 for i,p in still.pieces:
   let q=open.pieces[i]
   let r=lifted.pieces[i]
   doAssert p.mesh.vertices==repeat.pieces[i].mesh.vertices
   doAssert p.finish.base==repeat.pieces[i].finish.base
   doAssert p.mesh.triangles==q.mesh.triangles and q.mesh.triangles==r.mesh.triangles
-  if "/mandible/" in p.id.string:
+  if p.id.string.endsWith("/vault"):
+    # The roof stays fixed while the floor follows the mandibular stroke.
+    for vertex in p.mesh.vertices:
+      let delta=apply(q.toWorld,vertex).rawVec3-apply(p.toWorld,vertex).rawVec3
+      let fraction=(1-vertex.rawVec3[1])*0.5
+      doAssert abs(delta[1]+fraction*0.0075)<1e-6
+  elif "/mandible/" in p.id.string:
     doAssert length(q.origin-p.origin-vec3(0,-0.0075,-0.00475))<1e-6
   else:doAssert p.origin==q.origin
   if p.id.string.endsWith("/tongue"):
@@ -113,7 +119,7 @@ let stock=studyShot(0,Tick(0),expression(),true,stock=true)
 var count=0
 for piece in stock.art.pieces:
   if "/mouth/" in piece.id.string:inc count
-doAssert count==13
+doAssert count==14
 
 for i,name in studyNames:
   let closed=interior(i,33600)

@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "id": "data-capture-clip-nim",
+    "name": "Capture Clip",
+    "version": "1.0.0",
+    "domain": "data",
+    "tags": [
+      "motion-capture",
+      "mocap",
+      "bvh",
+      "skeleton",
+      "kinematics"
+    ]
+  },
+  "description": "Read recorded human motion from BVH motion capture text. Joint positions, rotations and tips at any time by forward kinematics, joint speed relative to the body, and a list of fast strokes such as punches, kicks or swings with their start, peak and end.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

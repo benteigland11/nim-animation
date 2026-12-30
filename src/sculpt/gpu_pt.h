@@ -40,6 +40,9 @@ typedef struct {
   uint32_t timer_query;
   SculptGpuDevice info;
   void *finish;
+  uint32_t staging; /* host memory the card copies into, kept mapped */
+  int64_t staging_cap;
+  void *staging_map;
 } SculptGpuPt;
 
 /* Select discrete GPU (prefer RX 7900 XTX > RX 7900 XT > iGPU > llvmpipe), or specific device_idx >= 0. */

@@ -30,10 +30,14 @@ const gpuRayQueries* = defined(sculptRayQuery) or
 
 when defined(sculptWavefront) and (not gpuRayQueries or defined(sculptGpuDeform)):
   {.error:"Use sculptWavefront with sculptRayQuery and CPU-expanded strands".}
-import std/math
+import std/[math, strutils, importutils, locks]
 when defined(animWithGl):
-  import std/[monotimes, times, strutils]
-import ./api, ./studio
+  import ./gpu_slots
+when defined(animWithGl):
+  import std/[monotimes, times]
+import ./api, ./studio, ./rows
+from ./trace import WorldMesh, build, close
+import ./shadow_world
 from ./dermis import epidermalBody, grainOrigin, grainCutoff
 from ./director import DeviceFrame
 when defined(animWithGl) and defined(sculptDevelopment):
@@ -66,6 +70,8 @@ type
     refitted*,historyReused*: bool
     hostWorkMs*:float64 ## CPU work issued inside the dispatch interval, not additive.
     hipMs*,finishMs*:float64
+    gatherMs*:float64 ## Adding one shutter slice to the exposure on the card.
+    overlayMs*:float64 ## Host drawing on the linear picture, with both copies.
     hipBudgetMB*:int ## Requested OIDN working memory, zero for the library default.
     imageReadbackBytes*:int ## Pixel planes copied to the host, excluding status and sample counters.
     gpuRefitMs*:float64
@@ -80,6 +86,8 @@ type
     shaderCacheHits*,shaderCompiles*:uint32 ## Disk reuse and shaderc calls this frame.
     rayGroups*,rebuiltGroups*,priorityTiles*,standardTiles*:int
     streamedPrimitives*,materialVertices*,atlasSamples*,bakedSamples*,stationaryVertices*:int
+    keptSkinSamples*:int ## Part of `bakedSamples` copied from the last bake, not shaded again.
+    shadowMeshesBuilt*,shadowMeshesKept*:int ## Ray structures for light in dusty air.
     updatedPrimitives*,facingPrimitives*,geometryBytes*,geometryUploadBytes*:int
     hitPrograms*,callbackVertices*,residentStrands*:int
     samplePixels*:array[3,int] ## Sensor pixels at low, intermediate and full cost.
@@ -141,6 +149,34 @@ type
     clipPlanes*: Vec4
     eyeLamp*,eyeIntensity*:Vec4
     zenithExposure*: array[4, float32]   ## zenith.rgb, exposure
+    lampRange*: array[4, uint32]         ## first lamp in the emitter buffer, lamp count
+    hazeLow*,hazeHigh*: Vec4             ## mist box and extinction on the way from a lamp
+    cloudSun*,cloudLight*,cloudDrift*: Vec4 ## from OpenAir.cloudLanes
+    distanceHaze*,hazeShape*: Vec4       ## extinction and start, then scale height and horizon colours
+    airExtinctionHaze*: Vec4             ## sky.extinction.rgb, sky.hazeStart
+    airGridLowStep*: Vec4                ## LightGrid.low.xyz, raymarch step
+    airGridHighAlbedo*: Vec4             ## LightGrid.high.xyz, sky.air.albedo
+    airGridScaleG*: Vec4                 ## LightGrid.scale.xyz, phase asymmetry g
+    airGridDimsBase*: array[4, uint32]   ## nx, ny, nz, base GpuEmitter index in emitters[]
+    airGridMeta*: Vec4                   ## sunScatter, bounded (1/0), hasExtinction (1/0), 0
+
+  GpuAirHeader* {.bycopy.} = object
+    extinctionHaze*: Vec4                ## sky.extinction.rgb, sky.hazeStart
+    lowStep*: Vec4                       ## LightGrid.low.xyz, raymarch step
+    highAlbedo*: Vec4                    ## LightGrid.high.xyz, sky.air.albedo
+    scaleG*: Vec4                        ## LightGrid.scale.xyz, phase asymmetry g
+    dimsBase*: array[4, uint32]          ## nx, ny, nz, base GpuEmitter index in emitters[]
+    meta*: Vec4                          ## sunScatter, bounded (1/0), hasExtinction (1/0), 0
+
+  GpuAirGrid* = object
+    bounded*, hasExtinction*: bool
+    extinction*: Vec3
+    hazeStart*: float32
+    lo*, hi*, scale*: Vec3
+    nx*, ny*, nz*: int32
+    step*, albedo*, g*, sunScatter*: float32
+    header*: GpuAirHeader
+    voxels*: seq[Vec4]                   ## Flat (z*ny+y)*nx+x: rgb = source/m, a = sigma_t/m
 
 func gpuTransportId*(mode,renderer:string):string =
   ## The pipeline also moves bound strand placement onto the GPU.
@@ -206,6 +242,9 @@ when defined(animWithGl):
       timer_query: uint32
       info: CSculptGpuDevice
       finish:pointer
+      staging:uint32
+      staging_cap:int64
+      staging_map:pointer
 
   {.push importc, cdecl.}
   proc sculpt_gpu_init(pt: ptr CSculptGpuPt, prefer_hardware, force_device_idx: int32,
@@ -232,12 +271,13 @@ when defined(animWithGl):
 type
   BvhLayout = object
     order: seq[int32]
+    count: int ## Primitives in scene order, when hardware rays bring their own tree.
     nodes: seq[GpuBvhNode]
     cost: float64
     reused: bool
   RefitPart = object
     active:bool
-    points,fibres,steps:int
+    points,fibres,steps,first:int
     finish:Finish
     fit:typeof(Piece().anatomy)
     rest:seq[Vec3]
@@ -255,15 +295,37 @@ type
     varying:seq[Vec3]
     finish:Finish
     mount:Affine[Local,World]
+    atlasRows:int
+  SkinBake = object
+    ## One finished skin lattice and everything it was made from.
+    steps:int
+    span:float32
+    finish:Finish
+    fit:typeof(Piece().anatomy)
+    tris:seq[array[3,int32]]
+    rest:seq[Vec3]
+    uv:seq[array[2,float32]]
+    samples:seq[PrimaryMaterial]
+    used:bool
   RefitPlan = object
     fixed:seq[FixedSurface]
+    bakes:seq[SkinBake] ## Skin of the last whole read, which outlives a change of topology.
     height:int
     parts:seq[RefitPart]
     batches:seq[uint32]
     positions,attributes:seq[float32]
     liveSamples:seq[PrimaryMaterial]
     eye:Vec3
+  FilmLook = object
+    ## What finishing needs from the light of one instant.
+    film:uint32
+    bloom,halation,grain,focus,aperture:float32
+    stratified:bool
+    gradeActive:bool
+    gradeLift,gradeInvGamma,gradeGain:Vec3
+    gradeContrast,gradeSaturation,bloomThreshold:float32
   GpuPathTracer* = object
+    missing:string  ## Last reported gap, so each is said once.
     initialized*: bool
     device*: GpuPtDeviceInfo
     ledger*: GpuPtLedger
@@ -273,6 +335,14 @@ type
       compiledHash: string
       layout: BvhLayout
       plan:RefitPlan
+      ahead:RootRef ## SceneGeometry of the next slice, read while this one was traced.
+      shadows:ShadowWorld ## What blocks light in dusty air, kept between frames.
+      envCache:seq[Vec4]
+      envValid,envUploaded,envHardware,envClouds:bool
+      envFunc:Environment
+      envAir:OpenAir
+      envTick:Tick
+      envEye:Vec3
       when gpuRayQueries:
         rayState:pointer
       when defined(sculptDevelopment):
@@ -281,6 +351,10 @@ type
         owner:HistoryOwner
         previous:PrevSceneState
         previousLens:array[2,float32]
+        middle:PrevSceneState  ## Halfway through an exposure of several slices.
+        middleLook:FilmLook
+        matches:seq[PieceMatch] ## Its pieces, found in the previous frame.
+        canvas:Image  ## Host copy of the linear picture for overlays, reused.
         feedbackReady:bool
         pressure:float32
 
@@ -298,7 +372,7 @@ func surfaceSlot(programs:var seq[SurfaceProgram],piece:Piece):int =
   let m=piece.finish
   if m.program.glsl==nil:return 0
   if m.program.host!=m.shader or m.dermis!=nil or m.pigment!=nil or
-     m.transmission!=0 or m.sheen!=0 or piece.mesh.curveSegments.len!=0:
+     m.transmission!=0 or piece.mesh.curveSegments.len!=0:
     raise newException(ValueError,"Unsupported dual surface composition on " & string(piece.id))
   for i,program in programs:
     if program.glsl==m.program.glsl:return i+1
@@ -310,6 +384,18 @@ func surfaceCases(scene:Sculpture):string =
   for piece in scene.pieces:discard programs.surfaceSlot(piece)
   for i,program in programs:
     result.add "case " & $(i+1) & ": {\n" & program.glsl() & "break; }\n"
+
+func surfaceOpacityMask(scene:Sculpture):string =
+  ## Compile-time mask so GPU `coverage()` skips `evalDual()` for opaque dual surfaces.
+  var programs:seq[SurfaceProgram]
+  for piece in scene.pieces:discard programs.surfaceSlot(piece)
+  var cases = ""
+  for i,program in programs:
+    if program.writesOpacity:
+      cases.add "    case " & $(i+1) & ": return true;\n"
+  if cases.len == 0:
+    return "  return false;\n"
+  "  switch(slot) {\n" & cases & "    default: return false;\n  }\n"
 
 func packedUV(uv:array[2,float32]):float32 =
   # IEEE bits are copied straight to std430. Preserve the geometry stride.
@@ -337,26 +423,246 @@ func blendFields():string {.compileTime.} =
     else:{.error:"Unrecognized surface sample lane".}
 
 type TransportFeatures = object
-  hasTissue,hasCoverage,hasSun,hasFibers,hasDetail,hasPupil,layeredShadows:bool
+  hasTissue,hasCoverage,hasSun,hasFibers,hasDetail,hasPupil,layeredShadows,hasLamps,hasHaze,hasClouds:bool
 
-func features(scene:Sculpture,sky:Studio):TransportFeatures =
+const
+  gpuAir* = not defined(sculptPristine)
+    ## Point lights, spotlights, bounded mist LightGrids and distance haze act on the GPU as on the CPU.
+    ## Finished films built with `sculptPristine` keep the look they had.
+  gpuVolumetrics* = gpuAir
+  horizonSteps = 256  ## Horizon colours around the eye, four to an emitter row.
+
+func active*(g: GpuAirGrid): bool {.inline.} =
+  g.bounded or g.hasExtinction
+
+func packGpuAirGrid*(sky: Studio, grid: LightGrid, g = 0.0'f32): GpuAirGrid =
+  ## Pack a baked `LightGrid` and aerial `sky.extinction` / `sky.hazeStart` into a flat
+  ## GPU volumetric payload (`voxels`) plus std430 uniform header (`header`).
+  privateAccess(LightGrid)
+  for k in 0..2:
+    if not isFinite(sky.extinction[k]) or sky.extinction[k] < 0'f32:
+      raise newException(ValueError, "Invalid GPU air extinction")
+  if not isFinite(sky.hazeStart) or sky.hazeStart < 0'f32:
+    raise newException(ValueError, "Invalid GPU air hazeStart")
+  if not isFinite(g) or g <= -1'f32 or g >= 1'f32:
+    raise newException(ValueError, "Expected phase asymmetry g in (-1, 1)")
+  let hasExt = sky.extinction[0] > 0'f32 or sky.extinction[1] > 0'f32 or sky.extinction[2] > 0'f32
+  result.extinction = sky.extinction
+  result.hazeStart = sky.hazeStart
+  result.hasExtinction = hasExt
+  result.albedo = sky.air.albedo
+  result.g = clamp(g, -0.95'f32, 0.95'f32)
+  result.sunScatter = sky.air.sunScatter
+  if grid.occupied:
+    let nx = grid.size[0]
+    let ny = grid.size[1]
+    let nz = grid.size[2]
+    if nx < 2 or ny < 2 or nz < 2 or grid.data.len != nx * ny * nz or
+       not isFinite(grid.low) or not isFinite(grid.high) or
+       not isFinite(grid.scale) or not isFinite(grid.step) or grid.step <= 0'f32:
+      raise newException(ValueError, "Invalid baked LightGrid for GPU packing")
+    result.bounded = true
+    result.lo = grid.low
+    result.hi = grid.high
+    result.scale = grid.scale
+    result.nx = int32(nx)
+    result.ny = int32(ny)
+    result.nz = int32(nz)
+    result.step = grid.step
+    result.voxels = grid.data
+  result.header = GpuAirHeader(
+    extinctionHaze: [result.extinction[0], result.extinction[1], result.extinction[2], result.hazeStart],
+    lowStep: [result.lo[0], result.lo[1], result.lo[2], result.step],
+    highAlbedo: [result.hi[0], result.hi[1], result.hi[2], result.albedo],
+    scaleG: [result.scale[0], result.scale[1], result.scale[2], result.g],
+    dimsBase: [uint32(result.nx), uint32(result.ny), uint32(result.nz), 0'u32],
+    meta: [result.sunScatter, (if result.bounded: 1'f32 else: 0'f32),
+           (if result.hasExtinction: 1'f32 else: 0'f32), 0'f32],
+  )
+
+proc packGpuAirGrid*(sky: Studio, tick = Tick(0), world: ptr WorldMesh = nil, g = 0.0'f32): GpuAirGrid =
+  ## Bake `sky.air` (mist, puffs, lamps, and optional directional `sunScatter`) and pack it
+  ## together with `sky.extinction` / `sky.hazeStart` for GPU volumetric raymarching.
+  var grid: LightGrid
+  if sky.air.bounded:
+    grid = sky.air.bake(world, tick)
+    if grid.occupied and sky.air.sunScatter > 0'f32:
+      let sunScale = sky.air.sunScatter * sky.air.albedo * (0.25'f32 / float32(PI))
+      let light = sky.airSun
+      if light.energy != default(Vec3):
+        grid.lightFromSun(Direction[World](light.toward), light.energy * sunScale, world)
+  packGpuAirGrid(sky, grid, g)
+
+proc appendGpuAirGrid*(grid: GpuAirGrid, emitters: var seq[GpuEmitter], params: var GpuParams) =
+  ## Append packed `LightGrid` voxels to `emitters` (4 Vec4 voxels per GpuEmitter) and
+  ## populate the matching volumetric uniform header lanes in `GpuParams`.
+  let baseIdx = uint32(emitters.len)
+  var hdr = grid.header
+  if grid.bounded and grid.voxels.len > 0:
+    hdr.dimsBase[3] = baseIdx
+    for i in countup(0, grid.voxels.high, 4):
+      var lanes: array[4, Vec4]
+      for k in i..min(i + 3, grid.voxels.high):
+        lanes[k - i] = grid.voxels[k]
+      emitters.add GpuEmitter(p0InvArea: lanes[0], eUCdf: lanes[1], eVDensity: lanes[2], nPiece: lanes[3])
+  params.airExtinctionHaze = hdr.extinctionHaze
+  params.airGridLowStep = hdr.lowStep
+  params.airGridHighAlbedo = hdr.highAlbedo
+  params.airGridScaleG = hdr.scaleG
+  params.airGridDimsBase = hdr.dimsBase
+  params.airGridMeta = hdr.meta
+
+const sculptAirGlsl* = """
+#define SCULPT_CAMERA_AIR
+#define SCULPT_AIR_GLOWS
+
+vec4 sculptAirVoxel(uint idx) {
+  GpuEmitter e = emitters[airGridDimsBase.w + (idx >> 2u)];
+  uint k = idx & 3u;
+  return k == 0u ? e.p0InvArea : k == 1u ? e.eUCdf : k == 2u ? e.eVDensity : e.nPiece;
+}
+
+vec4 sculptAirLookup(vec3 p) {
+  ivec3 sz = ivec3(airGridDimsBase.xyz);
+  ivec3 ix = clamp(ivec3(floor(p)), ivec3(0), sz - ivec3(2));
+  vec3 f = clamp(p - vec3(ix), vec3(0.0), vec3(1.0));
+  uint nx = airGridDimsBase.x;
+  uint ny = airGridDimsBase.y;
+  uint plane = nx * ny;
+  uint i = (uint(ix.z) * ny + uint(ix.y)) * nx + uint(ix.x);
+  vec4 c000 = sculptAirVoxel(i);
+  vec4 c100 = sculptAirVoxel(i + 1u);
+  vec4 c010 = sculptAirVoxel(i + nx);
+  vec4 c110 = sculptAirVoxel(i + nx + 1u);
+  vec4 c001 = sculptAirVoxel(i + plane);
+  vec4 c101 = sculptAirVoxel(i + plane + 1u);
+  vec4 c011 = sculptAirVoxel(i + plane + nx);
+  vec4 c111 = sculptAirVoxel(i + plane + nx + 1u);
+  vec4 x00 = mix(c000, c100, f.x);
+  vec4 x10 = mix(c010, c110, f.x);
+  vec4 x01 = mix(c001, c101, f.x);
+  vec4 x11 = mix(c011, c111, f.x);
+  return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
+}
+
+vec3 cameraHaze(vec3 ray, float reach, vec3 color) {
+  if (!hasHaze) {
+    vec3 ext = airExtinctionHaze.rgb;
+    if (max(ext.r, max(ext.g, ext.b)) > 0.0) {
+      float z = max(dot(ray, fwdRatio.xyz), 1e-5);
+      float farRay = clipPlanes.y / z;
+      if (reach < farRay * 0.999) {
+        float path = max(0.0, reach - airExtinctionHaze.w);
+        vec3 bg = environmentAt(ray);
+        color = bg + (color - bg) * exp(-ext * path);
+      }
+    }
+  }
+  return color;
+}
+
+vec4 cameraAir(vec3 eye, vec3 ray, float reach, float sec, out float depth) {
+  depth = reach;
+  if (airGridMeta.y <= 0.5 || airGridLowStep.w <= 0.0 ||
+      airGridDimsBase.x < 2u || airGridDimsBase.y < 2u || airGridDimsBase.z < 2u) {
+    return vec4(0.0);
+  }
+  float z = max(dot(ray, fwdRatio.xyz), 1e-5);
+  float first = clipPlanes.x / z;
+  float last = reach;
+  vec3 lo = airGridLowStep.xyz;
+  vec3 hi = airGridHighAlbedo.xyz;
+  for (int k = 0; k < 3; k++) {
+    float dk = ray[k];
+    if (abs(dk) < 1e-12) {
+      if (eye[k] < lo[k] || eye[k] > hi[k]) return vec4(0.0);
+    } else {
+      float inv = 1.0 / dk;
+      float a = (lo[k] - eye[k]) * inv;
+      float b = (hi[k] - eye[k]) * inv;
+      first = max(first, min(a, b));
+      last = min(last, max(a, b));
+      if (last <= first) return vec4(0.0);
+    }
+  }
+  int count = clamp(int(ceil((last - first) / airGridLowStep.w)), 1, 8192);
+  float dt = (last - first) / float(count);
+  vec3 scale = airGridScaleG.xyz;
+  vec3 p = (eye - lo + (first + 0.5 * dt) * ray) * scale;
+  vec3 delta = ray * (dt * scale);
+  float g = airGridScaleG.w;
+  float phase = 1.0;
+  if (abs(g) > 1e-4 && sunDirOneMinusCos.w > 0.0) {
+    float cosTheta = dot(ray, sunDirOneMinusCos.xyz);
+    float g2 = g * g;
+    float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+    phase = (1.0 - g2) / (denom * sqrt(denom));
+  }
+  vec3 radiance = vec3(0.0);
+  float trans = 1.0;
+  float moment = 0.0;
+  float wSum = 0.0;
+  for (int i = 0; i < count; i++) {
+    vec4 smp = sculptAirLookup(p);
+    p += delta;
+    float sigma = smp.a;
+    float tau = dt * sigma;
+    if (tau <= 0.0) continue;
+    float absorb = tau < 0.001 ? tau * (1.0 - 0.5 * tau) : (1.0 - exp(-tau));
+    float w = trans * absorb / sigma;
+    radiance += smp.rgb * (w * phase);
+    float tCur = first + (float(i) + 0.5) * dt;
+    float opStep = trans * absorb;
+    moment += tCur * opStep;
+    wSum += opStep;
+    trans *= (1.0 - absorb);
+    if (trans < 1e-6) break;
+  }
+  if (wSum > 1e-6) depth = moment / wSum;
+  return vec4(radiance, 1.0 - trans);
+}
+"""
+
+func gpuClouds(sky:Studio):bool =
+  ## Clouds are worked out for each ray. The sky map alone would blur them.
+  gpuAir and sky.environment!=nil and sky.openAir.cover>0
+
+func features(scene:Sculpture,sky:Studio,ownAir=false):TransportFeatures =
   # Callbacks can override the base at any hit. Keep the full path for them.
   result.hasSun=sky.sun.solidAngle>0
   result.hasPupil=sky.aperture>0
+  result.hasLamps=gpuAir and sky.air.lit
+  result.hasClouds=sky.gpuClouds
+  # A film's own `cameraAir` shader brings its own `cameraHaze`.
+  result.hasHaze=gpuAir and not ownAir and (sky.openAir.hazy or sky.extinction!=default(Vec3))
   for piece in scene.pieces:
     let m=piece.finish
-    let callback=m.shader!=nil or m.dermis!=nil or m.pigment!=nil
+    let isDual=m.program.glsl!=nil
+    let callback=(not isDual and m.shader!=nil) or m.dermis!=nil or m.pigment!=nil
     result.hasDetail=result.hasDetail or callback
-    result.hasCoverage=result.hasCoverage or callback or m.transmission>0
-    # Only dual surfaces can change coverage inside visibility(). Glass
+    result.hasCoverage=result.hasCoverage or callback or (isDual and m.program.writesOpacity) or m.transmission>0 or m.unseen
+    # Only dual surfaces that write opacity can change coverage inside visibility(). Glass
     # needs ordered transmission even when its base opacity is one.
-    result.layeredShadows=result.layeredShadows or m.program.glsl!=nil or m.refract>0 or m.transmission>0
-    result.hasTissue=result.hasTissue or callback or m.sss>0
+    result.layeredShadows=result.layeredShadows or (isDual and m.program.writesOpacity) or m.refract>0 or m.transmission>0 or m.unseen
+    result.hasTissue=result.hasTissue or callback or (isDual and m.program.writesTissue) or m.sss>0
     result.hasFibers=result.hasFibers or piece.mesh.curveSegments.len!=0
 
 func declarations(features:TransportFeatures):string =
   for name,enabled in fieldPairs(features):
     result.add "const bool " & name & "=" & $enabled & ";\n"
+
+func missingOnGpu*(sky:Studio,ownAir=false):string =
+  ## What a GPU frame leaves out that the CPU draws, or "" when nothing.
+  ## `ownAir` is for a film that draws its own mist in a `cameraAir` shader.
+  template note(part:string)=
+    if result.len>0:result.add ", "
+    result.add part
+  if sky.air.bounded and not ownAir and not gpuAir:note "mist and smoke"
+  if sky.volumes.len>0:note "volumes"
+  if sky.causticCasters.len>0:note "caustics"
+  if sky.backplate!=nil:note "the camera plate"
+  if not gpuAir and sky.air.lit:note "point lights"
+  if not gpuAir and (sky.openAir.hazy or sky.extinction!=default(Vec3)):note "distance haze"
 
 func hitSlot(programs:var seq[SurfaceProgram],m:Finish):int =
   if m.hitProgram.glsl==nil or m.hitProgram.host!=m.shader or
@@ -379,17 +685,26 @@ static: doAssert TraceGroup==(4,8) # finish.glsl reduces two tiles per group
 const TraceLayout = "layout(local_size_x = " & $TraceGroup.x &
   ", local_size_y = " & $TraceGroup.y & ", local_size_z = 1) in;"
 
+const
+  # Measured with benchmarks/many_lights.nim. More candidates on bounces cost
+  # more than the noise they take away.
+  lightsInFull = 4     ## Glowing triangles the camera's own hits test one by one.
+  cameraCandidates = 8 ## Light points weighed for what the camera sees directly.
+  bounceCandidates = 2 ## And for each bounce after that.
+
 const querySource=staticRead("ray_query.glsl")
 
-func pathSource(extraMaterialGlsl,dualCases:string,features:TransportFeatures,hitCases="",adaptive=false,hardware=false):string =
+func pathSource(extraMaterialGlsl,dualCases:string,features:TransportFeatures,hitCases="",adaptive=false,hardware=false,dualOpacityMask="  return true;\n"):string =
   ## Single-source GLSL 430 wavefront compute path tracer:
   ## - Owen-scrambled Sobol QMC sampling (matching modeling-sobol-sampler-nim)
   ## - SAH BVH2 near-child-first stack traversal
   ## - Multi-lobe GGX VNDF + clearcoat + Charlie sheen + Lambert + dielectric refraction + MIS
-  ## - ReSTIR DI weighted reservoir resampling for many-light scenes
+  ## - One light sampler for any number of lamps and glowing meshes: weighted
+  ##   candidates, one shadow ray, and a density shared with bounces that hit a lamp
   ## - Optional single-source procedural material hooks
-  let matHook = if extraMaterialGlsl.len > 0: extraMaterialGlsl else:
-    """
+  # An air shader alone keeps the default material.
+  let matHook = if "evalProceduralMaterial" in extraMaterialGlsl: extraMaterialGlsl else: extraMaterialGlsl & """
+
 void evalProceduralMaterial(uint shaderId, vec3 worldP, vec3 localP, inout vec3 albedo,
                             inout float roughness, inout float metal, inout float coat,
                             inout float coatRough, inout vec3 N) {
@@ -478,19 +793,47 @@ PrimaryMaterial blendResponse(GpuTri t,vec2 uv,float kind) {
 vec3 skyTexel(ivec2 xy) {
   return skyMap[clamp(xy.y,0,127)*256 + (xy.x & 255)].rgb;
 }
+float fbm3(vec3 p, int octaves, uint seed);
+// Keep in step with `cloudy` in openair.nim.
+vec3 cloudsOver(vec3 sky,vec3 d) {
+  float h=d.y, cover=cloudSun.w;
+  if (h<=0.012) return sky;
+  vec2 flatten=d.xz/(h+0.13)+cloudDrift.xy;
+  vec3 p=vec3(flatten.x*1.15,0.31,flatten.y*1.55);
+  float body=fbm3(p,5,38u);
+  float edge=0.62-1.05*cover;
+  float bank=smoothstep(edge-0.16,edge+0.20,body+0.16)*smoothstep(0.012,0.13,h);
+  if (bank<=0.0) return sky;
+  vec3 toward=vec3(cloudSun.x,0.0,cloudSun.z)*(0.16/max(1e-3,length(cloudSun.xz)));
+  float ahead=fbm3(p+toward,3,38u);
+  float deep=smoothstep(edge,edge+0.55,body+0.16);
+  float lit=clamp(0.62-1.5*(ahead-body)-0.55*deep,0.06,1.15);
+  float near=max(0.0,dot(d,cloudSun.xyz));
+  float rim=(1.0-bank)*(0.6*pow(near,5.0)+2.2*pow(near,40.0));
+  vec3 grey=(sky+vec3(dot(sky,vec3(0.2126,0.7152,0.0722))))*0.5;
+  vec3 cloud=grey*(0.70-0.26*deep)+cloudLight.rgb*(lit+rim);
+  return mix(sky,cloud,bank*(0.80+0.18*deep));
+}
 vec3 environmentAt(vec3 d) {
   if ((countsFlags.z & 16u)==0u)
     return mix(horizonPad.xyz,zenithExposure.xyz,clamp(0.5+0.5*d.y,0.0,1.0));
   vec2 p=vec2(atan(d.z,d.x),asin(clamp(d.y,-1.0,1.0)))*40.74366543+vec2(127.5,63.5);
   ivec2 i=ivec2(floor(p));
   vec2 f=fract(p);
-  return mix(mix(skyTexel(i),skyTexel(i+ivec2(1,0)),f.x),
-             mix(skyTexel(i+ivec2(0,1)),skyTexel(i+ivec2(1,1)),f.x),f.y);
+  vec3 sky=mix(mix(skyTexel(i),skyTexel(i+ivec2(1,0)),f.x),
+               mix(skyTexel(i+ivec2(0,1)),skyTexel(i+ivec2(1,1)),f.x),f.y);
+  return hasClouds ? cloudsOver(sky,d) : sky;
 }
 
 const float PI = 3.14159265359;
 const float TURN = 6.28318530718;
 const float RAY_EPS = 0.00002;
+// A hit on a big triangle lands a hair to either side of it. A ray that leaves
+// at a low angle would meet the same triangle again and lose its light.
+float liftBy(vec3 pos) {
+  return """ & (when defined(sculptPristine): "0.0" else: "0.00003+0.000002*max(abs(pos.x),max(abs(pos.y),abs(pos.z)))") & """;
+}
+vec3 liftOff(vec3 pos,vec3 n) { return pos+n*liftBy(pos); }
 
 // Laine-Karras Owen scrambling + 2D Sobol (exact parity with modeling-sobol-sampler-nim)
 uint lkHash(uint x, uint seed) {
@@ -561,12 +904,176 @@ float fbm3(vec3 p, int octaves, uint seed) {
   }
   return sum / max(norm, 1e-6);
 }
+// Values from Studio.airSamples, stored after the lights.
+vec4 airSample(int i) {
+  GpuEmitter e=emitters[countsFlags.x+uint(i>>2)];
+  int k=i&3;
+  return k==0 ? e.p0InvArea : k==1 ? e.eUCdf : k==2 ? e.eVDensity : e.nPiece;
+}
 """ & matHook & """
 
 float dualEase(float a,float b,float t) {
   if (a==b) return t>=a ? 1.0 : 0.0;
   float u=clamp((t-a)/(b-a),0.0,1.0);
   return u*u*(3.0-2.0*u);
+}
+float dualFbm3(vec3 p) {
+  return fbm3(p, 4, 0u);
+}
+float dualFbm2(vec3 p) {
+  return fbm3(p, 2, 0u);
+}
+float dualRidged3(vec3 p) {
+  float amp = 1.0, norm = 0.0, sum = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float r = 1.0 - abs(valueNoise3(p, uint(i) * 137u));
+    sum += r * r * amp;
+    norm += amp;
+    p = p * 2.1 + vec3(-7.4, 11.9, -3.1);
+    amp *= 0.5;
+  }
+  return sum / max(norm, 1e-6);
+}
+float dualRidged2(vec3 p) {
+  float amp = 1.0, norm = 0.0, sum = 0.0;
+  for (int i = 0; i < 2; i++) {
+    float r = 1.0 - abs(valueNoise3(p, uint(i) * 137u));
+    sum += r * r * amp;
+    norm += amp;
+    p = p * 2.1 + vec3(-7.4, 11.9, -3.1);
+    amp *= 0.5;
+  }
+  return sum / max(norm, 1e-6);
+}
+float dualVoronoi2(vec3 p) {
+  vec3 fp = floor(p);
+  ivec3 ip = ivec3(fp);
+  vec2 f = p.xy - fp.xy;
+  float minD2 = 1e9;
+  for (int oy = -1; oy <= 1; oy++) {
+    for (int ox = -1; ox <= 1; ox++) {
+      ivec3 c = ip + ivec3(ox, oy, 0);
+      vec2 r = vec2(
+        0.5 + (hash3f(c, 0x11u) - 0.5) * 0.75,
+        0.5 + (hash3f(c, 0x29u) - 0.5) * 0.75
+      );
+      vec2 d = vec2(float(ox), float(oy)) + r - f;
+      minD2 = min(minD2, dot(d, d));
+    }
+  }
+  return clamp(sqrt(max(minD2, 0.0)), 0.0, 1.0);
+}
+float dualVoronoi2Cell(vec3 p) {
+  vec3 fp = floor(p);
+  ivec3 ip = ivec3(fp);
+  vec2 f = p.xy - fp.xy;
+  float minD2 = 1e9;
+  ivec3 bestC = ip;
+  for (int oy = -1; oy <= 1; oy++) {
+    for (int ox = -1; ox <= 1; ox++) {
+      ivec3 c = ip + ivec3(ox, oy, 0);
+      vec2 r = vec2(
+        0.5 + (hash3f(c, 0x11u) - 0.5) * 0.75,
+        0.5 + (hash3f(c, 0x29u) - 0.5) * 0.75
+      );
+      vec2 d = vec2(float(ox), float(oy)) + r - f;
+      float d2 = dot(d, d);
+      if (d2 < minD2) { minD2 = d2; bestC = c; }
+    }
+  }
+  return hash3f(bestC, 0x71u);
+}
+float dualVoronoi3(vec3 p) {
+  vec3 fp = floor(p);
+  ivec3 ip = ivec3(fp);
+  vec3 f = p - fp;
+  float minD2 = 1e9;
+  for (int oz = -1; oz <= 1; oz++) {
+    for (int oy = -1; oy <= 1; oy++) {
+      for (int ox = -1; ox <= 1; ox++) {
+        ivec3 c = ip + ivec3(ox, oy, oz);
+        vec3 r = vec3(
+          0.5 + (hash3f(c, 0x11u) - 0.5) * 0.75,
+          0.5 + (hash3f(c, 0x29u) - 0.5) * 0.75,
+          0.5 + (hash3f(c, 0x53u) - 0.5) * 0.75
+        );
+        vec3 d = vec3(float(ox), float(oy), float(oz)) + r - f;
+        minD2 = min(minD2, dot(d, d));
+      }
+    }
+  }
+  return clamp(sqrt(max(minD2, 0.0)), 0.0, 1.0);
+}
+float dualVoronoiCell(vec3 p) {
+  vec3 fp = floor(p);
+  ivec3 ip = ivec3(fp);
+  vec3 f = p - fp;
+  float minD2 = 1e9;
+  ivec3 bestC = ip;
+  for (int oz = -1; oz <= 1; oz++) {
+    for (int oy = -1; oy <= 1; oy++) {
+      for (int ox = -1; ox <= 1; ox++) {
+        ivec3 c = ip + ivec3(ox, oy, oz);
+        vec3 r = vec3(
+          0.5 + (hash3f(c, 0x11u) - 0.5) * 0.75,
+          0.5 + (hash3f(c, 0x29u) - 0.5) * 0.75,
+          0.5 + (hash3f(c, 0x53u) - 0.5) * 0.75
+        );
+        vec3 d = vec3(float(ox), float(oy), float(oz)) + r - f;
+        float d2 = dot(d, d);
+        if (d2 < minD2) { minD2 = d2; bestC = c; }
+      }
+    }
+  }
+  return hash3f(bestC, 0x71u);
+}
+float dualPow(float a, float b) {
+  return a <= 0.0 ? (b == 0.0 ? 1.0 : 0.0) : pow(a, b);
+}
+float dualAtan2(float y, float x) {
+  return (y == 0.0 && x == 0.0) ? 0.0 : atan(y, x);
+}
+vec2 plateMiddle(ivec3 cell, vec2 rest) {
+  return 0.5 + (vec2(hash3f(cell, 0x35u), hash3f(cell, 0x4du)) - 0.5) * 0.86 + rest;
+}
+float dualPlates(vec3 p) {
+  ivec3 ip = ivec3(floor(p));
+  vec2 f = p.xy - floor(p.xy);
+  float best = 1e9;
+  vec2 home = vec2(0.0);
+  ivec2 h = ivec2(0);
+  for (int oy = -1; oy <= 1; oy++) {
+    for (int ox = -1; ox <= 1; ox++) {
+      vec2 r = plateMiddle(ip + ivec3(ox, oy, 0), vec2(float(ox), float(oy)) - f);
+      if (dot(r, r) < best) { best = dot(r, r); home = r; h = ivec2(ox, oy); }
+    }
+  }
+  float edge = 1e9;
+  for (int oy = h.y - 2; oy <= h.y + 2; oy++) {
+    for (int ox = h.x - 2; ox <= h.x + 2; ox++) {
+      if (ox == h.x && oy == h.y) continue;
+      vec2 r = plateMiddle(ip + ivec3(ox, oy, 0), vec2(float(ox), float(oy)) - f);
+      vec2 a = r - home;
+      edge = min(edge, 0.5 * dot(home + r, a) / max(1e-6, length(a)));
+    }
+  }
+  return clamp(edge, 0.0, 1.0);
+}
+vec3 dualPerturbNormal(vec3 n, vec3 geoN, vec3 t, vec3 b, float dhDu, float dhDv) {
+  vec3 raw = n - t * dhDu - b * dhDv;
+  float r2 = dot(raw, raw);
+  vec3 outN = r2 > 1e-12 ? raw * inversesqrt(r2) : n;
+  float ng = dot(outN, geoN);
+  if (ng < 0.08) {
+    vec3 perp = outN - geoN * ng;
+    float p2 = dot(perp, perp);
+    if (p2 < 1e-12) {
+      outN = geoN;
+    } else {
+      outN = geoN * 0.085 + perp * (0.99638095 * inversesqrt(p2));
+    }
+  }
+  return outN;
 }
 // Mirror effects.noise3, which uses cubic easing and an unsigned lattice.
 float hitLattice(ivec3 cell) {
@@ -611,12 +1118,24 @@ float surfaceCoord(vec3 abc,vec2 bary,bool wrap) {
   float t=abc.x+dot(abc.yz-abc.xx,bary);
   return wrap && t>=1.0 ? t-1.0 : t;
 }
+vec4 readCompactVarying(bool fromAtlas, uint idx) {
+  uint rec = idx / 7u;
+  uint lane = idx - rec * 7u;
+  PrimaryMaterial pm = fromAtlas ? skin[rec] : detail[rec];
+  if (lane == 0u) return pm.dyeRough;
+  if (lane == 1u) return pm.normalPiece;
+  if (lane == 2u) return pm.emissionMetal;
+  if (lane == 3u) return pm.coatSheenSss;
+  if (lane == 4u) return pm.deepF0;
+  if (lane == 5u) return pm.shallowSun;
+  return pm.shareOpacity;
+}
 void evalDual(inout GpuMaterial medium,int slot,GpuTri tri,vec2 bary,vec3 localP,vec3 worldP,float facing,float pixelSpan,
               inout vec3 albedo,inout vec3 glow,inout float roughness,inout float metal,
-              inout float coat,inout float coatRoughness) {
+              inout float coat,inout float coatRoughness,inout float sheen,inout vec3 n,vec3 geoN,bool doRelief) {
   vec3 varyingP = vec3(0.0);
   float u, v;
-  if (medium.grazing.w > 3.5) {
+  if (medium.grazing.w > 5.5) {
     PrimaryMaterial va = detail[int(tri.n0U1.w)];
     PrimaryMaterial vb = detail[int(tri.n1V1.w)];
     PrimaryMaterial vc = detail[int(tri.n2U2.w)];
@@ -624,6 +1143,18 @@ void evalDual(inout GpuMaterial medium,int slot,GpuTri tri,vec2 bary,vec3 localP
     varyingP = va.dyeRough.xyz * bw.x + vb.dyeRough.xyz * bw.y + vc.dyeRough.xyz * bw.z;
     u = surfaceCoord(vec3(va.normalPiece.x, vb.normalPiece.x, vc.normalPiece.x), bary, tri.e1U0.w > 0.5);
     v = surfaceCoord(vec3(va.normalPiece.y, vb.normalPiece.y, vc.normalPiece.y), bary, tri.e2V0.w > 0.5);
+  } else if (medium.grazing.w > 3.5) {
+    bool fromAtlas = medium.grazing.w > 4.5;
+    vec4 va = readCompactVarying(fromAtlas, floatBitsToUint(tri.n0U1.w));
+    vec4 vb = readCompactVarying(fromAtlas, floatBitsToUint(tri.n1V1.w));
+    vec4 vc = readCompactVarying(fromAtlas, floatBitsToUint(tri.n2U2.w));
+    vec3 bw = vec3(1.0 - bary.x - bary.y, bary.x, bary.y);
+    varyingP = va.xyz * bw.x + vb.xyz * bw.y + vc.xyz * bw.z;
+    vec2 ua = unpackUnorm2x16(floatBitsToUint(va.w));
+    vec2 ub = unpackUnorm2x16(floatBitsToUint(vb.w));
+    vec2 uc = unpackUnorm2x16(floatBitsToUint(vc.w));
+    u = surfaceCoord(vec3(ua.x, ub.x, uc.x), bary, tri.e1U0.w > 0.5);
+    v = surfaceCoord(vec3(ua.y, ub.y, uc.y), bary, tri.e2V0.w > 0.5);
   } else {
     vec2 a=unpackUnorm2x16(floatBitsToUint(tri.n0U1.w));
     vec2 b=unpackUnorm2x16(floatBitsToUint(tri.n1V1.w));
@@ -864,7 +1395,7 @@ vec3 evalBsdf(Optics optics, vec3 n, vec3 v, vec3 l, vec3 albedo, float rough, f
     float ac = coatRough * coatRough;
     float fc = 0.04 + 0.96 * fPow;
     coatSpec = coat * ggxD(ndh, ac) * ggxVis(ndv, ndl, ac) * fc;
-    coatTrans = 1.0 - coat * fc;
+    coatTrans = """ & (when defined(sculptPristine): "1.0 - coat * fc" else: "(1.0 - coat * fresnelS(0.04, ndv)) * (1.0 - coat * fresnelS(0.04, ndl))") & """;
   }
   vec3 f0 = mix(vec3(optics.f0), albedo, metal);
   vec3 f = f0 + (vec3(1.0) - f0) * fPow;
@@ -926,16 +1457,21 @@ vec3 sampleVndf(vec3 n, vec3 t, vec3 b, vec3 v, float alpha, float u1, float u2)
   return normalize(hw * (2.0 * dot(v, hw)) - v);
 }
 
+bool dualWritesOpacity(int slot) {
+""" & dualOpacityMask & """}
 float coverage(HitInfo h,vec3 rd) {
   if (!hasCoverage) return 1.0;
   GpuMaterial m=mats[h.piece];
   if (m.refractIorAbbe.w<=-2.0) {
+    int slot=int(-m.refractIorAbbe.w)-1;
+    if (!dualWritesOpacity(slot)) return clamp(m.shareOpacity.w,0.0,1.0);
     vec3 lp=vec3(dot(m.invCol0,vec4(h.pos,1)),dot(m.invCol1,vec4(h.pos,1)),dot(m.invCol2,vec4(h.pos,1)));
     float span=2.0*eyeScale.w*abs(dot(h.pos-eyeScale.xyz,fwdRatio.xyz))/float(dimsSppBounces.y);
     vec3 color=m.baseRough.rgb,glow=m.glowMetal.rgb;
-    float rough=m.baseRough.w,metal=m.glowMetal.w,coat=m.coatSheenSss.x,cr=m.coatSheenSss.y;
-    evalDual(m,int(-m.refractIorAbbe.w)-1,tris[h.primitive],h.bary,lp,h.pos,
-             clamp(dot(h.normal,-rd),0.0,1.0),span,color,glow,rough,metal,coat,cr);
+    float rough=m.baseRough.w,metal=m.glowMetal.w,coat=m.coatSheenSss.x,cr=m.coatSheenSss.y,sh=m.coatSheenSss.z;
+    vec3 tmpN=h.normal;
+    evalDual(m,slot,tris[h.primitive],h.bary,lp,h.pos,
+             clamp(dot(h.normal,-rd),0.0,1.0),span,color,glow,rough,metal,coat,cr,sh,tmpN,h.geomNormal,false);
   }
   return clamp(m.shareOpacity.w,0.0,1.0);
 }
@@ -995,10 +1531,6 @@ float visibility(vec3 origin, vec3 ray, float limit) {
   float near=max(RAY_EPS,max(abs(origin.x),max(abs(origin.y),abs(origin.z)))*1e-6);
 #ifndef HARDWARE_QUERY
   if (!hasCoverage && !hasFibers) return solidVisibility(origin,ray,near,limit);
-#else
-  if (near>=limit) return 1.0;
-  if (!layeredShadows) return blocked(origin,ray,near,limit) ? 0.0 : 1.0;
-#endif
   float weight=1.0;
   for (uint layer=0u;layer<countsFlags.w;layer++) {
     HitInfo blockHit=traceBvh(origin,ray,near,limit);
@@ -1015,6 +1547,71 @@ float visibility(vec3 origin, vec3 ray, float limit) {
     near=blockHit.dist+max(RAY_EPS,blockHit.dist*1e-6);
   }
   return 0.0;
+#else
+  if (near>=limit) return 1.0;
+  if (!layeredShadows) return blocked(origin,ray,near,limit) ? 0.0 : 1.0;
+  // Single-traversal Vulkan hardware shadow query:
+  // - Opaque instances (FORCE_OPAQUE) terminate immediately on first hit inside the RT core!
+  // - Non-opaque instances (FORCE_NO_OPAQUE + NO_DUPLICATE_ANY_HIT) invoke the candidate
+  //   branch below once per glass/translucent/unseen triangle, accumulating transmission in-flight.
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q,sceneTree,gl_RayFlagsTerminateOnFirstHitEXT,255u,origin,near,ray,limit);
+  float weight=1.0;
+  uint layers=0u;
+  while (rayQueryProceedEXT(q)) {
+    uint cand=rayQueryGetIntersectionTypeEXT(q,false);
+    if (hasFibers && cand==gl_RayQueryCandidateIntersectionAABBEXT) {
+      int id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false)+
+             rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+      vec3 normal;
+      float along;
+      float t=strandHit(tris[id],origin,ray,normal,along);
+      if (t>near && t<limit) {
+        int pIdx=int(floatBitsToUint(tris[id].v0Piece.w)&0x7fffffffu);
+        float pass=hasCoverage ? (1.0-clamp(mats[pIdx].shareOpacity.w,0.0,1.0)) : 0.0;
+        if (pass<=0.0) return 0.0;
+        weight*=pass;
+        if (weight<=1e-5 || ++layers>=countsFlags.w) return 0.0;
+      }
+    } else if (cand==gl_RayQueryCandidateIntersectionTriangleEXT) {
+      int id=rayQueryGetIntersectionInstanceCustomIndexEXT(q,false)+
+             rayQueryGetIntersectionPrimitiveIndexEXT(q,false);
+      GpuTri tr=tris[id];
+      int pIdx=int(floatBitsToUint(tr.v0Piece.w)&0x7fffffffu);
+      GpuMaterial m=mats[pIdx];
+      if (m.shareOpacity.w<0.0) {
+        if (++layers>=countsFlags.w) return 0.0;
+        continue;
+      }
+      float pass;
+      if (hasCoverage && m.refractIorAbbe.w<=-2.0 && dualWritesOpacity(int(-m.refractIorAbbe.w)-1)) {
+        HitInfo bh;
+        bh.piece=pIdx;
+        bh.primitive=id;
+        bh.dist=rayQueryGetIntersectionTEXT(q,false);
+        bh.pos=origin+ray*bh.dist;
+        bh.bary=rayQueryGetIntersectionBarycentricsEXT(q,false);
+        float u=bh.bary.x,v=bh.bary.y;
+        vec3 gn=normalize(cross(tr.e1U0.xyz,tr.e2V0.xyz));
+        vec3 sn=normalize(tr.n0U1.xyz*(1.0-u-v)+tr.n1V1.xyz*u+tr.n2U2.xyz*v);
+        bh.frontFace=dot(sn,ray)<=0.0;
+        bh.normal=bh.frontFace ? sn : -sn;
+        bh.geomNormal=dot(gn,bh.normal)>=0.0 ? gn : -gn;
+        pass=1.0-coverage(bh,ray);
+      } else {
+        pass=hasCoverage ? (1.0-clamp(m.shareOpacity.w,0.0,1.0)) : 0.0;
+      }
+      if (pass==0.0 && m.refractIorAbbe.x>0.0) {
+        float ior=m.refractIorAbbe.y;
+        float ratio=(ior-1.0)/(ior+1.0);
+        pass=m.refractIorAbbe.x*(1.0-ratio*ratio);
+      }
+      weight*=pass;
+      if (weight<=1e-5 || ++layers>=countsFlags.w) return 0.0;
+    }
+  }
+  return rayQueryGetIntersectionTypeEXT(q,true)!=gl_RayQueryCommittedIntersectionNoneEXT ? 0.0 : weight;
+#endif
 }
 
 vec3 directSun(Optics optics, HitInfo h, vec3 n, vec3 v, vec3 albedo, float rough,
@@ -1030,58 +1627,193 @@ vec3 directSun(Optics optics, HitInfo h, vec3 n, vec3 v, vec3 albedo, float roug
   float factor=a>0.0 ? (1.0-optics.solarShare)*a : -a*optics.solarShare;
   if (factor<=0.0) return vec3(0);
   vec3 f=a<0.0 ? albedo/PI : evalBsdf(optics,n,v,ray,albedo,rough,metal,coat,coatRough,sheen);
-  return f*sunEnergyTotalW.rgb*(factor*visibility(h.pos,ray,1e30));
+  return f*sunEnergyTotalW.rgb*(factor*visibility(liftOff(h.pos,a>0.0 ? h.geomNormal : -h.geomNormal),ray,1e30));
 }
 
-vec3 evalOneEmitter(Optics optics, uint idx, float pSelect, HitInfo h, vec3 n, vec3 view,
-                    vec3 albedo, float rough, float metal, float coat, float coatRough, float sheen,
-                    bool useMis, inout uint rng) {
-  GpuEmitter lt = emitters[idx];
-  float r = sqrt(randNext(rng));
-  float s = randNext(rng);
-  vec3 delta = (lt.p0InvArea.xyz - h.pos) + lt.eUCdf.xyz * (r * (1.0 - s)) + lt.eVDensity.xyz * (r * s);
-  float d2 = dot(delta, delta);
-  if (d2 <= RAY_EPS * RAY_EPS) return vec3(0.0);
-  float dist = sqrt(d2);
-  vec3 dir = delta / dist;
-  float ndl = dot(n, dir);
-  if (ndl <= 0.0 || dot(h.geomNormal, dir) <= 0.0) return vec3(0.0);
-  float cosL = abs(dot(lt.nPiece.xyz, dir));
-  if (cosL <= 1e-6) return vec3(0.0);
-  float tol = max(RAY_EPS, dist * 0.00001);
-  float pLight = pSelect * lt.p0InvArea.w * d2 / cosL;
-  vec3 bsdf = evalBsdf(optics,n, view, dir, albedo, rough, metal, coat, coatRough, sheen);
+vec3 horizonColour(int i) {
+  i&=""" & $(horizonSteps-1) & """;
+  GpuEmitter e=emitters[uint(hazeShape.y)+uint(i>>2)];
+  int k=i&3;
+  return k==0 ? e.p0InvArea.rgb : k==1 ? e.eUCdf.rgb : k==2 ? e.eVDensity.rgb : e.nPiece.rgb;
+}
+// Share of a surface that survives the air in front of it, and the colour
+// that replaces the rest. Keep in step with `hazed` in openair.nim.
+vec3 throughHaze(vec3 d,float reach,float start,vec3 backdrop,out vec3 air) {
+  float path=max(0.0,reach-start);
+  air=backdrop;
+  if (path<=0.0) return vec3(1);
+  if (hazeShape.x>0.0) {
+    if (length(d.xz)<1e-4) return vec3(1);
+    float span=max(0.0,d.y*reach)/hazeShape.x;
+    path*=span<1e-3 ? 1.0-span*(0.5-span/6.0) : (1.0-exp(-span))/span;
+    float turn=atan(d.z,d.x)*""" & $(horizonSteps.float/6.283185307179586) & """;
+    air=mix(horizonColour(int(floor(turn))),horizonColour(int(floor(turn))+1),fract(turn));
+  }
+  return exp(-distanceHaze.rgb*path);
+}
+
+// Point lights and spotlights: sconces, chandeliers, hearths, flares.
+// Keep in step with `incident` in atmosphere.nim.
+// On primary hits (sampleOne=false) or <=2 lamps, evaluate every lamp deterministically.
+// On indirect bounces / tissue exits with >2 lamps, evaluate 1 uniform random lamp
+// scaled by lampCount (unbiased, zero register bloat, cuts indirect shadow rays by lampCount x).
+// Strength of one lamp here before anything blocks it.
+float lampStrength(GpuEmitter lamp, vec3 pos, vec3 n, vec3 gn, out vec3 ray, out float dist) {
+  float radius=lamp.p0InvArea.w;
+  vec3 delta=lamp.p0InvArea.xyz-pos;
+  float d2=dot(delta,delta);
+  ray=vec3(0);dist=0.0;
+  if (d2<1e-12 || dot(gn,delta)<=0.0) return 0.0;
+  dist=sqrt(d2);
+  ray=delta/dist;
+  float ndl=dot(n,ray);
+  if (ndl<=0.0) return 0.0;
+  float strength=ndl/(d2+radius*radius);
+  if (lamp.nPiece.x>0.0) {
+    float c=-dot(ray,lamp.eUCdf.xyz);
+    if (c<=lamp.eUCdf.w) return 0.0;
+    strength*=smoothstep(lamp.eUCdf.w,lamp.eVDensity.w,c);
+  }
+  return strength;
+}
+
+// What gets through the mist and past everything in the way. One shadow ray.
+float lampReach(GpuEmitter lamp, HitInfo h, vec3 ray, float dist) {
+  float reach=1.0;
+  if (hazeLow.w>0.0) {
+    vec3 inv=1.0/mix(ray,vec3(1e-12),equal(ray,vec3(0)));
+    vec3 a=(hazeLow.xyz-h.pos)*inv, b=(hazeHigh.xyz-h.pos)*inv;
+    vec3 lo=min(a,b), hi=max(a,b);
+    float near=max(0.0,max(lo.x,max(lo.y,lo.z)));
+    float far=min(dist,min(hi.x,min(hi.y,hi.z)));
+    reach=exp(-hazeLow.w*max(0.0,far-near));
+  }
+  float radius=lamp.p0InvArea.w;
+  if (dist>radius+0.00025) reach*=visibility(liftOff(h.pos,h.geomNormal),ray,dist-radius);
+  return reach;
+}
+
+vec3 directLamps(Optics optics, HitInfo h, vec3 n, vec3 v, vec3 albedo, float rough,
+                 float metal, float coat, float coatRough, float sheen,
+                 bool bounced, inout uint rng) {
+  vec3 sum=vec3(0);
+  if (!hasLamps || lampRange.y==0u) return sum;
+  bool one=bounced && lampRange.y>1u;
+  float total=0.0,keptWeight=0.0,keptStrength=0.0,keptDist=0.0;
+  uint kept=0u;
+  vec3 keptRay=vec3(0);
+  for (uint i=0u;i<lampRange.y;i++) {
+    GpuEmitter lamp=emitters[lampRange.x+i];
+    vec3 ray;
+    float dist;
+    float strength=lampStrength(lamp,h.pos,n,h.geomNormal,ray,dist);
+    if (strength<=0.0) continue;
+    if (!one) {
+      sum+=lamp.eVDensity.rgb*evalBsdf(optics,n,v,ray,albedo,rough,metal,coat,coatRough,sheen)*
+        (strength*lampReach(lamp,h,ray,dist));
+      continue;
+    }
+    // Keep one lamp by how much light it would send here, and trace only that.
+    float w=strength*max(lamp.eVDensity.r,max(lamp.eVDensity.g,lamp.eVDensity.b));
+    total+=w;
+    if (randNext(rng)*total<w) { kept=i; keptWeight=w; keptStrength=strength; keptRay=ray; keptDist=dist; }
+  }
+  if (!one || keptWeight<=0.0) return sum;
+  GpuEmitter lamp=emitters[lampRange.x+kept];
+  return lamp.eVDensity.rgb*evalBsdf(optics,n,v,keptRay,albedo,rough,metal,coat,coatRough,sheen)*
+    (keptStrength*(total/keptWeight)*lampReach(lamp,h,keptRay,keptDist));
+}
+
+// A hidden light lets every other light through, but its near side still
+// covers its own far side. Without this a closed lamp counts twice.
+bool hidesItself(uint piece,vec3 pos,vec3 dir,float far) {
+  if (!hasCoverage || mats[piece].shareOpacity.w>=0.0) return false;
+  float from=RAY_EPS;
+  for (uint k=0u;k<8u;k++) {
+#ifdef HARDWARE_QUERY
+    HitInfo own=traceBvhMask(pos,dir,from,far,2u);
+#else
+    HitInfo own=traceBvh(pos,dir,from,far);
+#endif
+    if (own.piece<0) return false;
+    if (uint(own.piece)==piece) return true;
+    from=own.dist+max(RAY_EPS,own.dist*1e-6);
+  }
+  return false;
+}
+
+// Light linking. An unseen light may be for one run of pieces only.
+float linkShare(uint light,int receiver) {
+  if (!hasCoverage || mats[light].shareOpacity.w>=0.0) return 1.0;
+  vec3 link=mats[light].shareOpacity.xyz;
+  float r=float(receiver);
+  return link.y<=link.x || (r>=link.x && r<link.y) ? 1.0 : link.z;
+}
+
+// Chance per square metre that a power-weighted draw lands on a glowing
+// surface. Light rays and bounces that hit a lamp share this one density, so
+// their weights always add up to one, whichever branch below took the sample.
+float emitterDensity(float glowLum) { return glowLum/max(sunEnergyTotalW.w,1e-6); }
+
+// A point on one glowing triangle: direction, distance and the two cosines.
+// False when it cannot light this surface.
+bool aimAt(GpuEmitter lt, vec3 pos, vec3 n, vec3 gn, inout uint rng,
+           out vec3 dir, out float d2, out float ndl, out float cosL) {
+  float r=sqrt(randNext(rng));
+  float s=randNext(rng);
+  vec3 delta=(lt.p0InvArea.xyz-pos)+lt.eUCdf.xyz*(r*(1.0-s))+lt.eVDensity.xyz*(r*s);
+  d2=dot(delta,delta);
+  dir=vec3(0);ndl=0.0;cosL=0.0;
+  if (d2<=RAY_EPS*RAY_EPS) return false;
+  dir=delta*inversesqrt(d2);
+  ndl=dot(n,dir);
+  if (ndl<=0.0 || dot(gn,dir)<=0.0) return false;
+  cosL=abs(dot(lt.nPiece.xyz,dir));
+  return cosL>1e-6;
+}
+
+// Light arriving from one sampled point, times `scale`. One shadow ray.
+vec3 fromEmitter(Optics optics, GpuEmitter lt, vec3 dir, float d2, float cosL, float scale,
+                 HitInfo h, vec3 n, vec3 view, vec3 albedo, float rough, float metal,
+                 float coat, float coatRough, float sheen, bool useMis) {
+  float dist=sqrt(d2);
+  vec3 bsdf=evalBsdf(optics,n,view,dir,albedo,rough,metal,coat,coatRough,sheen);
   // Evaluate the unoccluded sample before launching a visibility ray.
-  // Do not discard small nonzero highlights or change the sample stream.
   if (all(equal(bsdf,vec3(0)))) return vec3(0);
-  float atten=visibility(h.pos,dir,dist-tol);
+  float tol=max(RAY_EPS,dist*0.00001)+liftBy(h.pos)/max(cosL,0.001);
+  float atten=visibility(liftOff(h.pos,h.geomNormal),dir,dist-tol);
   if (atten==0.0) return vec3(0);
-  float pB = pdfBsdf(optics,n, view, dir, albedo, rough, metal, coat, coatRough);
-  float misW = useMis ? misPower(pLight, pB) : 1.0;
-  uint ePiece = floatBitsToUint(lt.nPiece.w);
-  vec3 em = mats[ePiece].glowMetal.xyz*(atten*mats[ePiece].shareOpacity.w);
-  return bsdf * em * (misW / max(pLight, 1e-12)) * ndl;
+  uint ePiece=floatBitsToUint(lt.nPiece.w);
+  if (hidesItself(ePiece,h.pos,dir,dist-tol)) return vec3(0);
+  float misW=useMis ? misPower(emitterDensity(lt.eVDensity.w)*d2/cosL,
+                               pdfBsdf(optics,n,view,dir,albedo,rough,metal,coat,coatRough)) : 1.0;
+  return bsdf*mats[ePiece].glowMetal.xyz*(atten*linkShare(ePiece,h.piece)*misW*scale);
 }
 
+// Every glowing mesh, however many. What the camera sees directly with a few
+// lights gets a ray to each. Everything else draws candidates by power, keeps
+// one by how much light its geometry really sends here, and traces one ray.
 vec3 directLights(Optics optics, HitInfo h, vec3 n, vec3 view, vec3 albedo, float rough, float metal,
-                  float coat, float coatRough, float sheen, bool useMis, inout uint rng) {
-  uint nEm = countsFlags.x;
-  if (nEm == 0u) return vec3(0.0);
-  if (nEm <= 12u) {
-    vec3 acc = vec3(0.0);
-    for (uint i = 0u; i < nEm; i++) {
-      GpuEmitter light=emitters[i];
-      vec3 delta=light.p0InvArea.xyz-h.pos;
-      if (dot(h.geomNormal,delta)<=0.0 &&
-          dot(h.geomNormal,delta+light.eUCdf.xyz)<=0.0 &&
-          dot(h.geomNormal,delta+light.eVDensity.xyz)<=0.0) continue;
-      acc += evalOneEmitter(optics,i, 1.0, h, n, view, albedo, rough, metal, coat, coatRough, sheen, useMis, rng);
+                  float coat, float coatRough, float sheen, bool useMis, bool bounced, inout uint rng) {
+  uint nEm=countsFlags.x;
+  if (nEm==0u) return vec3(0);
+  vec3 dir;
+  float d2,ndl,cosL;
+  if (!bounced && nEm<=""" & $lightsInFull & """u) {
+    vec3 acc=vec3(0);
+    for (uint i=0u;i<nEm;i++) {
+      GpuEmitter lt=emitters[i];
+      if (aimAt(lt,h.pos,n,h.geomNormal,rng,dir,d2,ndl,cosL))
+        acc+=fromEmitter(optics,lt,dir,d2,cosL,ndl*cosL/(d2*lt.p0InvArea.w),h,n,view,
+                         albedo,rough,metal,coat,coatRough,sheen,useMis);
     }
     return acc;
   }
-  // Match the CPU emitter proposal in the shared renderer. Keep reservoir
-  // sampling available to low-level callers with many independent lights.
-  if ((countsFlags.z & 128u)!=0u) {
+  uint tries=bounced ? """ & $bounceCandidates & """u : """ & $cameraCandidates & """u;
+  float total=0.0,keptD2=0.0,keptCos=0.0;
+  uint kept=0u;
+  vec3 keptDir=vec3(0);
+  for (uint m=0u;m<tries;m++) {
     float key=randNext(rng)*sunEnergyTotalW.w;
     uint lo=0u,hi=nEm-1u;
     while (lo<hi) {
@@ -1089,61 +1821,17 @@ vec3 directLights(Optics optics, HitInfo h, vec3 n, vec3 view, vec3 albedo, floa
       if (key<emitters[mid].eUCdf.w) hi=mid;
       else lo=mid+1u;
     }
-    float p=emitters[lo].eVDensity.w/(emitters[lo].p0InvArea.w*sunEnergyTotalW.w);
-    return evalOneEmitter(optics,lo,p,h,n,view,albedo,rough,metal,coat,coatRough,sheen,useMis,rng);
+    if (!aimAt(emitters[lo],h.pos,n,h.geomNormal,rng,dir,d2,ndl,cosL)) continue;
+    // Power cancels between the draw and the target. Geometry is what is left.
+    float w=ndl*cosL/d2;
+    total+=w;
+    if (randNext(rng)*total<w) { kept=lo; keptDir=dir; keptD2=d2; keptCos=cosL; }
   }
-  // ReSTIR DI candidate reservoir resampling (M = 8 weighted candidates per surface hit)
-  float totalW = sunEnergyTotalW.w;
-  uint pickedIdx = 0u;
-  float pickedTarget = 0.0;
-  float wSum = 0.0;
-  const int M = 8;
-  for (int m = 0; m < M; m++) {
-    float key = randNext(rng) * totalW;
-    uint lo = 0u, hi = nEm - 1u;
-    while (lo < hi) {
-      uint mid = (lo + hi) >> 1u;
-      if (key < emitters[mid].eUCdf.w) hi = mid;
-      else lo = mid + 1u;
-    }
-    GpuEmitter lt = emitters[lo];
-    float prevW = (lo == 0u) ? 0.0 : emitters[lo - 1u].eUCdf.w;
-    float pSel = max((lt.eUCdf.w - prevW) / totalW, 1e-9);
-    vec3 c = lt.p0InvArea.xyz + (lt.eUCdf.xyz + lt.eVDensity.xyz) * 0.333333;
-    vec3 delta = c - h.pos;
-    float d2 = max(dot(delta, delta), 0.01);
-    float ndl = max(dot(n, delta * inversesqrt(d2)), 0.0);
-    float pHat = (lt.eVDensity.w / max(lt.p0InvArea.w, 1e-6)) * ndl / d2;
-    float w = pHat / pSel;
-    wSum += w;
-    if (w > 0.0 && randNext(rng) * wSum < w) {
-      pickedIdx = lo;
-      pickedTarget = pHat;
-    }
-  }
-  if (pickedTarget <= 1e-12) return vec3(0.0);
-  float resWeight = wSum / (float(M) * pickedTarget);
-  // Evaluate visibility & exact MIS only ONCE for the winning reservoir candidate!
-  GpuEmitter lt = emitters[pickedIdx];
-  float r = sqrt(randNext(rng));
-  float s = randNext(rng);
-  vec3 delta = (lt.p0InvArea.xyz - h.pos) + lt.eUCdf.xyz * (r * (1.0 - s)) + lt.eVDensity.xyz * (r * s);
-  float d2 = dot(delta, delta);
-  if (d2 <= RAY_EPS * RAY_EPS) return vec3(0.0);
-  float dist = sqrt(d2);
-  vec3 dir = delta / dist;
-  float ndl = dot(n, dir);
-  if (ndl <= 0.0 || dot(h.geomNormal, dir) <= 0.0) return vec3(0.0);
-  float cosL = abs(dot(lt.nPiece.xyz, dir));
-  if (cosL <= 1e-6) return vec3(0.0);
-  float tol = max(RAY_EPS, dist * 0.00001);
-  float atten=visibility(h.pos,dir,dist-tol);
-  if (atten==0.0) return vec3(0);
-  float pArea = lt.p0InvArea.w * d2 / cosL;
-  vec3 bsdf = evalBsdf(optics,n, view, dir, albedo, rough, metal, coat, coatRough, sheen);
-  uint ePiece = floatBitsToUint(lt.nPiece.w);
-  vec3 em = mats[ePiece].glowMetal.xyz*(atten*mats[ePiece].shareOpacity.w);
-  return bsdf * em * (resWeight / max(pArea, 1e-12)) * ndl;
+  if (total<=0.0) return vec3(0);
+  GpuEmitter lt=emitters[kept];
+  return fromEmitter(optics,lt,keptDir,keptD2,keptCos,
+                     total/(float(tries)*max(emitterDensity(lt.eVDensity.w),1e-12)),
+                     h,n,view,albedo,rough,metal,coat,coatRough,sheen,useMis);
 }
 
 vec3 hemisphere(vec3 n,float c,float phi) {
@@ -1487,6 +2175,7 @@ void main() {
       vec3 throughput = vec3(1.0);
       vec3 rad = vec3(0.0);
       float prevPdf = 0.0;
+      int lastPiece = -1; // The piece the ray left, which a linked light has to know.
       float pathRough = 0.0;
       int bonus = 4;
       int maxD = int(maxBounces);
@@ -1514,7 +2203,7 @@ void main() {
         ro=paths[lane].a.xyz; prevPdf=paths[lane].a.w;
         rd=paths[lane].b.xyz; pathRough=paths[lane].b.w;
         throughput=paths[lane].c.xyz; layerWeight=paths[lane].c.w;
-        rad=paths[lane].d.xyz; bonus=int(paths[lane].d.w);
+        rad=paths[lane].d.xyz; bonus=int(paths[lane].d.w)&7; lastPiece=(int(paths[lane].d.w)>>3)-1;
         maxD=prevPdf>0.0 ? maxD+4-bonus : 0;
         cameraNear=paths[lane].extra.x; remaining=paths[lane].extra.y;
         illumination=paths[lane].extra.z; rng=floatBitsToUint(paths[lane].extra.w);
@@ -1526,7 +2215,10 @@ void main() {
         if (hasCoverage && depth>0) {
           uint skipped=0u;
           while (h.piece>=0) {
-            float alpha=coverage(h,rd);
+            // A negative opacity marks a light that only the camera misses.
+            // One linked to other pieces is there only for its spill, so the rest
+            // of the rays go on to the sky behind it.
+            float alpha=mats[h.piece].shareOpacity.w<0.0 ? linkShare(uint(h.piece),lastPiece) : coverage(h,rd);
             if (alpha>=1.0 || randNext(rng)<alpha) break;
             if (++skipped>=countsFlags.w) break;
             h=traceBvh(ro,rd,h.dist+max(RAY_EPS,h.dist*1e-6),1e30);
@@ -1538,7 +2230,7 @@ void main() {
           vec3 delta=sunDirOneMinusCos.xyz-rd;
           if ((depth==0 || prevPdf==1e6) && sunDirOneMinusCos.w>0.0 &&
               dot(delta,delta)<=2.0*sunDirOneMinusCos.w)
-            rad+=throughput*sunEnergyTotalW.rgb/(TURN*sunDirOneMinusCos.w);
+            rad+=throughput*sunEnergyTotalW.rgb/(TURN*sunDirOneMinusCos.w)""" & (when defined(sculptPristine): "" else: "*clamp((0.014-distanceHaze.g)/0.008,0.0,1.0)") & """;
           if (depth == 0 || ((countsFlags.z & 4u) != 0u)) {
             vec3 bg = depth==0 && (countsFlags.z & 16u)==0u ?
               mix(zenithExposure.xyz,horizonPad.xyz,clamp(0.61-0.53*vBase+0.15*uBase,0.0,1.0)) :
@@ -1546,6 +2238,14 @@ void main() {
             rad += throughput * bg;
           }
           break;
+        }
+        if (hasHaze && (depth==0 || (hazeShape.x>0.0 && pathRough<=0.25))) {
+          vec3 air;
+          vec3 clear=throughHaze(rd,h.dist,depth==0 ? distanceHaze.w : 0.0,(countsFlags.z & 16u)==0u ?
+            mix(zenithExposure.xyz,horizonPad.xyz,clamp(0.61-0.53*vBase+0.15*uBase,0.0,1.0)) :
+            environmentAt(rd),air);
+          rad+=throughput*air*(1.0-clear);
+          throughput*=clear;
         }
         GpuMaterial m = mats[h.piece];
         vec3 albedo = m.baseRough.xyz;
@@ -1563,7 +2263,7 @@ void main() {
         // Baked callbacks have no live probe. Its first lane then holds
         // the uniform film reflectance instead of a light direction.
         float cornealF0=m.grazing.w<0.0 ? 0.0 : m.probe.x;
-        if (m.refractIorAbbe.w==0.0) albedo=mix(albedo,m.grazing.rgb,sheen*(1.0-facing*facing));
+        if (m.refractIorAbbe.w==0.0 || m.refractIorAbbe.w<=-2.0) albedo=mix(albedo,m.grazing.rgb,sheen*(1.0-facing*facing));
 
         if (m.refractIorAbbe.w == -1.0) {
           GpuTri tr = tris[h.primitive];
@@ -1611,8 +2311,9 @@ void main() {
                          dot(m.invCol2.xyz, h.pos) + m.invCol2.w);
           if (m.refractIorAbbe.w <= -2.0) {
             float span=2.0*eyeScale.w*abs(dot(h.pos-eyeScale.xyz,fwdRatio.xyz))/float(H);
+            bool needRelief = (depth == 0) || (pathRough <= 0.25);
             evalDual(m,int(-m.refractIorAbbe.w)-1,tris[h.primitive],h.bary,lp,h.pos,
-                     clamp(dot(n,-rd),0.0,1.0),span,albedo,glow,rough,metal,coat,coatRough);
+                     clamp(dot(n,-rd),0.0,1.0),span,albedo,glow,rough,metal,coat,coatRough,sheen,n,h.geomNormal,needRelief);
           } else {
             evalProceduralMaterial(shaderId, h.pos, lp, albedo, rough, metal, coat, coatRough, n);
           }
@@ -1661,6 +2362,14 @@ void main() {
         }
         rough=max(0.045,rough);
         albedo=clamp(albedo,0.0,1.0);
+""" & (when defined(sculptPristine): "" else: """
+        if (refractW<=0.0 && !(cornealF0>0.0)) {
+          // A smoothed normal can lean past the edge of a crest and face away from
+          // the lens. Its mirror ray then goes into the ground and leaves a black line.
+          float gv=dot(h.geomNormal,-rd), nv=dot(n,-rd);
+          if (gv>1e-4 && nv<0.5*gv) n=normalize(n+h.geomNormal*(0.5-nv/gv));
+        }
+""") & """
         if (depth == 0) {
           cameraNear=h.dist+max(0.000002,h.dist*1e-6);
           layerWeight=hasCoverage ? remaining*clamp(m.shareOpacity.w,0.0,1.0) : 1.0;
@@ -1682,27 +2391,17 @@ void main() {
                 reflection=eyeIntensity.rgb*(weight*visibility(h.pos,ray,distance));
               }
             }
-            rad+=reflection;
+            rad+=throughput*reflection;
           }
           sumAlb += (albedo+reflection)/(1.0+reflection)*layerWeight;
           sumNrm += n*layerWeight;
-          rad += glow;
+          rad += throughput*glow;
         } else if (dot(glow, glow) > 0.0) {
           float wBsdf = 1.0;
           if (countsFlags.x > 0u) {
             float cosL = abs(dot(h.geomNormal, rd));
             if (cosL > 1e-6) {
-              float pArea = (0.2126 * glow.r + 0.7152 * glow.g + 0.0722 * glow.b) / max(sunEnergyTotalW.w, 1e-6);
-              if (countsFlags.x <= 12u) {
-                float bestD = 1e30;
-                for (uint ei = 0u; ei < countsFlags.x; ei++) {
-                  if (int(floatBitsToUint(emitters[ei].nPiece.w)) != h.piece) continue;
-                  vec3 ec = emitters[ei].p0InvArea.xyz + (emitters[ei].eUCdf.xyz + emitters[ei].eVDensity.xyz) * 0.333333;
-                  float dPlane = abs(dot(h.pos - emitters[ei].p0InvArea.xyz, emitters[ei].nPiece.xyz));
-                  float dc = dPlane * 100.0 + length(h.pos - ec);
-                  if (dc < bestD) { bestD = dc; pArea = emitters[ei].p0InvArea.w; }
-                }
-              }
+              float pArea = emitterDensity(dot(glow, vec3(0.2126, 0.7152, 0.0722)));
               float pLight = pArea * h.dist * h.dist / cosL;
               wBsdf = misPower(prevPdf, pLight);
             }
@@ -1714,6 +2413,7 @@ void main() {
           }
           rad += contrib;
         }
+        lastPiece = h.piece;
 
         vec3 view = -rd;
         if (refractW > 0.0 && randNext(rng) < refractW) {
@@ -1761,8 +2461,9 @@ void main() {
         float scatter=hasTissue && peak(m.deepF0.rgb)>1e-5 ? m.coatSheenSss.w : 0.0;
         Optics optics=Optics(m.deepF0.w,scatter,m.shallowSun.w,false);
         vec3 solar=throughput*directSun(optics,h,n,view,albedo,rough,metal,coat,coatRough,sheen,rng);
+        if (hasLamps) solar+=throughput*directLamps(optics,h,n,view,albedo,rough,metal,coat,coatRough,sheen,depth>0,rng);
         rad+=solar;
-        vec3 direct=throughput*directLights(optics,h,n,view,albedo,rough,metal,coat,coatRough,sheen,moreB,rng);
+        vec3 direct=throughput*directLights(optics,h,n,view,albedo,rough,metal,coat,coatRough,sheen,moreB,depth>0,rng);
         if (depth>0) direct*=12.0/max(12.0,max(direct.r,max(direct.g,direct.b)));
         rad+=direct;
 #ifdef SHADE_ONLY
@@ -1789,7 +2490,8 @@ void main() {
           vec3 en=exitHit.normal;
           Optics diffuse=Optics(0.0,0.0,0.0,true);
           rad+=throughput*directSun(diffuse,exitHit,en,en,albedo,rough,metal,coat,coatRough,sheen,rng);
-          vec3 indirect=throughput*directLights(diffuse,exitHit,en,en,albedo,rough,metal,coat,coatRough,sheen,moreB,rng);
+          if (hasLamps) rad+=throughput*directLamps(diffuse,exitHit,en,en,albedo,rough,metal,coat,coatRough,sheen,true,rng);
+          vec3 indirect=throughput*directLights(diffuse,exitHit,en,en,albedo,rough,metal,coat,coatRough,sheen,moreB,true,rng);
           rad+=indirect*(12.0/max(12.0,peak(indirect)));
           if (!moreB) break;
           float phi=TURN*randNext(rng);
@@ -1824,7 +2526,7 @@ void main() {
         float pk = max(throughput.r, max(throughput.g, throughput.b));
         if (pk < 1e-5) break;
         prevPdf = pdf;
-        ro = h.pos;
+        ro = liftOff(h.pos,h.geomNormal);
         rd = nextD;
       }
 #ifdef WAVE_LIGHT
@@ -1844,7 +2546,7 @@ void main() {
         paths[lane].a=vec4(ro,prevPdf);
         paths[lane].b=vec4(rd,pathRough);
         paths[lane].c=vec4(throughput,layerWeight);
-        paths[lane].d=vec4(rad,float(bonus));
+        paths[lane].d=vec4(rad,float(bonus+8*(lastPiece+1)));
         paths[lane].extra=vec4(cameraNear,remaining,illumination,uintBitsToFloat(rng));
         paths[lane].albedoMoment=vec4(sumAlb,moments.x);
         paths[lane].normalMoment=vec4(sumNrm,moments.y);
@@ -1859,7 +2561,7 @@ void main() {
         environmentAt(cameraD);
       vec3 delta=sunDirOneMinusCos.xyz-cameraD;
       if (sunDirOneMinusCos.w>0.0 && dot(delta,delta)<=2.0*sunDirOneMinusCos.w)
-        bg+=sunEnergyTotalW.rgb/(TURN*sunDirOneMinusCos.w);
+        bg+=sunEnergyTotalW.rgb/(TURN*sunDirOneMinusCos.w)""" & (when defined(sculptPristine): "" else: "*clamp((0.014-distanceHaze.g)/0.008,0.0,1.0)") & """;
       sumRgb+=remaining*bg;
     }
 #ifdef SHADE_ONLY
@@ -1886,24 +2588,35 @@ void main() {
 #ifdef SHADE_ONLY
   // The classification pass owns the depth guide in split dispatch.
   HitInfo airHit=traceBvh(eyeScale.xyz,airRay,clipPlanes.x/airZ,clipPlanes.y/airZ);
+  for (uint k=0u;hasCoverage && k<4u && airHit.piece>=0 && mats[airHit.piece].shareOpacity.w<0.0;k++)
+    airHit=traceBvh(eyeScale.xyz,airRay,airHit.dist+max(0.000002,airHit.dist*1e-6),clipPlanes.y/airZ);
   float airEnd=airHit.piece<0 ? clipPlanes.y/airZ : airHit.dist;
 #else
   float airEnd=(primDepth>0.0 ? primDepth : clipPlanes.y)/airZ;
 #endif
   float airMoment;
   vec4 air=cameraAir(eyeScale.xyz,airRay,airEnd,clipPlanes.z,airMoment);
+#ifdef SCULPT_AIR_GLOWS
+  // The medium shades itself. Its colour is already weighted by its opacity.
+  sumRgb=(cameraHaze(airRay,airEnd,sumRgb*invSpp)*(1.0-air.a)+air.rgb)*float(spp);
+#else
   vec3 scatter=air.rgb;
   if (air.a>0.006) {
     float sunShare=0.;
     float span=min(.79,min(airMoment,airEnd-airMoment)*.88);
     for(int j=-1;j<=1;j++){
       vec3 samplePos=eyeScale.xyz+airRay*(airMoment+float(j)*span);
+#ifdef HARDWARE_QUERY
+      if (!blocked(samplePos,sunDirOneMinusCos.xyz,.025,clipPlanes.y)) sunShare+=1./3.;
+#else
       HitInfo shade=traceBvh(samplePos,sunDirOneMinusCos.xyz,.025,clipPlanes.y);
       if (shade.piece<0) sunShare+=1./3.;
+#endif
     }
     scatter*=mix(vec3(.48,.52,.59),vec3(1.),sunShare);
   }
   sumRgb=mix(cameraHaze(airRay,airEnd,sumRgb*invSpp),scatter,air.a)*float(spp);
+#endif
 #endif
   float falloff = 1.0 - horizonPad.w * clamp(0.58*(uBase*uBase + vBase*vBase),0.0,1.0);
   outRgba[pixIdx] = vec4(sumRgb * invSpp * zenithExposure.w * falloff, 1.0);
@@ -1922,12 +2635,16 @@ void main() {
 }
 """
 
-func buildPathTracerGlsl*(extraMaterialGlsl="",dualCases="",adaptive=false):string =
+func buildPathTracerGlsl*(extraMaterialGlsl="",dualCases="",adaptive=false,builtinAir=false):string =
   ## Full source for offline validation. Live dispatch specializes the same
   ## code to the active scene and recompiles when its requirements change.
   var all:TransportFeatures
   for _,v in fieldPairs(all):v=true
-  pathSource(extraMaterialGlsl,dualCases,all,adaptive=adaptive)
+  let hasCustomAir = "SCULPT_CAMERA_AIR" in extraMaterialGlsl or "cameraAir" in extraMaterialGlsl
+  let matGlsl = if builtinAir and not hasCustomAir:
+                  (if extraMaterialGlsl.len == 0: sculptAirGlsl else: extraMaterialGlsl & "\n" & sculptAirGlsl)
+                else: extraMaterialGlsl
+  pathSource(matGlsl,dualCases,all,adaptive=adaptive)
 
 type
   BvhPrim = object
@@ -1955,51 +2672,92 @@ proc bakeVertices(scene: Sculpture, piece: Piece, inv: Affine[World, Local],
     raise newException(ValueError, "Use separate curve and surface pieces for GPU baking")
   let count=if curves:mesh.curveVertices.len else:mesh.vertices.len
   if count==0:return
-  if samples==nil:result.setLen(count)
+  var sampleBase = 0
+  if samples == nil:
+    result.setLen(count)
+  else:
+    sampleBase = samples[].len
+    samples[].setLen(sampleBase + count)
   let span = 2'f32*tan(scene.camera.vfovRad*0.5'f32)/float32(height)
+  let eyePos = scene.camera.eye.rawVec3
+  let tickVal = scene.tick
+  let toWorld = piece.toWorld
+  let anatPtr = if piece.anatomy == nil: nil else: addr piece.anatomy[]
+  let hasVarying = mesh.varying.len > 0
+  let hasStrain = mesh.strain.len > 0
+  let hasMetrics = mesh.metrics.len > 0
+  let curveVertsPtr = if curves: cast[ptr UncheckedArray[Vec4]](unsafeAddr mesh.curveVertices[0]) else: nil
+  let vertsPtr = if not curves: cast[ptr UncheckedArray[Point[Local]]](unsafeAddr mesh.vertices[0]) else: nil
+  let normsPtr = if not curves: cast[ptr UncheckedArray[Normal[Local]]](unsafeAddr mesh.normals[0]) else: nil
+  let uvPtr = cast[ptr UncheckedArray[array[2, float32]]](unsafeAddr mesh.uv[0])
+  let varPtr = if hasVarying: cast[ptr UncheckedArray[Vec3]](unsafeAddr mesh.varying[0]) else: nil
+  let strPtr = if hasStrain: cast[ptr UncheckedArray[Vec3]](unsafeAddr mesh.strain[0]) else: nil
+  let metPtr = if hasMetrics: cast[ptr UncheckedArray[StrainMetric]](unsafeAddr mesh.metrics[0]) else: nil
+  let samplesPtr = if samples != nil: cast[ptr UncheckedArray[PrimaryMaterial]](addr samples[][sampleBase]) else: nil
+  let bakedPtr = if samples == nil: cast[ptr UncheckedArray[BakedVertex]](addr result[0]) else: nil
   var glow: Vec3
-  for k in 0..<count:
-    let local = if curves:
-        let q = mesh.curveVertices[k]
-        localPoint(q[0],q[1],q[2])
-      else: mesh.vertices[k]
-    let pos = apply(piece.toWorld, local)
-    let delta = scene.camera.eye.rawVec3 - pos.rawVec3
-    let dist = max(length(delta), 1e-8'f32)
-    let view = delta * (1'f32 / dist)
-    # A fibre has no single surface normal before intersection. For the
-    # material callback use its camera-facing side. GLSL shades the round hit.
-    var n = view
-    if not curves:
-      let nl = mesh.normals[k].rawVec3
+  var corneal0 = 0'f32
+  let glowPtr = addr glow
+  let cornealPtr = addr corneal0
+  var glowLock: Lock
+  initLock(glowLock)
+  let lockPtr = addr glowLock
+  defer: deinitLock(glowLock)
+
+  proc bakeRange(first, past: int) {.gcsafe, raises: [].} =
+    var localGlow: Vec3
+    for k in first..<past:
+      let local = if curves:
+          let q = curveVertsPtr[k]
+          localPoint(q[0], q[1], q[2])
+        else: vertsPtr[k]
+      let pos = apply(toWorld, local)
+      let delta = eyePos - pos.rawVec3
+      let dist = max(length(delta), 1e-8'f32)
+      let view = delta * (1'f32 / dist)
+      # A fibre has no single surface normal before intersection. For the
+      # material callback use its camera-facing side. GLSL shades the round hit.
+      var n = view
+      if not curves:
+        let nl = normsPtr[k].rawVec3
+        for j in 0..2:
+          n[j] = nl[0]*inv.cols[j][0] + nl[1]*inv.cols[j][1] + nl[2]*inv.cols[j][2]
+        let n2 = dot(n, n)
+        n = if n2 < 1e-12'f32: vec3(0, 1, 0) else: n * (1'f32 / sqrt(n2))
+      let facing = if side == 0: dot(n, view) else: side.float32
+      if facing < 0'f32: n = n * -1'f32
+      let uv = uvPtr[k]
+      var surf = m.baseResponse(n, abs(facing), uv[0], uv[1], tickVal)
+      var point = ShadingPoint(neckDye: m.neckDye, light: reading, position: pos, local: local, normal: surf.normal,
+        anatomy: anatPtr,
+        view: Direction[World](view), worldToLocal: inv, pixelSpan: span*dist,
+        backFace: facing < 0'f32, params: m.params, u: uv[0], v: uv[1], facing: abs(facing), tick: tickVal)
+      if hasVarying: point.varying = varPtr[k]
+      if hasStrain: point.strain = strPtr[k]
+      if hasMetrics: point.metric = metPtr[k]
+      if m.shader != nil: m.shader(point, surf)
+      if m.dermis != nil: m.dermis(point, surf)
+      if k == 0: cornealPtr[] = surf.cornealF0
+      localGlow = localGlow + surf.emission
+      if samplesPtr != nil:
+        var row = surf.packMaterial(0)
+        let dn = surf.normal.rawVec3 - n
+        row.normalPiece = [dn[0], dn[1], dn[2], 0'f32]
+        samplesPtr[k] = row
+        continue
+      var rgb: uint32
       for j in 0..2:
-        n[j] = nl[0]*inv.cols[j][0] + nl[1]*inv.cols[j][1] + nl[2]*inv.cols[j][2]
-      n = if dot(n,n) < 1e-12'f32: vec3(0,1,0) else: unit(n)
-    let facing = if side==0:dot(n,view) else:side.float32
-    if facing < 0: n = n * -1'f32
-    let uv = mesh.uv[k]
-    var surf = m.baseResponse(n, abs(facing), uv[0], uv[1], scene.tick)
-    var point = ShadingPoint(neckDye:m.neckDye,light:reading,position: pos, local: local, normal: surf.normal,
-      anatomy: (if piece.anatomy == nil: nil else: addr piece.anatomy[]),
-      view: Direction[World](view), worldToLocal: inv, pixelSpan: span*dist,
-      backFace: facing < 0, params: m.params, u: uv[0], v: uv[1], facing: abs(facing), tick: scene.tick)
-    if mesh.varying.len > 0: point.varying = mesh.varying[k]
-    if mesh.strain.len > 0: point.strain = mesh.strain[k]
-    if mesh.metrics.len > 0: point.metric = mesh.metrics[k]
-    if m.shader != nil: m.shader(point, surf)
-    if m.dermis != nil: m.dermis(point, surf)
-    if k==0:mat.probe[0]=surf.cornealF0
-    glow = glow + surf.emission
-    if samples!=nil:
-      var row=surf.packMaterial(0)
-      let delta=surf.normal.rawVec3-n
-      row.normalPiece=[delta[0],delta[1],delta[2],0'f32]
-      samples[].add row
-      continue
-    var rgb: uint32
-    for j in 0..2:
-      rgb = rgb or (byteValue(sqrt(max(0'f32, surf.dye[j]))) shl (8*j))
-    result[k] = BakedVertex(color: float32(rgb), roughness: byteValue(surf.roughness))
+        rgb = rgb or (byteValue(sqrt(max(0'f32, surf.dye[j]))) shl (8*j))
+      bakedPtr[k] = BakedVertex(color: float32(rgb), roughness: byteValue(surf.roughness))
+    acquire(lockPtr[])
+    glowPtr[] = glowPtr[] + localGlow
+    release(lockPtr[])
+
+  if count >= 1024:
+    acrossRows(count, bakeRange, least = 512)
+  else:
+    bakeRange(0, count)
+  mat.probe[0] = corneal0
   mat.refractIorAbbe[3] = -1'f32
   for j in 0..2: mat.glowMetal[j] = glow[j] / float32(count)
 
@@ -2171,7 +2929,7 @@ proc prepareBvh(scene:Sculpture,bakeHeight:int,shaderBindings:openArray[GpuShade
       refractIorAbbe: [m.refract, (if m.ior >= 1'f32: m.ior else: 1.5'f32), m.abbe, 0'f32],
       grazing: [m.grazing[0],m.grazing[1],m.grazing[2],0'f32],
       deepF0: [m.sssRadius[0],m.sssRadius[1],m.sssRadius[2],0.04'f32],
-      shallowSun: [0'f32,0,0,m.sunScatter], shareOpacity: [0'f32,0,0,1-m.transmission],
+      shallowSun: [0'f32,0,0,m.sunScatter], shareOpacity: (if m.unseen: [m.lightsFrom.float32,m.lightsTo.float32,m.spill,-1'f32] else: [0'f32,0,0,1-m.transmission]),
       params: m.params,
       invCol0: [inv.cols[0][0], inv.cols[1][0], inv.cols[2][0], inv.cols[3][0]],
       invCol1: [inv.cols[0][1], inv.cols[1][1], inv.cols[2][1], inv.cols[3][1]],
@@ -2183,22 +2941,27 @@ proc prepareBvh(scene:Sculpture,bakeHeight:int,shaderBindings:openArray[GpuShade
       continue
     # IDs are one-based. Unbound callbacks may fall back to vertex colors.
     var baked: seq[BakedVertex]
-    let useDualVarying = slot!=0 and m.program.readsVarying and piece.mesh.varying.len == piece.mesh.vertices.len
+    let useDualVarying = slot!=0 and m.program.readsVarying and piece.mesh.varying.len == piece.mesh.vertices.len and dualSamples != nil
     var dualBase = 0
     let binding = if m.shader == nil: -1 else: shaderBindings.find(m.shader)
     if slot!=0:
       result.mats[idx].refractIorAbbe[3] = -float32(slot+1)
       if stream==nil and useDualVarying:
-        result.mats[idx].grazing[3] = 4'f32
         if dualSamples != nil:
-          dualBase = dualSamples[].len
-          for vi in 0..<piece.mesh.vertices.len:
-            let q = piece.mesh.varying[vi]
-            let uvv = piece.mesh.uv[vi]
-            dualSamples[].add PrimaryMaterial(
-              dyeRough: [q[0], q[1], q[2], 0'f32],
-              normalPiece: [uvv[0], uvv[1], 0'f32, 0'f32],
-            )
+          let canPack = m.program.independentOfUV or meshUvInUnit(piece.mesh)
+          if canPack and int64(dualSamples[].len)*7+piece.mesh.vertices.len<int64(high(uint32)):
+            result.mats[idx].grazing[3] = 4'f32
+            dualBase = int(packCompactVarying(dualSamples[], piece.mesh, m.program.independentOfUV))
+          else:
+            result.mats[idx].grazing[3] = 6'f32
+            dualBase = dualSamples[].len
+            for vi in 0..<piece.mesh.vertices.len:
+              let q = piece.mesh.varying[vi]
+              let uvv = piece.mesh.uv[vi]
+              dualSamples[].add PrimaryMaterial(
+                dyeRough: [q[0], q[1], q[2], 0'f32],
+                normalPiece: [uvv[0], uvv[1], 0'f32, 0'f32],
+              )
     elif binding >= 0:
       result.mats[idx].refractIorAbbe[3] = cast[float32](uint32(binding+1))
     elif stream==nil:
@@ -2208,9 +2971,7 @@ proc prepareBvh(scene:Sculpture,bakeHeight:int,shaderBindings:openArray[GpuShade
     let glow = m.glow
     let glowLum = 0.2126'f64 * float64(glow[0]) + 0.7152'f64 * float64(glow[1]) + 0.0722'f64 * float64(glow[2])
     if hardware and not warm:
-      let start=cache.order.len
-      cache.order.setLen(start+piece.mesh.triangles.len+piece.mesh.curveSegments.len)
-      for i in start..<cache.order.len:cache.order[i]=i.int32
+      cache.count+=piece.mesh.triangles.len+piece.mesh.curveSegments.len
     if (warm or hardware) and glowLum<=0:continue
     let cols = inv.cols
     if not warm and not hardware and piece.mesh.curveSegments.len > 0:
@@ -2284,9 +3045,14 @@ proc prepareBvh(scene:Sculpture,bakeHeight:int,shaderBindings:openArray[GpuShade
           gt.e1U0[3]=float32(piece.mesh.wrapU)
           gt.e2V0[3]=float32(piece.mesh.wrapV)
           if useDualVarying:
-            gt.n0U1[3]=float32(dualBase+tri[0])
-            gt.n1V1[3]=float32(dualBase+tri[1])
-            gt.n2U2[3]=float32(dualBase+tri[2])
+            if result.mats[idx].grazing[3] > 5.5'f32:
+              gt.n0U1[3]=float32(dualBase+tri[0])
+              gt.n1V1[3]=float32(dualBase+tri[1])
+              gt.n2U2[3]=float32(dualBase+tri[2])
+            else:
+              gt.n0U1[3]=cast[float32](uint32(dualBase+tri[0]))
+              gt.n1V1[3]=cast[float32](uint32(dualBase+tri[1]))
+              gt.n2U2[3]=cast[float32](uint32(dualBase+tri[2]))
           elif m.program.independentOfUV:
             gt.n0U1[3]=0
             gt.n1V1[3]=0
@@ -2338,15 +3104,19 @@ proc prepareBvh(scene:Sculpture,bakeHeight:int,shaderBindings:openArray[GpuShade
 proc buildSahBvh*(scene:Sculpture,bakeHeight=0,shaderBindings:openArray[GpuShaderBinding]=[]):GpuScene =
   ## Build the same full-depth, eight-bin surface-area hierarchy used
   ## by the GPU tracer. A leaf owns a contiguous range of primitives.
-  prepareBvh(scene,bakeHeight,shaderBindings,nil)
+  ## Surface attributes are packed as they are for a real frame, then let go.
+  var samples:seq[PrimaryMaterial]
+  prepareBvh(scene,bakeHeight,shaderBindings,nil,dualSamples=addr samples)
 
 proc initGpuPathTracer*(preferHardware = true, forceDeviceIdx = -1'i32): tuple[ok: bool, err: string, pt: GpuPathTracer] =
   when not defined(animWithGl):
     return (false, "CAP001: GPU path tracer unavailable in --core build (compile with -d:animWithGl)", GpuPathTracer())
   else:
     var errBuf = newString(1024)
+    acquireGpuSlot()  # at most SCULPT_GPU_SLOTS (default 4) GPU processes at once
     let rc = sculpt_gpu_init(addr result.pt.raw, if preferHardware: 1'i32 else: 0'i32,
                              forceDeviceIdx, addr result.pt.rawLedger, cstring(errBuf), 1024'i32)
+    noteGpuInitResult(rc == 0)
     result.pt.ledger = cast[GpuPtLedger](result.pt.rawLedger)
     if rc != 0:
       return (false, $cstring(errBuf), result.pt)
@@ -2376,6 +3146,10 @@ proc destroy*(pt: var GpuPathTracer) =
       pt.initialized = false
       pt.layout = BvhLayout()
       pt.plan = RefitPlan()
+      pt.envValid = false
+      pt.envUploaded = false
+      pt.envCache.setLen(0)
+      pt.shadows.close()
       when defined(sculptDevelopment):
         pt.hip=nil
         pt.owner=nil
@@ -2403,12 +3177,123 @@ proc openDiscreteGpu*(renderer: string): GpuPathTracer =
 when defined(animWithGl) and defined(sculptDevelopment):
   include ./gpu_finish
 
+when defined(animWithGl):
+  type SceneGeometry = object of RootObj
+    ## One scene compared with the last, staged for the card. No graphics call is needed to
+    ## make it, so it can be made for the next slice while the card is still tracing this one.
+    pieces:pointer
+    count,height,primitiveCount:int
+    tick:Tick
+    bindings:seq[GpuShaderBinding]
+    warm,grown,streaming,newTopology:bool
+    plan:RefitPlan
+    frame:StreamFrame
+    bvh:GpuScene
+    topologySpans:seq[array[2,uint32]]
+    timing:GpuPtTiming
+    when gpuRayQueries:
+      groups:seq[RayBatch]
+
+  proc describes(g:SceneGeometry,scene:Sculpture,height:int,bindings:openArray[GpuShaderBinding]):bool =
+    # The same pieces in the same memory, not merely an equal scene.
+    g.count>0 and g.count==scene.pieces.len and g.pieces==unsafeAddr(scene.pieces[0]) and
+      g.tick==scene.tick and g.height==height and g.bindings== @bindings
+
+  proc readGeometry(pt:var GpuPathTracer,g:var SceneGeometry,scene:Sculpture,sky:Studio,height:int,
+                    bindings:openArray[GpuShaderBinding],resident,hardware,bakeMaterials:bool,
+                    primary:var seq[PrimaryMaterial]) =
+    ## Takes the plan out of `pt`. It returns there only after a successful upload.
+    g=SceneGeometry(count:scene.pieces.len,height:height,tick:scene.tick,bindings: @bindings)
+    if g.count>0:g.pieces=unsafeAddr scene.pieces[0]
+    var same:seq[bool]
+    var foreseen:seq[Foreseen]
+    g.warm=resident and pt.plan.foresee(scene,height,same,foreseen) and pt.plan.fixed.len==scene.pieces.len
+    let warm=g.warm
+    # A failed pose, upload or refit must never publish a half-updated cache.
+    template newPlan:untyped=g.plan
+    template frame:untyped=g.frame
+    template timing:untyped=g.timing
+    newPlan=move(pt.plan)
+    var totalPrims=0
+    for p in scene.pieces:
+      if activePiece(p): totalPrims+=p.mesh.triangles.len+p.mesh.curveSegments.len
+    let grewTriBuf=hardware and int64(totalPrims)*sizeof(GpuTri)>pt.raw.ssbo_caps[2]
+    # Pieces came or went. With hardware rays the order is the scene's own, so everything
+    # that did not change or shift is still good, here and on the card.
+    g.grown=hardware and not warm and not grewTriBuf and newPlan.height==height and newPlan.batches.len>0
+    let grown=g.grown
+    if not warm:
+      if grown:newPlan.fixed.setLen(0)
+      else:
+        newPlan=RefitPlan(height:height,bakes:move(newPlan.bakes))
+        foreseen.setLen(0)
+      if resident:
+        pt.layout=BvhLayout()
+        newPlan.parts.setLen(scene.pieces.len)
+    frame=StreamFrame(cold:not warm,grown:grown,same:same,limit:pt.device.maxSsboBytes,sky:unsafeAddr sky,plan:addr newPlan)
+    frame.data.beginStream(newPlan.positions)
+    frame.data.foreseen=move(foreseen)
+    frame.attributes.beginStream(newPlan.attributes)
+    frame.samples=move(newPlan.liveSamples)
+    frame.samples.setLen(0)
+    if resident:
+      frame.fixed=addr newPlan.fixed
+      if not warm:
+        newPlan.fixed.setLen(scene.pieces.len)
+        for b in newPlan.bakes.mitems:b.used=false
+        # Reserve the rest-space skin lattices before optional set samples.
+        frame.budget=min(16777216,pt.device.maxSsboBytes.int div sizeof(PrimaryMaterial))
+        for p in scene.pieces:
+          let steps=skinSteps(p)
+          if steps>0:frame.budget-=latticeSize(steps)*p.mesh.triangles.len
+    g.bvh=prepareBvh(scene,(if resident or bakeMaterials or primary.len>0:height else:0),
+                       bindings,addr pt.layout,(if resident:addr frame else:nil),warm,
+                       dualSamples=(if resident:nil else:addr primary))
+    if resident and not warm:
+      for i in countdown(newPlan.bakes.high,0):
+        if not newPlan.bakes[i].used:newPlan.bakes.del(i)
+    g.streaming=resident and (warm or pt.layout.order.len+pt.layout.count>0)
+    let streaming=g.streaming
+    g.newTopology=not grown or 20*int64(pt.layout.count)>pt.raw.ssbo_caps[12]
+    when gpuRayQueries:
+      if hardware:
+        g.groups=rayBatches(scene,frame.poses)
+        timing.rayGroups=g.groups.len
+        for group in g.groups:timing.rebuiltGroups+=group.dirty.int
+    if streaming:
+      if not warm:
+        frame.topology=if hardware:newPlan.layout(scene,same,pt.layout.count,g.newTopology,g.topologySpans)
+                       else:newPlan.schedule(pt.layout.order,g.bvh.nodes,scene)
+        pt.layout=BvhLayout()
+      timing.streamedPrimitives=int(newPlan.batches[0])
+      timing.updatedPrimitives=frame.updated
+      timing.facingPrimitives=frame.facing
+      timing.geometryBytes=4*(frame.data.cursor+frame.attributes.cursor)
+      timing.hitPrograms=frame.programs.len
+      timing.callbackVertices=frame.callbackVertices
+      timing.residentStrands=frame.residentStrands
+      timing.materialVertices=frame.samples.len
+      timing.stationaryVertices=frame.fixedCount
+      timing.atlasSamples=frame.atlasCount
+      timing.bakedSamples=frame.atlas.len
+      timing.keptSkinSamples=frame.keptSkin
+    timing.refitted=warm or pt.layout.reused
+    g.primitiveCount=if streaming:timing.streamedPrimitives else:g.bvh.tris.len
+    if int64(g.primitiveCount)*sizeof(GpuTri) > pt.device.maxSsboBytes:
+      raise newException(ValueError, "GPU geometry exceeds device storage block limit")
+    # Nothing points into the plan or the light any more, so the result can wait and move.
+    frame.plan=nil
+    frame.fixed=nil
+    frame.sky=nil
+
 proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky: Studio,
                 spp = 64, frameSeed = 0'u32, extraMaterialGlsl = "", bakeMaterials = false,
                 shaderBindings: openArray[GpuShaderBinding] = [],
                 primaryWorkers=0,matchLightSampling=false,resident=false,output:ptr DeviceFrame=nil,
                 adaptive=false,uncertainty=false):
                 tuple[image: Image, guides: Guides, timing: GpuPtTiming] =
+  ## `matchLightSampling` no longer changes anything. There is one light sampler for
+  ## every scene. The argument stays only so that existing scenes still compile.
   when not defined(animWithGl):
     raise newException(IOError, "CAP001: renderGpu requires -d:animWithGl")
   else:
@@ -2417,15 +3302,29 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
        sky.maxLayers notin 0..64 or primaryWorkers notin 0..64 or sky.diffuseBounces notin 0..8:
       raise newException(ValueError,"Invalid GPU sensor dimensions, samples, bounces or primary workers")
 
+    let slices=if output==nil:1 else:max(1,output.slices)
     if output!=nil:
+      if slices>1 and (output.slice notin 0..<slices or adaptive or uncertainty):
+        raise newException(ValueError,"Expected a shutter slice with even sampling")
       if output.doubleSensor and (width mod 2!=0 or height mod 2!=0):
         raise newException(ValueError,"2x sensor requires even capture dimensions")
       if not resident or output.frame<0 or not (sky.bloom>=0 and sky.halation>=0 and sky.grain>=0 and
+        sky.gradeBloomThreshold>=0 and isFinite(sky.gradeBloomThreshold) and
         isFinite(sky.bloom) and isFinite(sky.grain) and isFinite(sky.halation)):
         raise newException(ValueError,"Expected a native resident frame with valid film settings")
+      if sky.gradeActive and (not isFinite(sky.gradeLift) or not isFinite(sky.gradeGamma) or
+          not isFinite(sky.gradeGain) or not isFinite(sky.gradeContrast) or not isFinite(sky.gradeSaturation) or
+          min(sky.gradeGain[0],min(sky.gradeGain[1],sky.gradeGain[2]))<0'f32):
+        raise newException(ValueError,"Invalid GPU color grade settings")
     if resident and primaryWorkers!=0:
       raise newException(ValueError,"Resident GPU rendering excludes CPU primary rays")
     let tTotal0 = getMonoTime()
+    let ownAir="SCULPT_CAMERA_AIR" in extraMaterialGlsl or "cameraAir" in extraMaterialGlsl
+    let useBuiltinAir=gpuAir and not ownAir and (sky.air.bounded or sky.extinction!=default(Vec3))
+    let missing=missingOnGpu(sky,ownAir)
+    if missing!=pt.missing:
+      if missing.len>0:stderr.writeLine("[gpu] This scene uses " & missing & ", which the GPU leaves out. Render it on the CPU to keep it.")
+      pt.missing=missing
     let basis = cameraBasis(scene.camera)
     if basis.issues.len > 0: raise newException(ValueError, basis.issues[0].message)
 
@@ -2449,8 +3348,14 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
         pt.finishWidth=0
         pt.owner=nil
         pt.plan=RefitPlan()
-    let glsl=pathSource(extraMaterialGlsl,scene.surfaceCases,scene.features(sky),
-      (if resident:scene.hitCases else:""),selective,hardware)
+    let effectiveMaterialGlsl =
+      if useBuiltinAir:
+        if extraMaterialGlsl.len == 0: sculptAirGlsl
+        else: extraMaterialGlsl & "\n" & sculptAirGlsl
+      else:
+        extraMaterialGlsl
+    let glsl=pathSource(effectiveMaterialGlsl,scene.surfaceCases,scene.features(sky,ownAir),
+      (if resident:scene.hitCases else:""),selective,hardware,scene.surfaceOpacityMask)
     var errBuf=newString(2048)
     if not hardware and pt.compiledHash != glsl:
       let crc = sculpt_gpu_compile(addr pt.raw, cstring(glsl), addr pt.rawLedger, cstring(errBuf), 2048'i32)
@@ -2472,73 +3377,88 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
           result.timing.primaryMs=float64((getMonoTime()-start).inMicroseconds)/1000
           break
     let tBvh0 = getMonoTime()
-    let warm=resident and (pt.plan.fixed.len>0)==(output!=nil) and pt.plan.compatible(scene,height)
-    # A failed pose, upload or refit must never publish a half-updated cache.
-    var newPlan=move(pt.plan)
-    if not warm:
-      newPlan=RefitPlan(height:height)
-      if resident:
-        pt.layout=BvhLayout()
-        newPlan.parts.setLen(scene.pieces.len)
-    var frame=StreamFrame(cold:not warm,limit:pt.device.maxSsboBytes,sky:unsafeAddr sky,plan:addr newPlan)
-    frame.data.beginStream(newPlan.positions)
-    frame.attributes.beginStream(newPlan.attributes)
-    frame.samples=move(newPlan.liveSamples)
-    frame.samples.setLen(0)
-    if output!=nil:
-      frame.fixed=addr newPlan.fixed
-      if not warm:
-        newPlan.fixed.setLen(scene.pieces.len)
-        # Reserve the rest-space skin lattices before optional set samples.
-        frame.budget=min(16777216,pt.device.maxSsboBytes.int div sizeof(PrimaryMaterial))
-        for p in scene.pieces:
-          let steps=skinSteps(p)
-          if steps>0:frame.budget-=latticeSize(steps)*p.mesh.triangles.len
     let hasPrimaryRays = primary.len > 0
-    var bvh=prepareBvh(scene,(if resident or bakeMaterials or primary.len>0:height else:0),
-                       shaderBindings,addr pt.layout,(if resident:addr frame else:nil),warm,
-                       dualSamples=(if resident:nil else:addr primary))
-    let streaming=resident and (warm or pt.layout.order.len>0)
+    var geometry:SceneGeometry
+    let ahead=(ref SceneGeometry)(pt.ahead)
+    if resident and ahead!=nil and ahead[].describes(scene,height,shaderBindings):
+      geometry=move(ahead[])
+    else:
+      # A scene that was read ahead and never came took the plan with it. Start over.
+      pt.readGeometry(geometry,scene,sky,height,shaderBindings,resident,hardware,bakeMaterials,primary)
+    pt.ahead=nil
+    if resident:primary=move(geometry.frame.samples)
+    template frame:untyped=geometry.frame
+    template newPlan:untyped=geometry.plan
+    template bvh:untyped=geometry.bvh
+    template topologySpans:untyped=geometry.topologySpans
     when gpuRayQueries:
-      var groups:seq[RayBatch]
-      if hardware:
-        groups=rayBatches(scene,frame.poses)
-        result.timing.rayGroups=groups.len
-        for group in groups:result.timing.rebuiltGroups+=group.dirty.int
-    if streaming:
-      if not warm:
-        frame.topology=newPlan.schedule(pt.layout.order,bvh.nodes,scene)
-        pt.layout=BvhLayout()
-      result.timing.streamedPrimitives=int(newPlan.batches[0])
-      result.timing.updatedPrimitives=frame.updated
-      result.timing.facingPrimitives=frame.facing
-      result.timing.geometryBytes=4*(frame.data.cursor+frame.attributes.cursor)
-      result.timing.hitPrograms=frame.programs.len
-      result.timing.callbackVertices=frame.callbackVertices
-      result.timing.residentStrands=frame.residentStrands
-      result.timing.materialVertices=frame.samples.len
-      result.timing.stationaryVertices=frame.fixedCount
-      result.timing.atlasSamples=frame.atlasCount
-      result.timing.bakedSamples=frame.atlas.len
-      primary=move(frame.samples)
-    result.timing.refitted=warm or pt.layout.reused
-    let primitiveCount=if streaming:result.timing.streamedPrimitives else:bvh.tris.len
-    if int64(primitiveCount)*sizeof(GpuTri) > pt.device.maxSsboBytes:
-      raise newException(ValueError, "GPU geometry exceeds device storage block limit")
+      template groups:untyped=geometry.groups
+    let (warm,grown,streaming,newTopology)=(geometry.warm,geometry.grown,geometry.streaming,geometry.newTopology)
+    let primitiveCount=geometry.primitiveCount
+    template adopt(field:untyped)=result.timing.field=geometry.timing.field
+    adopt refitted
+    adopt rayGroups
+    adopt rebuiltGroups
+    adopt streamedPrimitives
+    adopt updatedPrimitives
+    adopt facingPrimitives
+    adopt geometryBytes
+    adopt hitPrograms
+    adopt callbackVertices
+    adopt residentStrands
+    adopt materialVertices
+    adopt stationaryVertices
+    adopt atlasSamples
+    adopt bakedSamples
+    adopt keptSkinSamples
     result.timing.bvhBuildMs = float64((getMonoTime() - tBvh0).inMicroseconds) / 1000.0
 
     let tUp0 = getMonoTime()
-    var env:seq[Vec4]
+    var envLen = 0
+    var envDirty = false
     if sky.environment!=nil:
-      env.setLen(256*128)
-      for y in 0..<128:
-        let lat=(float32(y)-63.5)*Turn/256
-        for x in 0..<256:
-          let lon=(float32(x)-127.5)*Turn/256
-          let d=worldDirection(cos(lat)*cos(lon),sin(lat),cos(lat)*sin(lon))
-          let c=sky.skyAt(scene.camera.eye,d,scene.tick)
-          if not isFinite(c):raise newException(ValueError,"Nonfinite GPU sky sample")
-          env[y*256+x]=[c[0],c[1],c[2],1'f32]
+      envLen = 256*128
+      let clouds = sky.gpuClouds
+      let cacheHit = pt.envValid and pt.envCache.len == envLen and
+                     pt.envFunc == sky.environment and
+                     pt.envAir == sky.openAir and pt.envClouds == clouds and
+                     pt.envTick == scene.tick and pt.envEye == scene.camera.eye.rawVec3
+      if not cacheHit:
+        pt.envCache.setLen(envLen)
+        var bare=sky.openAir
+        if clouds:bare.cover=0
+        let skyPtr = unsafeAddr sky
+        let bareCopy = bare
+        let eyePt = scene.camera.eye
+        let tickVal = scene.tick
+        let outPtr = cast[ptr UncheckedArray[Vec4]](addr pt.envCache[0])
+        var badRow = false
+        let badPtr = addr badRow
+        acrossRows(128, proc(first, past: int) {.gcsafe, raises: [].} =
+          for y in first..<past:
+            let lat=(float32(y)-63.5'f32)*Turn/256'f32
+            let cosLat = cos(lat)
+            let sinLat = sin(lat)
+            for x in 0..<256:
+              let lon=(float32(x)-127.5'f32)*Turn/256'f32
+              let d=worldDirection(cosLat*cos(lon),sinLat,cosLat*sin(lon))
+              let c=if clouds:bareCopy.skyThrough(skyPtr[].environment,eyePt,d,tickVal)
+                    else:skyPtr[].skyAt(eyePt,d,tickVal)
+              if not isFinite(c): badPtr[] = true
+              else: outPtr[y*256+x]=[c[0],c[1],c[2],1'f32]
+        , least=8)
+        if badRow:
+          pt.envValid = false
+          raise newException(ValueError,"Nonfinite GPU sky sample")
+        pt.envValid = true
+        pt.envFunc = sky.environment
+        pt.envAir = sky.openAir
+        pt.envClouds = clouds
+        pt.envTick = scene.tick
+        pt.envEye = scene.camera.eye.rawVec3
+        envDirty = true
+    else:
+      pt.envUploaded = false
     let focal = if sky.focus > 0'f32: sky.focus else: length(scene.camera.eye - scene.camera.target)
     var params = GpuParams(
       sampleBudget:[uint32(budget[0]),uint32(budget[1]),uint32(budget[2]),feedback],
@@ -2550,9 +3470,9 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
       dimsSppBounces: [uint32(width), uint32(height), uint32(spp), uint32(sky.diffuseBounces)],
       countsFlags: [uint32(bvh.emitters.len), frameSeed,
                     (if sky.spectral: 1'u32 else: 0'u32) or (if sky.bounceSky: 4'u32 else: 0'u32) or
-                    (if hasPrimaryRays:8'u32 else:0'u32) or (if env.len>0:16'u32 else:0'u32) or
+                    (if hasPrimaryRays:8'u32 else:0'u32) or (if envLen>0:16'u32 else:0'u32) or
                     (if sky.stratifyLens:32'u32 else:0'u32) or (if sky.samplePupilOnce:64'u32 else:0'u32) or
-                    (if matchLightSampling:128'u32 else:0'u32) or (if output!=nil:256'u32 else:0'u32),
+                    (if output!=nil and slices==1:256'u32 else:0'u32),
                     uint32(if sky.maxLayers>0:sky.maxLayers else:12)],
       sunDirOneMinusCos: [sky.sun.axis[0], sky.sun.axis[1], sky.sun.axis[2], sky.sun.oneMinusCos],
       sunEnergyTotalW: [sky.sun.energy[0], sky.sun.energy[1], sky.sun.energy[2], bvh.totalLightW],
@@ -2564,7 +3484,53 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
     )
     if not streaming and bvh.tris.len == 0: bvh.tris.add GpuTri()
     if bvh.mats.len == 0: bvh.mats.add GpuMaterial()
+    for i in countup(0,sky.airSamples.high,4):
+      var lanes:array[4,Vec4]
+      for k in i..min(i+3,sky.airSamples.high):lanes[k-i]=sky.airSamples[k]
+      bvh.emitters.add GpuEmitter(p0InvArea:lanes[0],eUCdf:lanes[1],eVDensity:lanes[2],nPiece:lanes[3])
     if bvh.emitters.len == 0: bvh.emitters.add GpuEmitter()
+    if sky.gpuClouds:
+      let lanes=sky.openAir.cloudLanes(scene.camera.eye,scene.tick)
+      params.cloudSun=lanes[0]
+      params.cloudLight=lanes[1]
+      params.cloudDrift=lanes[2]
+    if gpuAir and (sky.openAir.hazy or sky.extinction!=default(Vec3)):
+      let layered=sky.openAir.hazy
+      let haze=if layered:sky.openAir.haze else:sky.extinction
+      params.distanceHaze=[haze[0],haze[1],haze[2],sky.hazeStart]
+      if layered:
+        params.hazeShape=[sky.openAir.hazeHeight,bvh.emitters.len.float32,0,0]
+        for i in countup(0,horizonSteps-1,4):
+          var lanes:array[4,Vec4]
+          for k in 0..3:
+            let turn=float32(i+k)*Turn/horizonSteps
+            let c=sky.openAir.horizonAir(sky.environment,scene.camera.eye,vec3(cos(turn),0,sin(turn)),scene.tick)
+            if not isFinite(c):raise newException(ValueError,"Nonfinite GPU horizon colour")
+            lanes[k]=[c[0],c[1],c[2],0'f32]
+          bvh.emitters.add GpuEmitter(p0InvArea:lanes[0],eUCdf:lanes[1],eVDensity:lanes[2],nPiece:lanes[3])
+    if gpuAir and sky.air.lit:
+      let lamps=sky.air.lampLanes
+      let haze=sky.air.hazeBounds
+      params.lampRange=[uint32(bvh.emitters.len),uint32(lamps.len),0,0]
+      params.hazeLow=haze[0]
+      params.hazeHigh=haze[1]
+      for l in lamps:
+        bvh.emitters.add GpuEmitter(p0InvArea:l[0],eUCdf:l[1],eVDensity:l[2],nPiece:l[3])
+    if useBuiltinAir:
+      var airWorld: WorldMesh
+      var airWorldPtr: ptr WorldMesh = nil
+      if sky.air.bounded and scene.pieces.len > 0 and (sky.air.lit or sky.air.sunScatter > 0'f32):
+        when defined(sculptPristine): airWorld = build(scene)
+        else:
+          airWorld = pt.shadows.follow(scene)
+          result.timing.shadowMeshesBuilt = pt.shadows.built
+          result.timing.shadowMeshesKept = pt.shadows.reused
+        airWorldPtr = addr airWorld
+      try:
+        let airGrid = packGpuAirGrid(sky, scene.tick, airWorldPtr)
+        airGrid.appendGpuAirGrid(bvh.emitters, params)
+      finally:
+        if airWorldPtr != nil: airWorld.close()
 
     template checkRc(rc: int32) =
       pt.ledger = cast[GpuPtLedger](pt.rawLedger)
@@ -2578,13 +3544,15 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
         var sizes:array[14,uint64]
         sizes[0]=sizeof(GpuParams).uint64
         # Empty geometry still uploads the neutral primitive for GL.
-        sizes[2]=uint64(max(1,primitiveCount)*sizeof(GpuTri))
+        # Spare room, so that a few more pieces do not mean a new buffer each time.
+        let room=(max(1,primitiveCount)+65535) div 65536*65536
+        sizes[2]=uint64((if int64(room)*sizeof(GpuTri)<=pt.device.maxSsboBytes:room else:primitiveCount)*sizeof(GpuTri))
         sizes[3]=uint64(bvh.mats.len*sizeof(GpuMaterial))
         sizes[4]=uint64(bvh.emitters.len*sizeof(GpuEmitter))
         sizes[8]=uint64(nPix*4)
         sizes[9]=sizes[8]
         sizes[10]=uint64(max(1,primary.len)*sizeof(PrimaryMaterial))
-        sizes[11]=uint64(env.len*sizeof(Vec4))
+        sizes[11]=uint64(envLen*sizeof(Vec4))
         if feedback!=0:
           sizes[12]=uint64(((width+3) div 4)*((height+7) div 8)*32)
         sizes[13]=uint64(frame.atlas.len*sizeof(PrimaryMaterial))
@@ -2612,7 +3580,10 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
       upload(1,bvh.nodes)
       if streaming:
         checkRc sculpt_gpu_alloc_ssbo(addr pt.raw,2,int64(primitiveCount)*sizeof(GpuTri),addr pt.rawLedger,cstring(errBuf),2048)
-        upload(12,frame.topology)
+        if newTopology:upload(12,frame.topology)
+        elif topologySpans.len>0:
+          checkRc sculpt_gpu_patch_floats(addr pt.raw,12,cast[ptr float32](addr frame.topology[0]),
+            int64(frame.topology.len),addr topologySpans[0][0],topologySpans.len.int32,cstring(errBuf),2048)
         upload(13,frame.atlas)
       else:upload(2,bvh.tris)
     upload(3,bvh.mats)
@@ -2623,7 +3594,8 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
           stream.values.setLen(stream.cursor)
           # GL-only previews overwrite these slots with camera guides.
           # Vulkan restores the original scratch storage between frames.
-          if not warm or (output==nil and not hardware) or stream.cursor>stream.previousLen:
+          let fits=if hardware:4*int64(stream.cursor)<=pt.raw.ssbo_caps[slot] else:stream.cursor<=stream.previousLen
+          if not (warm or grown) or (output==nil and not hardware) or not fits:
             upload(slot,stream.values)
             result.timing.geometryUploadBytes+=4*stream.cursor
           else:
@@ -2658,8 +3630,12 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
     else:
       checkRc sculpt_gpu_alloc_ssbo(addr pt.raw,10,sizeof(PrimaryMaterial),addr pt.rawLedger,cstring(errBuf),2048'i32)
     if streaming:pt.plan.liveSamples=move(primary)
-    if env.len>0:
-      checkRc sculpt_gpu_upload_ssbo(addr pt.raw,11,addr env[0],int64(env.len*sizeof(Vec4)),addr pt.rawLedger,cstring(errBuf),2048'i32)
+    if envLen>0:
+      let envBytes = int64(envLen*sizeof(Vec4))
+      if envDirty or not pt.envUploaded or pt.envHardware!=hardware or pt.raw.ssbo_caps[11]<envBytes:
+        checkRc sculpt_gpu_upload_ssbo(addr pt.raw,11,addr pt.envCache[0],envBytes,addr pt.rawLedger,cstring(errBuf),2048'i32)
+        pt.envUploaded = true
+        pt.envHardware = hardware
     else:
       checkRc sculpt_gpu_alloc_ssbo(addr pt.raw,11,16,addr pt.rawLedger,cstring(errBuf),2048'i32)
     result.timing.uploadMs = max(0.0,float64((getMonoTime() - tUp0).inMicroseconds)/1000-result.timing.gpuRefitMs)
@@ -2680,13 +3656,24 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
         let groupData=if groups.len==0:nil else:addr groups[0]
         let splitSamples=if defined(sculptWavefront) and selective and spp==4:4'u32 else:0'u32
         checkRc sculpt_ray_submit(pt.rayState,addr pt.raw,glsl.cstring,packSource.cstring,
-          groupData,groups.len.uint32,gx,gy,rows,cint(output!=nil),cint(not warm),cint(selective),splitSamples,uint64(nPix*sizeof(Vec4)),cstring(errBuf),2048)
+          groupData,groups.len.uint32,gx,gy,rows,cint(output!=nil),cint(not (warm or grown)),cint(selective),splitSamples,uint64(nPix*sizeof(Vec4)),cstring(errBuf),2048)
     else:
       checkRc sculpt_gpu_submit(addr pt.raw,gx,gy,rows,cint(output!=nil),overlapBands.cint,cstring(errBuf),2048'i32)
     try:
+      when defined(sculptDevelopment):
+        if output!=nil:pt.recogniseScene(scene,output[],slices)
       if overlap:
         let start=getMonoTime()
         output.duringTrace()
+        let next=if output.upcoming==nil or not hardware or primaryWorkers!=0:nil else:output.upcoming()
+        if next!=nil:
+          try:
+            var none:seq[PrimaryMaterial]
+            let ahead=new SceneGeometry
+            pt.readGeometry(ahead[],next.art,next.light,height,shaderBindings,resident,hardware,bakeMaterials,none)
+            pt.ahead=ahead
+          except CatchableError:
+            discard # Its own frame reports what is wrong with it. This one is still good.
         result.timing.hostWorkMs=float64((getMonoTime()-start).inMicroseconds)/1000
     finally:
       # Drain the dispatch even on a failed composition or write, before
@@ -2706,6 +3693,18 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
         checkRc sculpt_gpu_wait(addr pt.raw,cint(output!=nil),addr gpuMs,cstring(errBuf),2048'i32)
     result.timing.gpuExecMs = float64(gpuMs)
 
+    when defined(sculptDevelopment):
+      if slices>1:
+        # Add this instant to the exposure on the card. Everything after the
+        # trace happens once, when the shutter has closed.
+        let start=getMonoTime()
+        pt.gatherSlice(scene,sky,output[],nPix)
+        result.timing.gatherMs=float64((getMonoTime()-start).inMicroseconds)/1000
+        if output.slice<slices-1:
+          result.timing.samplePixels[2]=nPix
+          result.timing.colourSamples=nPix.int64*spp
+          result.timing.totalMs=float64((getMonoTime()-tTotal0).inMicroseconds)/1000
+          return
     let tRb0 = getMonoTime()
     if selective:
       checkRc sculpt_gpu_readback_ssbo(addr pt.raw,0,addr params,48,cstring(errBuf),2048)
@@ -2756,7 +3755,11 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
         result.timing.imageReadbackBytes+=delivered*sizeof(Vec4)
     if output!=nil:
       when defined(sculptDevelopment):
-        pt.finishExposure(scene,sky,output[],result.image,result.timing,feedback)
+        if slices>1:
+          # The middle of the exposure says where things are and how it is graded.
+          pt.finishExposure(pt.middle,pt.middleLook,output[],result.image,result.timing,feedback)
+        else:
+          pt.finishExposure(pt.middle,sky.filmLook,output[],result.image,result.timing,feedback)
         let allowance=result.timing.lightReserve(budget)
         pt.pressure=feedbackPressure(pressure,result.timing.addedSamples,
           result.timing.savedSamples+allowance,result.timing.colourSamples-allowance)
@@ -2771,8 +3774,8 @@ proc renderGpu*(pt: var GpuPathTracer, scene: Sculpture, width, height: int, sky
       for i in 0..<nPix:
         result.guides.albedo[i] = [alb4[i][0], alb4[i][1], alb4[i][2]]
         result.guides.normal[i] = [nrm4[i][0], nrm4[i][1], nrm4[i][2]]
-    if not packed:
+    if not packed and (output==nil or output.overlay==nil):
       checkRc sculpt_gpu_readback_ssbo(addr pt.raw, 8, addr result.image.depthM[0], int64(delivered * sizeof(float32)), cstring(errBuf), 2048'i32)
       checkRc sculpt_gpu_readback_ssbo(addr pt.raw, 9, addr result.image.labels[0], int64(delivered * sizeof(uint32)), cstring(errBuf), 2048'i32)
-    result.timing.readbackMs = max(0.0,float64((getMonoTime() - tRb0).inMicroseconds)/1000 - result.timing.hipMs - result.timing.finishMs)
+    result.timing.readbackMs = max(0.0,float64((getMonoTime() - tRb0).inMicroseconds)/1000 - result.timing.hipMs - result.timing.finishMs - result.timing.overlayMs)
     result.timing.totalMs = float64((getMonoTime() - tTotal0).inMicroseconds) / 1000.0

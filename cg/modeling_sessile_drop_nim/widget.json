@@ -5,13 +5,22 @@
     "version": "1.0.0",
     "domain": "modeling",
     "tags": [
-      "[TODO: add 3-5 tags]"
+      "droplet",
+      "surface-tension",
+      "fluid",
+      "faraday-waves",
+      "simulation"
     ]
   },
-  "description": "[TODO] Describe what Sessile Drop does",
+  "description": "Liquid drops on a level wetted surface with surface tension and a contact angle. Drops ripple when shaken, stretch, split and merge. Returns the height field, the separate bodies and a closed surface mesh.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
   },
-  "custom_notes": ""
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T21:54:00.537022+00:00",
+    "runtime": "nim 2.2.10"
+  }
 }

@@ -157,6 +157,16 @@ let jacket=prepareDrape(shawl,TorsoBuild.regular,pose,grade=grade,actor=active,
   under=slim.waistbandTrack)
 let coat=jacket.sampleDrape(t)
 let overhang=coat.hemOverhang(other)
-echo "Shawl rear overhang ",overhang," mm"
-doAssert overhang in -5'f32..55'f32
+# The hem hangs about 14 cm below the fullest part of the seat, where the leg has
+# tapered away. Overhang alone cannot tell a plumb hang from a flared skirt, so
+# compare the hem with the seat it falls from.
+var hem,seat=vec3(0,0,Inf.float32)
+for i in drapeRows*coat.garmentColumns..<coat.garment.len:
+  if coat.garment[i].z<hem[2]:hem=coat.garment[i].rawVec3
+for v in other.vertices:
+  if v.y>hem[1] and v.z<seat[2]:seat=v.rawVec3
+let kick=1000*(seat[2]-hem[2])
+echo "Shawl rear overhang ",overhang," mm, hem past the seat ",kick," mm"
+doAssert seat[1]-hem[1]>0.08
+doAssert overhang > -5 and kick in -25'f32..20'f32
 doAssert active.bodyLayer(Tick(7525))==frozen

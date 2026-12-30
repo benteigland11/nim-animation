@@ -6,14 +6,19 @@
 ## 2. Assembly interference (`ASSEMBLY_INTERFERENCE`) via AABB broadphase + `clearance.nim` SAT.
 ## 3. Framing (`CAMERA_BELOW_FLOOR`, `SUBJECT_OFF_SCREEN`, `SUBJECT_CLIPPED`) & `LIGHT_CARD_IN_FRAME`.
 ## 4. Volumetric optical depth (`OPAQUE_VOLUME_TAU`) across `volumes`, `air`, and haze.
-## 5. Lighting & albedo realism (`CARTOON_ALBEDO_HIGH`, `FLAT_FRONTAL_KEY`, `LINEAR_TONEMAP_WARN`).
+## 5. Lighting & albedo realism (`CARTOON_ALBEDO_HIGH`, `FLAT_FRONTAL_KEY`, `LINEAR_TONEMAP_WARN`,
+##    `NEE_EMITTER_STARVATION`).
 ## 6. Motion & catch physics (`auditMotionPhysics`: `PHANTOM_AIR_FORCE`, `INSTANT_STOP_VIOLATION`,
 ##    `WRONG_LEAN_DIRECTION`, `UNEARNED_AIR_SPIN`).
-## 7. Things that make a frame look like a game (`auditLook`: `PLAIN_SURFACES`, `FLOATING_SET`,
+## 7. Cross-frame temporal continuity (`auditSequenceContinuity` & `auditCameraShutterJump`:
+##    `PIECE_TELEPORT`, `ROTATION_SNAP`, `CONTACT_SKATING`, `FOCUS_PUMP`, `CAMERA_SHUTTER_JUMP`).
+## 8. Things that make a frame look like a game (`auditLook`: `PLAIN_SURFACES`, `FLOATING_SET`,
 ##    `EMPTY_PLACE`, `BLANK_SKY`, `CRISP_DISTANCE`, `BARE_GROUND`, `FEW_BOUNCES`, and from scout pictures `MILKY_BLACKS`, `BLANK_WHITES`, `ONE_HUE`).
 ##
 ## API:
 ## - `auditExposure(ex, frame = 0, floorY = 0.0, minGapM = 0.002, maxVolumeTau = 1.5, ...)` -> `FrameAuditReport`
+## - `auditSequenceContinuity(exposures, fps = 24, cutFrames = @[], thresholds = defaultContinuityThresholds())` -> `seq[PreflightIssue]`
+## - `auditCameraShutterJump(shot, frames, fps = 24, maxStepM = 0.04)` -> `seq[PreflightIssue]`
 ## - `auditScene(sc, sampleFrames = [0], fps = 24, floorY = 0.0, maxHoverM = 0.015, ...)` -> `SceneAuditReport`
 ## - `toJson(report)` -> `JsonNode`, `formatReport(report)` -> human + LLM summary with hints
 ## - `renderPreviewFrames(sc, frames, outDir, width = 320, height = 180, samples = 2, fps = 24)` -> PNGs + `audit.json`
@@ -90,6 +95,25 @@ type
     issues*: seq[PreflightIssue]  ## Errors and warnings, including those read from the pictures.
     elapsedMs*: float64
     msPerFrame*: float64
+
+  ContinuityThresholds* = object
+    maxStepSpeedMps*: float32
+    maxRotDegPerFrame*: float32
+    maxSkatingMps*: float32
+    maxFocusDioptreStep*: float32
+    maxShutterCamJumpM*: float32
+    floorY*: float32
+
+func defaultContinuityThresholds*(): ContinuityThresholds =
+  ## Default cross-frame temporal continuity QC thresholds.
+  ContinuityThresholds(
+    maxStepSpeedMps: 35.0'f32,
+    maxRotDegPerFrame: 45.0'f32,
+    maxSkatingMps: 0.8'f32,
+    maxFocusDioptreStep: 0.35'f32,
+    maxShutterCamJumpM: 0.04'f32,
+    floorY: 0.0'f32,
+  )
 
 # ---------------------------------------------------------------------------
 # 1. Internal Helpers: Naming, Classification, Math & Projection
@@ -187,10 +211,61 @@ func isDecorativePracticalName(name: string): bool =
   for kw in ["sconce", "chandelier", "candle", "flame", "hearth", "fireplace",
              "sky_haze", "sky", "backdrop", "spark", "ember", "cornea", "eye",
              "sclera", "iris", "pupil", "mouth", "mandible", "tongue", "teeth",
-             "tooth", "gum", "palate", "throat", "lip", "lamp_globe", "bulb"]:
+             "tooth", "gum", "palate", "throat", "lip", "lamp_globe", "bulb",
+             "tail_lamp", "headlamp", "headlight", "taillight", "strobe",
+             "beacon", "nav_light", "dial", "gauge", "indicator", "panel_led",
+             "filament"]:
     if kw in low:
       return true
   false
+
+func isDynamicParticleOrEjectaName(name: string): bool =
+  let low = name.toLowerAscii()
+  for kw in ["spark", "ejecta", "particle", "ember", "droplet", "spray",
+             "mote", "puff", "plume", "muzzle_flash", "confetti", "raindrop",
+             "snowflake", "shell_casing"]:
+    if kw in low:
+      return true
+  false
+
+func isWheelOrTireToken(tok: string): bool =
+  for kw in ["tire", "tyre", "wheel", "tread"]:
+    if kw in tok:
+      return true
+  false
+
+func isContactFootOrWheelToken(tok: string): bool =
+  if isWheelOrTireToken(tok):
+    return true
+  for kw in ["foot", "feet", "boot", "shoe", "sole", "heel", "toe",
+             "hoof", "paw", "claw", "skid", "footpad"]:
+    if kw in tok:
+      return true
+  false
+
+func isVehicleBodyOrChassisToken(tok: string): bool =
+  for kw in ["chassis", "body", "hull", "fuselage", "car_body", "vehicle",
+             "fender", "bumper", "hood", "bonnet", "roof", "door", "trunk",
+             "clamshell", "diffuser", "spoiler", "cabin", "cockpit", "cab",
+             "trailer", "carriage", "elevator", "platform", "sled"]:
+    if kw in tok:
+      return true
+  false
+
+func classifyGroundedContactPart(name: string): tuple[isContact: bool, isWheel: bool] =
+  let segs = splitPathTokens(name)
+  if segs.len == 0:
+    return (false, false)
+  let leaf = segs[^1]
+  if isContactFootOrWheelToken(leaf):
+    return (true, isWheelOrTireToken(leaf))
+  if isVehicleBodyOrChassisToken(leaf):
+    return (false, false)
+  # Check ancestor tokens when the leaf is a generic sub-mesh (e.g. "foot_l/mesh").
+  for i in countdown(segs.high - 1, 0):
+    if isContactFootOrWheelToken(segs[i]):
+      return (true, isWheelOrTireToken(segs[i]))
+  (false, false)
 
 func isMirroredLimbName(name: string): bool =
   let segs = splitPathTokens(name)
@@ -346,6 +421,19 @@ func aabbOverlapGap(aMin, aMax, bMin, bMax: Vec3): float32 {.inline.} =
   let gy = max(aMin[1] - bMax[1], bMin[1] - aMax[1])
   let gz = max(aMin[2] - bMax[2], bMin[2] - aMax[2])
   max(gx, max(gy, gz))
+
+func isFlushVerticalRestingContact(aMin, aMax, bMin, bMax: Vec3, tol = 0.004'f32): bool {.inline.} =
+  ## True when one box rests vertically on top of the other with flush opposing Y bounds
+  ## (within `tol`, default 4 mm) and shallow overall overlap (<= `tol`).
+  let aCy = (aMin[1] + aMax[1]) * 0.5'f32
+  let bCy = (bMin[1] + bMax[1]) * 0.5'f32
+  let aOnB = (aCy > bCy) and abs(aMin[1] - bMax[1]) <= tol and
+             aMax[1] >= bMax[1] - tol and bMin[1] <= aMin[1] + tol
+  let bOnA = (bCy > aCy) and abs(bMin[1] - aMax[1]) <= tol and
+             bMax[1] >= aMax[1] - tol and aMin[1] <= bMin[1] + tol
+  if not (aOnB or bOnA):
+    return false
+  aabbOverlapGap(aMin, aMax, bMin, bMax) >= -tol
 
 func estimateVolumeSigma(v: HeterogeneousVolume, tick: Tick): float32 =
   if v.density == nil:
@@ -639,6 +727,13 @@ proc auditExposure*(
   # Pass 2: Assembly Interference (AABB Broadphase + `clearance.nim` SAT)
   # -------------------------------------------------------------------------
   if checkInterference:
+    var bondedSet = initHashSet[(string, string)]()
+    for bp in bondedPairs:
+      bondedSet.incl normalizeAssemblyPair(bp[0], bp[1])
+
+    var restingReported = initHashSet[(string, string)]()
+    const FlushRestingTolM = 0.004'f32
+
     var candidates: seq[int]
     for idx in 0 ..< ex.art.pieces.len:
       let m = metas[idx]
@@ -664,6 +759,8 @@ proc auditExposure*(
         let keyJ = metas[j].key
         if keyI.len > 0 and keyI == keyJ:
           continue
+        if keyI.len > 0 and keyJ.len > 0 and normalizeAssemblyPair(keyI, keyJ) in bondedSet:
+          continue
         let bJ = result.pieces[j]
         let broadGap = aabbOverlapGap(bI.minPt, bI.maxPt, bJ.minPt, bJ.maxPt)
         if broadGap >= -minGapM:
@@ -679,26 +776,42 @@ proc auditExposure*(
         let satBound = max(broadGap, clearanceBound(hullCache[i], hullCache[j]))
         if satBound < -minGapM:
           let overlapMm = (-satBound) * 1000.0'f32
-          inc interferenceCount
-          result.issues.add PreflightIssue(
-            severity: pfWarn,
-            code: "ASSEMBLY_INTERFERENCE",
-            frame: frame,
-            piece: bI.name & " <-> " & bJ.name,
-            message: "Assemblies '" & bI.name & "' and '" & bJ.name &
-              "' interpenetrate by ~" & fmtF(overlapMm, 1) & " mm (SAT bound=" & fmtF(satBound, 4) & "m)",
-            hint: "Separate '" & bI.name & "' and '" & bJ.name & "' by at least " &
-              fmtF(overlapMm, 1) & " mm or check prop/actor placement",
-          )
+          if isFlushVerticalRestingContact(bI.minPt, bI.maxPt, bJ.minPt, bJ.maxPt, FlushRestingTolM) and
+             (-satBound) <= FlushRestingTolM:
+            let pairKey = normalizeAssemblyPair(
+              if keyI.len > 0: keyI else: bI.name,
+              if keyJ.len > 0: keyJ else: bJ.name,
+            )
+            if pairKey notin restingReported:
+              restingReported.incl pairKey
+              result.issues.add PreflightIssue(
+                severity: pfInfo,
+                code: "RESTING_CONTACT",
+                frame: frame,
+                piece: bI.name & " <-> " & bJ.name,
+                message: "Flush vertical resting contact between '" & bI.name & "' and '" & bJ.name &
+                  "' (overlap ~" & fmtF(overlapMm, 1) & " mm <= 4.0 mm)",
+                hint: "Expected resting support contact; add to bondedPairs if you want to silence this info note",
+              )
+          else:
+            inc interferenceCount
+            result.issues.add PreflightIssue(
+              severity: pfWarn,
+              code: "ASSEMBLY_INTERFERENCE",
+              frame: frame,
+              piece: bI.name & " <-> " & bJ.name,
+              message: "Assemblies '" & bI.name & "' and '" & bJ.name &
+                "' interpenetrate by ~" & fmtF(overlapMm, 1) & " mm (SAT bound=" & fmtF(satBound, 4) & "m)",
+              hint: "Separate '" & bI.name & "' and '" & bJ.name & "' by at least " &
+                fmtF(overlapMm, 1) & " mm or check prop/actor placement",
+            )
 
     # Pass 2b: Triangle-level Dressed-Mesh Crossing Audit via `clearance.assemblyCrossings`
-    var bondedSet = initHashSet[(string, string)]()
-    for bp in bondedPairs:
-      bondedSet.incl normalizeAssemblyPair(bp[0], bp[1])
-
     var groupById = initTable[string, string](candidates.len * 2)
+    var pieceIdxByName = initTable[string, int](candidates.len * 2)
     for idx in candidates:
       let b = result.pieces[idx]
+      pieceIdxByName[b.name] = idx
       let key = metas[idx].key
       if key.len == 0 or isBondedOrConnectorPiece(b.name):
         continue
@@ -716,7 +829,29 @@ proc auditExposure*(
       const MaxCrossingReports = 24
       for hit in crossings:
         if crossingCount >= MaxCrossingReports: break
-        if normalizeAssemblyPair(hit.first, hit.second) in bondedSet:
+        let pairKey = normalizeAssemblyPair(hit.first, hit.second)
+        if pairKey in bondedSet:
+          continue
+        let idxA = pieceIdxByName.getOrDefault(hit.pieceA, -1)
+        let idxB = pieceIdxByName.getOrDefault(hit.pieceB, -1)
+        if idxA >= 0 and idxB >= 0 and
+           isFlushVerticalRestingContact(
+             result.pieces[idxA].minPt, result.pieces[idxA].maxPt,
+             result.pieces[idxB].minPt, result.pieces[idxB].maxPt,
+             FlushRestingTolM
+           ):
+          if pairKey notin restingReported:
+            restingReported.incl pairKey
+            result.issues.add PreflightIssue(
+              severity: pfInfo,
+              code: "RESTING_CONTACT",
+              frame: frame,
+              piece: hit.pieceA & " <-> " & hit.pieceB,
+              message: "Flush vertical resting contact between '" & hit.first & "' (" & hit.pieceA &
+                ") and '" & hit.second & "' (" & hit.pieceB & ")",
+              hint: "Expected resting support contact; add (" & hit.first & ", " & hit.second &
+                ") to bondedPairs if you want to silence this info note",
+            )
           continue
         inc crossingCount
         result.issues.add PreflightIssue(
@@ -1038,6 +1173,76 @@ proc auditExposure*(
       hint: "Set film = fmAgX (or fmAgXPunchy) to prevent clipped cartoon highlights and preserve natural highlight roll-off",
     )
 
+  # 5b. Static mesh NEE emitter starvation check (> 12 emissive tris disables direct all-emitter sum)
+  type EmissivePiecePower = object
+    name: string
+    power: float64
+    tris: int
+  var emissivePieces: seq[EmissivePiecePower]
+  var emTris = 0
+  var totalEmitterPower = 0.0'f64
+  for idx, piece in ex.art.pieces:
+    if not metas[idx].validBounds: continue
+    if piece.mesh == nil or piece.mesh.triangles.len == 0 or piece.mesh.vertices.len == 0: continue
+    let g = piece.finish.glow
+    if not isFinite(g): continue
+    if max(g[0], max(g[1], g[2])) <= 1e-4'f32: continue
+    let glowLum =
+      0.2126'f64 * float64(max(0.0'f32, g[0])) +
+      0.7152'f64 * float64(max(0.0'f32, g[1])) +
+      0.0722'f64 * float64(max(0.0'f32, g[2]))
+    if glowLum <= 0.0'f64: continue
+    var pieceArea = 0.0'f64
+    var pieceTris = 0
+    let vLen = piece.mesh.vertices.len
+    for t in piece.mesh.triangles:
+      if t[0] >= 0 and t[1] >= 0 and t[2] >= 0 and
+         t[0].int < vLen and t[1].int < vLen and t[2].int < vLen:
+        let p0 = apply(piece.toWorld, piece.mesh.vertices[t[0]]).rawVec3
+        let p1 = apply(piece.toWorld, piece.mesh.vertices[t[1]]).rawVec3
+        let p2 = apply(piece.toWorld, piece.mesh.vertices[t[2]]).rawVec3
+        let a2 = length(cross(p1 - p0, p2 - p0))
+        if isFinite(a2) and a2 > 1e-9'f32:
+          pieceArea += 0.5'f64 * float64(a2)
+          inc pieceTris
+    if pieceTris > 0 and pieceArea > 0.0'f64:
+      let pwr = pieceArea * glowLum
+      emTris += pieceTris
+      totalEmitterPower += pwr
+      emissivePieces.add EmissivePiecePower(name: string(piece.id), power: pwr, tris: pieceTris)
+
+  if emTris > 12 and totalEmitterPower > 0.0'f64 and emissivePieces.len >= 2:
+    var starved: seq[tuple[name: string, share: float64]]
+    for i, ep in emissivePieces:
+      let share = ep.power / totalEmitterPower
+      if share >= 0.05'f64: continue
+      var hasDominantSingle = false
+      var strongerPower = 0.0'f64
+      for j, other in emissivePieces:
+        if i == j: continue
+        let otherShare = other.power / totalEmitterPower
+        if otherShare > 0.25'f64:
+          hasDominantSingle = true
+          break
+        if other.power >= 3.0'f64 * ep.power:
+          strongerPower += other.power
+      if hasDominantSingle or (strongerPower / totalEmitterPower) > 0.25'f64:
+        starved.add (name: ep.name, share: share)
+    starved.sort(proc(a, b: tuple[name: string, share: float64]): int = cmp(a.share, b.share))
+    const MaxStarvedReports = 8
+    for si in 0 ..< min(starved.len, MaxStarvedReports):
+      let st = starved[si]
+      let pct = fmtF(float32(st.share * 100.0'f64), 2)
+      result.issues.add PreflightIssue(
+        severity: pfWarn,
+        code: "NEE_EMITTER_STARVATION",
+        frame: frame,
+        piece: st.name,
+        message: "Emissive piece '" & st.name & "' has only " & pct & "% of static mesh NEE power across " &
+          $emTris & " emissive tris (> 12 threshold), starving direct light sampling",
+        hint: "Use ex.light.air.pointLight for practical fills and dualSurface emitRed/emitGreen/emitBlue with glow=0 for decorative bulbs/bokeh so hero flames keep high NEE share",
+      )
+
 proc auditLook*(ex: Exposure, frame = 0): seq[PreflightIssue] =
   ## Faults the camera can see before a render: blank surfaces and light with no
   ## place around it. Casts about two thousand camera rays.
@@ -1095,6 +1300,400 @@ proc auditPicture*(image: Image, frame = 0): seq[PreflightIssue] =
       hint: "Move sunColor and sunKelvin toward white, cool the sky, or add an object of another colour")
 
 # ---------------------------------------------------------------------------
+# 2b. Cross-Frame Temporal Continuity QC (`auditSequenceContinuity`, `auditCameraShutterJump`)
+# ---------------------------------------------------------------------------
+
+type
+  PieceMotionSample = object
+    center: Vec3
+    minY: float32
+    height: float32
+    rot: array[3, Vec3]
+    detSign: float32
+    hasRot: bool
+
+func extractOrientation(m: Affine[Local, World]): tuple[rot: array[3, Vec3], detSign: float32, valid: bool] =
+  let c0 = vec3(m.cols[0][0], m.cols[0][1], m.cols[0][2])
+  let c1 = vec3(m.cols[1][0], m.cols[1][1], m.cols[1][2])
+  let c2 = vec3(m.cols[2][0], m.cols[2][1], m.cols[2][2])
+  let l0 = length(c0)
+  let l1 = length(c1)
+  let l2 = length(c2)
+  if not (isFinite(l0) and isFinite(l1) and isFinite(l2)) or l0 < 1e-6'f32 or l1 < 1e-6'f32 or l2 < 1e-6'f32:
+    return ([vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)], 1.0'f32, false)
+  let u0 = c0 * (1.0'f32 / l0)
+  let t1 = c1 - u0 * dot(u0, c1)
+  let lt1 = length(t1)
+  if not isFinite(lt1) or lt1 < 1e-6'f32:
+    return ([vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)], 1.0'f32, false)
+  let u1 = t1 * (1.0'f32 / lt1)
+  var u2 = cross(u0, u1)
+  let dSign = if dot(u2, c2) < 0.0'f32: -1.0'f32 else: 1.0'f32
+  if dSign < 0.0'f32:
+    u2 = u2 * -1.0'f32
+  ([u0, u1, u2], dSign, true)
+
+func rotationDeltaDeg(a, b: PieceMotionSample): float32 =
+  if not (a.hasRot and b.hasRot):
+    return 0.0'f32
+  if a.detSign * b.detSign < 0.0'f32:
+    return 180.0'f32
+  let tr = dot(a.rot[0], b.rot[0]) + dot(a.rot[1], b.rot[1]) + dot(a.rot[2], b.rot[2])
+  let cosTheta = clamp((tr - 1.0'f32) * 0.5'f32, -1.0'f32, 1.0'f32)
+  radToDeg(arccos(cosTheta))
+
+func effectiveFocusDistance(ex: Exposure): float32 {.inline.} =
+  if isFinite(ex.light.focus) and ex.light.focus > 1e-4'f32:
+    ex.light.focus
+  else:
+    length(ex.art.camera.eye.rawVec3 - ex.art.camera.target.rawVec3)
+
+func crossesCutBoundary(f0, f1: int, cutFrames: openArray[int]): bool {.inline.} =
+  for cf in cutFrames:
+    if cf > f0 and cf <= f1:
+      return true
+  false
+
+proc snapshotExposurePieces(ex: Exposure): Table[string, PieceMotionSample] =
+  result = initTable[string, PieceMotionSample](max(16, ex.art.pieces.len * 2))
+  var ambiguous = initHashSet[string]()
+  for piece in ex.art.pieces:
+    let name = string(piece.id)
+    if name.len == 0 or name in ambiguous:
+      continue
+    if name in result:
+      result.del(name)
+      ambiguous.incl name
+      continue
+    if not isFinite(piece.toWorld):
+      continue
+    if piece.mesh == nil or (piece.mesh.vertices.len == 0 and piece.mesh.curveVertices.len == 0):
+      continue
+    var lo = vec3(Inf.float32, Inf.float32, Inf.float32)
+    var hi = vec3(-Inf.float32, -Inf.float32, -Inf.float32)
+    var finiteOk = true
+    if piece.mesh.vertices.len > 0:
+      for v in piece.mesh.vertices:
+        let wp = apply(piece.toWorld, v).rawVec3
+        if not isFinite(wp):
+          finiteOk = false
+          break
+        for k in 0 .. 2:
+          if wp[k] < lo[k]: lo[k] = wp[k]
+          if wp[k] > hi[k]: hi[k] = wp[k]
+    else:
+      for cv in piece.mesh.curveVertices:
+        let wp = apply(piece.toWorld, localPoint(cv[0], cv[1], cv[2])).rawVec3
+        if not isFinite(wp):
+          finiteOk = false
+          break
+        for k in 0 .. 2:
+          if wp[k] < lo[k]: lo[k] = wp[k]
+          if wp[k] > hi[k]: hi[k] = wp[k]
+    if not finiteOk:
+      continue
+    let orient = extractOrientation(piece.toWorld)
+    result[name] = PieceMotionSample(
+      center: (lo + hi) * 0.5'f32,
+      minY: lo[1],
+      height: max(0.0'f32, hi[1] - lo[1]),
+      rot: orient.rot,
+      detSign: orient.detSign,
+      hasRot: orient.valid,
+    )
+
+proc auditSequenceContinuity*(
+    exposures: openArray[tuple[frame: int, ex: Exposure]],
+    fps = 24,
+    cutFrames: openArray[int] = @[],
+    thresholds = defaultContinuityThresholds()
+): seq[PreflightIssue] =
+  ## Automated cross-frame temporal continuity QC across ordered exposures.
+  ## Catches single-frame teleports (`PIECE_TELEPORT`), orientation snaps (`ROTATION_SNAP`),
+  ## grounded foot/wheel skating (`CONTACT_SKATING`), and focus-plane pumping (`FOCUS_PUMP`),
+  ## while cleanly excluding declared `cutFrames` boundaries.
+  if fps <= 0:
+    raise newException(ValueError, "auditSequenceContinuity requires fps > 0")
+  if exposures.len < 2:
+    return @[]
+
+  var order = newSeq[tuple[frame: int, idx: int]](exposures.len)
+  for i in 0 ..< exposures.len:
+    order[i] = (frame: exposures[i].frame, idx: i)
+  order.sort(proc(a, b: tuple[frame: int, idx: int]): int = cmp(a.frame, b.frame))
+
+  var snapshots = newSeq[Table[string, PieceMotionSample]](order.len)
+  for idx, entry in order:
+    snapshots[idx] = snapshotExposurePieces(exposures[entry.idx].ex)
+
+  for idx in 0 ..< (order.len - 1):
+    let i0 = order[idx].idx
+    let i1 = order[idx + 1].idx
+    let f0 = exposures[i0].frame
+    let f1 = exposures[i1].frame
+    let frameSpan = f1 - f0
+    if frameSpan <= 0:
+      continue
+    if crossesCutBoundary(f0, f1, cutFrames):
+      continue
+
+    let dt = float32(frameSpan) / float32(fps)
+    let snap0 = snapshots[idx]
+    let snap1 = snapshots[idx + 1]
+
+    for name, p1 in snap1:
+      if name notin snap0:
+        continue
+      if isDynamicParticleOrEjectaName(name):
+        continue
+      let p0 = snap0[name]
+
+      # 1. Single-frame center teleport
+      let dist = length(p1.center - p0.center)
+      let speed = dist / dt
+      if isFinite(speed) and speed > thresholds.maxStepSpeedMps:
+        result.add PreflightIssue(
+          severity: pfError,
+          code: "PIECE_TELEPORT",
+          frame: f1,
+          piece: name,
+          message: "Piece '" & name & "' jumped " & fmtF(dist, 3) & " m from frame " & $f0 &
+            " to " & $f1 & " (" & fmtF(speed, 1) & " m/s > maxStepSpeedMps=" &
+            fmtF(thresholds.maxStepSpeedMps, 1) & " m/s)",
+          hint: "Inspect animation interpolation, pose handoff, or declare frame " & $f1 &
+            " in cutFrames if this is an intentional edit cut",
+        )
+
+      # 2. Sudden orientation snap (geodesic SO(3) angle)
+      let rotDeg = rotationDeltaDeg(p0, p1)
+      let maxAllowedDeg = thresholds.maxRotDegPerFrame * float32(frameSpan)
+      if isFinite(rotDeg) and rotDeg > maxAllowedDeg:
+        result.add PreflightIssue(
+          severity: pfWarn,
+          code: "ROTATION_SNAP",
+          frame: f1,
+          piece: name,
+          message: "Piece '" & name & "' rotated " & fmtF(rotDeg, 1) & " deg between frame " &
+            $f0 & " and " & $f1 & " (> " & fmtF(maxAllowedDeg, 1) & " deg limit)",
+          hint: "Check Euler wrap-around, quaternion shortest-arc slerp, or IK pole-vector flip",
+        )
+
+      # 3. Grounded foot/boot/sole/tire/skid horizontal skating
+      if not isGroundOrFloorName(name) and not isRoomOrArchitectureName(name) and not isSkyOrTerrainName(name):
+        let groundedBoth =
+          p0.minY <= thresholds.floorY + 0.006'f32 and
+          p1.minY <= thresholds.floorY + 0.006'f32
+        if groundedBoth:
+          let contact = classifyGroundedContactPart(name)
+          if contact.isContact:
+            let dx = p1.center[0] - p0.center[0]
+            let dz = p1.center[2] - p0.center[2]
+            let horizDist = sqrt(dx * dx + dz * dz)
+            let horizSpeed = horizDist / dt
+            if isFinite(horizSpeed) and horizSpeed > thresholds.maxSkatingMps:
+              var isRollingWheel = false
+              if contact.isWheel and p0.hasRot and p1.hasRot:
+                let wheelRadius = max(0.05'f32, p1.height * 0.5'f32)
+                let expectedRollDeg = radToDeg(horizDist / wheelRadius)
+                if rotDeg > 2.0'f32 and rotDeg >= min(expectedRollDeg * 0.25'f32, 15.0'f32):
+                  isRollingWheel = true
+              if not isRollingWheel:
+                result.add PreflightIssue(
+                  severity: pfWarn,
+                  code: "CONTACT_SKATING",
+                  frame: f1,
+                  piece: name,
+                  message: "Grounded contact piece '" & name & "' slides horizontally at " &
+                    fmtF(horizSpeed, 2) & " m/s between frame " & $f0 & " and " & $f1 &
+                    " (minY=" & fmtF(p0.minY, 3) & "->" & fmtF(p1.minY, 3) & "m, limit=" &
+                    fmtF(thresholds.maxSkatingMps, 2) & " m/s)",
+                  hint: "Lock stance foot/skid world contact or couple wheel spin to ground displacement",
+                )
+
+    # 4. Focus-plane dioptre pumping on consecutive non-cut frames
+    if frameSpan == 1:
+      let d0 = effectiveFocusDistance(exposures[i0].ex)
+      let d1 = effectiveFocusDistance(exposures[i1].ex)
+      if isFinite(d0) and isFinite(d1) and d0 > 1e-4'f32 and d1 > 1e-4'f32:
+        let dioptreStep = abs(1.0'f32 / d1 - 1.0'f32 / d0)
+        if isFinite(dioptreStep) and dioptreStep > thresholds.maxFocusDioptreStep:
+          result.add PreflightIssue(
+            severity: pfWarn,
+            code: "FOCUS_PUMP",
+            frame: f1,
+            piece: "camera",
+            message: "Camera focus plane jumped " & fmtF(dioptreStep, 3) &
+              " dioptres between frame " & $f0 & " (" & fmtF(d0, 2) & "m) and " & $f1 &
+              " (" & fmtF(d1, 2) & "m > limit " & fmtF(thresholds.maxFocusDioptreStep, 2) & " D)",
+            hint: "Smooth focus racks via pullFocus(...) or lock focus distance across shots",
+          )
+
+proc shutterSampleTicks(frame, fps: int): array[3, Tick] {.inline.} =
+  const HalfWindowTicks = 500'i64 # 48000 / 96 = 1/96 s
+  let ticksPerFrame = 48000'i64 div int64(fps)
+  let centerTick = max(0'i64, int64(frame) * ticksPerFrame)
+  if centerTick >= HalfWindowTicks:
+    [Tick(centerTick - HalfWindowTicks), Tick(centerTick), Tick(centerTick + HalfWindowTicks)]
+  else:
+    [Tick(0), Tick(HalfWindowTicks div 2), Tick(HalfWindowTicks)]
+
+proc checkCameraShutterTriplet(
+    frame: int,
+    e0, e1, e2: Vec3,
+    a0, a1, a2: Vec3,
+    vfovRad: float32,
+    maxStepM: float32
+): seq[PreflightIssue] =
+  if not (isFinite(e0) and isFinite(e1) and isFinite(e2)):
+    result.add PreflightIssue(
+      severity: pfError,
+      code: "CAMERA_SHUTTER_JUMP",
+      frame: frame,
+      piece: "camera",
+      message: "Camera eye position became non-finite inside shutter window [-1/96s, +1/96s] at frame " & $frame,
+      hint: "Ensure camera track is finite and continuous across the entire shutter interval",
+    )
+    return
+  let posJump = length((e2 - e1) - (e1 - e0))
+  var aimJumpFrac = 0.0'f32
+  if isFinite(a0) and isFinite(a1) and isFinite(a2):
+    let d0 = a0 - e0
+    let d1 = a1 - e1
+    let d2 = a2 - e2
+    let l0 = length(d0)
+    let l1 = length(d1)
+    let l2 = length(d2)
+    if l0 > 1e-6'f32 and l1 > 1e-6'f32 and l2 > 1e-6'f32:
+      let f0 = d0 * (1.0'f32 / l0)
+      let f1 = d1 * (1.0'f32 / l1)
+      let f2 = d2 * (1.0'f32 / l2)
+      let safeVfov = if isFinite(vfovRad) and vfovRad > 0.01'f32 and vfovRad < 3.1'f32: vfovRad else: 0.6'f32
+      let scale = max(0.01'f32, 2.0'f32 * tan(safeVfov * 0.5'f32))
+      aimJumpFrac = length((f2 - f1) - (f1 - f0)) / scale
+
+  let aimLimit = max(0.08'f32, maxStepM)
+  if posJump > maxStepM or aimJumpFrac > aimLimit:
+    result.add PreflightIssue(
+      severity: pfError,
+      code: "CAMERA_SHUTTER_JUMP",
+      frame: frame,
+      piece: "camera",
+      message: "Camera jumped inside shutter window [-1/96s, +1/96s] at frame " & $frame &
+        " (eye discontinuity=" & fmtF(posJump, 4) & " m, aim discontinuity=" &
+        fmtF(aimJumpFrac * 100.0'f32, 1) & "% frame; limit=" & fmtF(maxStepM, 3) & " m)",
+      hint: "Split discontinuous camera moves into separate `cut` shots so motion blur never blends two camera poses",
+    )
+
+proc auditCameraShutterJump*(
+    shot: Composition,
+    frames: openArray[int],
+    fps = 24,
+    maxStepM = 0.04'f32
+): seq[PreflightIssue] =
+  ## Check intra-exposure camera position and aim continuity across `[-1/96 s, +1/96 s]`
+  ## around each frame so shutter sampling never smears two camera poses onto one frame.
+  if shot == nil:
+    raise newException(ValueError, "auditCameraShutterJump requires a non-nil Composition")
+  if fps <= 0:
+    raise newException(ValueError, "auditCameraShutterJump requires fps > 0")
+  if not isFinite(maxStepM) or maxStepM <= 0.0'f32:
+    raise newException(ValueError, "auditCameraShutterJump requires finite maxStepM > 0")
+
+  for f in frames:
+    let ticks = shutterSampleTicks(f, fps)
+    let ex0 = shot(ticks[0])
+    let ex1 = shot(ticks[1])
+    let ex2 = shot(ticks[2])
+    let issues = checkCameraShutterTriplet(
+      frame = f,
+      e0 = ex0.art.camera.eye.rawVec3,
+      e1 = ex1.art.camera.eye.rawVec3,
+      e2 = ex2.art.camera.eye.rawVec3,
+      a0 = ex0.art.camera.target.rawVec3,
+      a1 = ex1.art.camera.target.rawVec3,
+      a2 = ex2.art.camera.target.rawVec3,
+      vfovRad = ex1.art.camera.vfovRad,
+      maxStepM = maxStepM,
+    )
+    for iss in issues:
+      result.add iss
+
+proc collectTouchingAssemblyPairs(ex: Exposure, minGapM = 0.002'f32): seq[(string, string)] =
+  ## Collect all distinct non-room/non-ground assembly pairs already touching or overlapping
+  ## in a rest-state baseline frame (for `auditScene(..., baselineFrame = 0)`).
+  var valid = newSeq[bool](ex.art.pieces.len)
+  var loPts = newSeq[Vec3](ex.art.pieces.len)
+  var hiPts = newSeq[Vec3](ex.art.pieces.len)
+  var keys = newSeq[string](ex.art.pieces.len)
+  var candidates: seq[int]
+
+  for idx, piece in ex.art.pieces:
+    let name = string(piece.id)
+    if isRoomOrArchitectureName(name) or isGroundOrFloorName(name) or isSkyOrTerrainName(name):
+      continue
+    if isEmissiveFinish(piece.finish) and not isDecorativePracticalName(name):
+      continue
+    if not isFinite(piece.toWorld) or piece.mesh == nil or piece.mesh.triangles.len == 0 or piece.mesh.vertices.len == 0:
+      continue
+    var lo = vec3(Inf.float32, Inf.float32, Inf.float32)
+    var hi = vec3(-Inf.float32, -Inf.float32, -Inf.float32)
+    var ok = true
+    for v in piece.mesh.vertices:
+      let wp = apply(piece.toWorld, v).rawVec3
+      if not isFinite(wp):
+        ok = false
+        break
+      for k in 0 .. 2:
+        if wp[k] < lo[k]: lo[k] = wp[k]
+        if wp[k] > hi[k]: hi[k] = wp[k]
+    if not ok:
+      continue
+    valid[idx] = true
+    loPts[idx] = lo
+    hiPts[idx] = hi
+    keys[idx] = assemblyKey(name)
+    candidates.add idx
+
+  var pairSet = initHashSet[(string, string)]()
+  var hullCache = newSeq[ClearanceHull](ex.art.pieces.len)
+  var hullBuilt = newSeq[bool](ex.art.pieces.len)
+
+  for ci in 0 ..< candidates.len:
+    let i = candidates[ci]
+    let keyI = keys[i]
+    if keyI.len == 0: continue
+    for cj in (ci + 1) ..< candidates.len:
+      let j = candidates[cj]
+      let keyJ = keys[j]
+      if keyJ.len == 0 or keyI == keyJ: continue
+      let pk = normalizeAssemblyPair(keyI, keyJ)
+      if pk in pairSet: continue
+      let broadGap = aabbOverlapGap(loPts[i], hiPts[i], loPts[j], hiPts[j])
+      if broadGap >= -minGapM: continue
+      if not hullBuilt[i]:
+        hullCache[i] = clearanceHull(ex.art.pieces[i])
+        hullBuilt[i] = true
+      if not hullBuilt[j]:
+        hullCache[j] = clearanceHull(ex.art.pieces[j])
+        hullBuilt[j] = true
+      let satBound = max(broadGap, clearanceBound(hullCache[i], hullCache[j]))
+      if satBound < -minGapM:
+        pairSet.incl pk
+
+  var groupById = initTable[string, string](candidates.len * 2)
+  for idx in candidates:
+    let name = string(ex.art.pieces[idx].id)
+    if keys[idx].len == 0 or isBondedOrConnectorPiece(name): continue
+    groupById[name] = keys[idx]
+
+  if groupById.len >= 2:
+    for hit in assemblyCrossings(ex.art, proc(id: string): string = groupById.getOrDefault(id, "")):
+      pairSet.incl normalizeAssemblyPair(hit.first, hit.second)
+
+  for pk in pairSet:
+    result.add pk
+
+# ---------------------------------------------------------------------------
 # 3. Full Scene Auditor (`auditScene`)
 # ---------------------------------------------------------------------------
 
@@ -1141,6 +1740,42 @@ proc tally(r: var SceneAuditReport) =
     of pfInfo: discard
   r.ok = r.errorCount == 0
 
+proc evalPreflightSampleFrame(
+    sc: ComposedScene,
+    ed: Edit,
+    f: int,
+    ticksPerFrame: int64,
+    useFastActorProxy: bool,
+    legsProxy, torsoProxy, headProxy: Mesh
+): tuple[ex: Exposure, shot: StageShot] =
+  let tk = Tick(max(0'i64, int64(f) * ticksPerFrame))
+  let shotInfo = sc.stage.activeShotAt(tk)
+  let comp = ed.compositionAt(tk)
+  var ex: Exposure
+  if useFastActorProxy:
+    var savedActors: typeof(sc.castActors)
+    var savedVessels: typeof(sc.namedVessels)
+    swap(savedActors, sc.castActors)
+    swap(savedVessels, sc.namedVessels)
+    try:
+      ex = comp(tk)
+    finally:
+      swap(sc.castActors, savedActors)
+      swap(sc.namedVessels, savedVessels)
+      sc.stage.forgetSteady()
+    for a in sc.castActors:
+      let sp = sc.actorPoseAt(a.name, tk)
+      ex.art.emitPreflightActorProxy(a.name, sp, legsProxy, torsoProxy, headProxy)
+    for v in sc.namedVessels:
+      let vPose = sc.vesselPoseAt(v.name, tk)
+      let slosh = if v.spec.hasCavity: sc.vesselSloshAt(v.name, tk) else: default(SloshSample)
+      ex.art.emitProp(root(), v.spec, vPose, v.bodyFinish,
+                      slosh = slosh, handleFinish = v.handleFinish,
+                      mountName = v.name)
+  else:
+    ex = comp(tk)
+  (ex, shotInfo)
+
 proc auditScene*(
     sc: ComposedScene,
     sampleFrames: openArray[int] = [0],
@@ -1149,13 +1784,20 @@ proc auditScene*(
     maxHoverM = 0.015'f32,
     maxVolumeTau = 1.5'f32,
     checkLightIntrusion = true,
-    checkLook = true
+    checkLook = true,
+    bondedPairs: openArray[(string, string)] = @[],
+    minGapM = 0.002'f32,
+    baselineFrame = -1
 ): SceneAuditReport =
   ## Run unified pre-render verification on `sc`:
   ## - Runs `sc.verify(...)` on all registered transforming rigs (grounding hover + morph clearance)
   ## - Evaluates `sc.compileEdit()` at each frame in `sampleFrames` (zero ray tracing; uses fast
   ##   solved `StagePose` proxies for unbaked cloth actors so preflight stays < 1 second)
-  ## - Runs `auditExposure(...)` on every sampled frame and aggregates timing, counts, and hints.
+  ## - When `baselineFrame >= 0`, automatically collects rest-state touching assembly pairs from
+  ##   `baselineFrame` and merges them with `bondedPairs` for `baselineFrame` and all subsequent frames
+  ## - Runs `auditExposure(...)` on every sampled frame, checks intra-shutter camera continuity,
+  ##   and runs `auditSequenceContinuity(...)` across `sampleFrames` when `sampleFrames.len >= 2`
+  ##   (automatically excluding cut boundaries from `sc.compileEdit()`).
   let t0 = getMonoTime()
   if sc == nil:
     raise newException(ValueError, "auditScene requires a non-nil ComposedScene")
@@ -1221,41 +1863,67 @@ proc auditScene*(
       torsoProxy = beveledBoxMesh(makeBox([0'f32, 1.15'f32, 0'f32], [0.44'f32, 0.58'f32, 0.26'f32], "torso"), 0.01'f32)
       headProxy = beveledBoxMesh(makeBox([0'f32, 1.58'f32, 0'f32], [0.18'f32, 0.24'f32, 0.20'f32], "head"), 0.01'f32)
 
+    var cutFrames: seq[int]
+    discard ed.mapShots(proc(shot: Composition, start, past: Tick): Composition =
+      let s64 = int64(start)
+      if s64 > 0:
+        let cf = int((s64 + ticksPerFrame - 1'i64) div ticksPerFrame)
+        if cf notin cutFrames:
+          cutFrames.add cf
+      shot
+    )
+
+    var callerBonded = newSeq[(string, string)](bondedPairs.len)
+    for i, bp in bondedPairs:
+      callerBonded[i] = bp
+    var effectiveBonded = callerBonded
+    var hasBaselineCache = false
+    var baselineCache: tuple[ex: Exposure, shot: StageShot]
+
+    if baselineFrame >= 0:
+      baselineCache = evalPreflightSampleFrame(
+        sc, ed, baselineFrame, ticksPerFrame, useFastActorProxy,
+        legsProxy, torsoProxy, headProxy
+      )
+      hasBaselineCache = true
+      var merged = initHashSet[(string, string)]()
+      for bp in callerBonded:
+        merged.incl normalizeAssemblyPair(bp[0], bp[1])
+      for bp in collectTouchingAssemblyPairs(baselineCache.ex, minGapM = minGapM):
+        merged.incl normalizeAssemblyPair(bp[0], bp[1])
+      effectiveBonded = @[]
+      for pk in merged:
+        effectiveBonded.add pk
+
+    var sampledExposures: seq[tuple[frame: int, ex: Exposure]]
+    if sampleFrames.len >= 2:
+      sampledExposures = newSeqOfCap[tuple[frame: int, ex: Exposure]](sampleFrames.len)
+    var contThresholds = defaultContinuityThresholds()
+    contThresholds.floorY = floorY
+
     for f in sampleFrames:
-      let tk = Tick(max(0'i64, int64(f) * ticksPerFrame))
-      let shotInfo = sc.stage.activeShotAt(tk)
-      let comp = ed.compositionAt(tk)
-      var ex: Exposure
-      if useFastActorProxy:
-        let savedActors = sc.castActors
-        let savedVessels = sc.namedVessels
-        try:
-          sc.castActors = @[]
-          sc.namedVessels = @[]
-          ex = comp(tk)
-        finally:
-          sc.castActors = savedActors
-          sc.namedVessels = savedVessels
-          sc.stage.forgetSteady()
-        for a in sc.castActors:
-          let sp = sc.actorPoseAt(a.name, tk)
-          ex.art.emitPreflightActorProxy(a.name, sp, legsProxy, torsoProxy, headProxy)
-        for v in sc.namedVessels:
-          let vPose = sc.vesselPoseAt(v.name, tk)
-          let slosh = if v.spec.hasCavity: sc.vesselSloshAt(v.name, tk) else: default(SloshSample)
-          ex.art.emitProp(root(), v.spec, vPose, v.bodyFinish,
-                          slosh = slosh, handleFinish = v.handleFinish,
-                          mountName = v.name)
-      else:
-        ex = comp(tk)
+      let (ex, shotInfo) =
+        if hasBaselineCache and f == baselineFrame:
+          baselineCache
+        else:
+          evalPreflightSampleFrame(
+            sc, ed, f, ticksPerFrame, useFastActorProxy,
+            legsProxy, torsoProxy, headProxy
+          )
+
+      let frameBonded =
+        if baselineFrame >= 0 and f >= baselineFrame: effectiveBonded
+        else: callerBonded
 
       let fr = auditExposure(
         ex,
         frame = f,
         floorY = floorY,
+        minGapM = minGapM,
         maxVolumeTau = maxVolumeTau,
         checkLightIntrusion = checkLightIntrusion,
         shotName = shotInfo.name,
+        bondedPairs = frameBonded,
       )
       var checked = fr
       if checkLook and lookTicks.len < 4 and shotInfo.name notin lookTicks:
@@ -1265,8 +1933,38 @@ proc auditScene*(
           checked.issues.add iss
           if sc.stage.pristine and iss.code == "PLAIN_SURFACES":
             checked.issues[^1].severity = pfInfo  # Asked for.
+
+      # Fast intra-shutter camera continuity check on active shot tracks (nanoseconds)
+      if shotInfo.eye != nil and shotInfo.aim != nil:
+        let sTicks = shutterSampleTicks(f, fps)
+        let shutterIssues = checkCameraShutterTriplet(
+          frame = f,
+          e0 = shotInfo.eye(sTicks[0]).rawVec3,
+          e1 = shotInfo.eye(sTicks[1]).rawVec3,
+          e2 = shotInfo.eye(sTicks[2]).rawVec3,
+          a0 = shotInfo.aim(sTicks[0]).rawVec3,
+          a1 = shotInfo.aim(sTicks[1]).rawVec3,
+          a2 = shotInfo.aim(sTicks[2]).rawVec3,
+          vfovRad = ex.art.camera.vfovRad,
+          maxStepM = contThresholds.maxShutterCamJumpM,
+        )
+        for iss in shutterIssues:
+          checked.issues.add iss
+
       result.frames.add checked
       for iss in checked.issues:
+        result.issues.add iss
+      if sampleFrames.len >= 2:
+        sampledExposures.add (frame: f, ex: ex)
+
+    if sampledExposures.len >= 2:
+      let contIssues = auditSequenceContinuity(
+        sampledExposures,
+        fps = fps,
+        cutFrames = cutFrames,
+        thresholds = contThresholds,
+      )
+      for iss in contIssues:
         result.issues.add iss
 
   result.tally()

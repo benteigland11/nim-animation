@@ -20,6 +20,11 @@ static:
   doAssert short.plant.frame==14 and long.plant.frame==20
   doAssert short.pushOff.source==long.pushOff.source
   doAssert short.pushOff.aux==long.pushOff.aux
+  # Motion blur across a cut never samples the shot before it.
+  doAssert short.plan.actionAt(short.plan.shutterTick(Tick(14*2000-900))).angle==farView
+  doAssert int64(short.plan.shutterTick(Tick(14*2000-1100)))==14*2000-1100
+  doAssert int64(short.plan.shutterTick(Tick(14*2000+300)))==14*2000+300
+  doAssert int64(short.plan.shutterTick(Tick(10*2000-300)))==10*2000-300 # A beat is not a cut.
   doAssert not compiles(block:
     const bad=actionScore(24):
       shot nearView:

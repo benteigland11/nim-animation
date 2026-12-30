@@ -57,7 +57,7 @@ proc landmarks(art:Sculpture,booms:bool):Table[string,Vec3] =
     var parent=name[0..<name.rfind('/')]
     if booms:
       if not (parent.endsWith("/cab") and key.startsWith("nozzle")):continue
-    elif "/windscreen" in name and "/screen/leaf" in name:
+    elif "/windscreen" in name and parent.endsWith("/screen") and key.startsWith("leaf"):
       parent=parent[0..<parent.rfind('/')]
     elif not ((parent.endsWith("/hatch") and (key.startsWith("fin") or key.startsWith("latchShoe"))) or
               ("/fender" in parent and key in ["brow","cheek","inboard","outboard","apron"]) or

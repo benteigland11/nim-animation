@@ -66,6 +66,16 @@ block moving:
   doAssert plan.lamps.len>0
   for lamp in plan.lamps:
     for lens in lenses:doAssert not lamp.visible(lens)
+block wideArc:
+  var ex=shot(38,eye=vec3(0,1.6,10))
+  var lenses:seq[Camera]
+  for x in [-4'f32,0,4]:lenses.add shot(38,eye=vec3(x,1.6,10)).art.camera
+  let plan=ex.planFaceLight([face],lenses=lenses)
+  doAssert plan.lamps.len>0
+  for lamp in plan.lamps:
+    for lens in lenses:doAssert not lamp.visible(lens)
+  ex.addFaceLight(plan,[face])
+  doAssert ex.readFace(face).bright>faceKey*0.7'f32
 block focus:
   var ex=shot(20,eye=vec3(0,1.6,1))
   ex.photograph(lens(60,4,18),metres(1))

@@ -1,8 +1,10 @@
 ## Check the unloaded body first, then the dressed meshes.
-import sculpt/[fittedcast,contacts]
+import sculpt/[fittedcast,contacts,dermis]
 import ../../examples/outskirts/[womenswear,collection]
 
 static:
+  doAssert not compiles(block:
+    discard WalkingModel().withSkinProfile(DermisProfile(depth:2)))
   doAssert not compiles(block:
     const incomplete=measurements:
       build TorsoBuild.regular)
@@ -104,6 +106,17 @@ for who in Woman:
       doAssert art.surfaceGap(leg,hand).toFloat32>0
   if who==Woman.miraSen:
     let t=Tick(24000)
+    let sunlit=walk.actor.withSkinProfile(naturalDermis)
+    doAssert sunlit.face!=walk.actor.face
+    doAssert sunlit.face.role.identityKey==walk.actor.face.role.identityKey
+    let mark=walk.faceMark(t)
+    let posed=root().child("subject",walk.human.motion(t).placement)
+    let eyes=posed.eyeMark(role,walk.acting(t))
+    doAssert length(eyes.rawVec3-(mark.at+mark.forward*0.07))<1e-5
+    proc breeze(time:Tick,p:Point[World]):Vec3=vec3(2.5,0,0.5)
+    var windy:Sculpture
+    windy.addModel(site,fit,t,wind=breeze)
+    doAssert windy.hair.curveVertices!=held.curveVertices
     let before=walk.human.body.bodyLayer(t)
     let other=walk.fitOutfit(bretonKnit)
     doAssert other.drape.sampleDrape(t).garment!=fit.drape.sampleDrape(t).garment

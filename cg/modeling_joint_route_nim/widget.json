@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "id": "modeling-joint-route-nim",
+    "name": "Joint Route",
+    "version": "1.3.0",
+    "domain": "modeling",
+    "tags": [
+      "mechanism",
+      "planning",
+      "joints",
+      "assembly"
+    ]
+  },
+  "description": "Find a bounded route between exact joint settings using a user-supplied swept motion test. Search temporary detours and sample speed-limited strokes. Compose child paths while preserving turns and retry after finer checks reject a stroke. Retarget moving mechanisms under acceleration limits and split sweeps at reversals and child corners. Issue repeated commands from live signed velocities with persistent histories.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T06:30:36.778118+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

@@ -1,6 +1,8 @@
 ## Folding banks mounted on a local backing plane (+Z out, hinge along +X).
 
 import ./forms
+from ./industrial import RamStroke, ramStroke, ramTravel, strokeWindow
+from ../../cg/modeling_actuator_cascade_nim/src/actuator_cascade_lib import ActuatorCascade, StrokeWindow
 import ../../cg/modeling_folding_clearance_nim/src/folding_clearance_lib
 export forms
 
@@ -9,6 +11,7 @@ type
     count*:int
     size*:Vec3
     startAngle,endAngle,lag,gap,travel,offset,radius:float32
+    drives:seq[RamStroke]
   FoldLeaf* = object
     pose*:Pose
     progress*,centre*,halfSpan*,halfDepth*,relief*:float32
@@ -26,15 +29,35 @@ func foldBank*(count:int,size:Vec3,startAngle,endAngle:float32,
   FoldBank(count:count,size:size,startAngle:startAngle,endAngle:endAngle,
            lag:lag,gap:gap,travel:travel,offset:offset,radius:radius)
 
+func drivenBy*[N:static[int]](bank:FoldBank,strokes:ActuatorCascade[N]):FoldBank =
+  ## Replace uniform lag with a driveBank on the parent's 0..1 phase.
+  ## Resolve the rams once in a const. Sampling backwards retraces the
+  ## same clearances, even when a fast follower seats before its leader.
+  if N!=bank.count:raise newException(ValueError,"Expected one drive per leaf")
+  result=bank
+  result.drives=newSeq[RamStroke](N)
+  for i,stroke in strokes:
+    if not (stroke.release>=0 and stroke.seat<=1):
+      raise newException(ValueError,"Fold drive outside parent phase")
+    result.drives[i]=ramStroke(seconds(stroke.release),seconds(stroke.seat))
+
+func foldWindows*(bank:FoldBank):seq[StrokeWindow] =
+  ## Only powered banks have independent schedules. An empty sequence
+  ## denotes a uniform fan, whose leaves all take the same time.
+  for drive in bank.drives:result.add drive.strokeWindow
+
 func foldAt*(bank:FoldBank,phase:float32):seq[FoldLeaf] =
   ## Solve independently at any shutter time. Each envelope includes all trim.
   ## Project onto the rail, lift clear of the backing sheet and enforce spacing.
   if bank.count<1 or not isFinite(phase):raise newException(ValueError,"Invalid fold sample")
   var edge=0.0
   for i in 0..<bank.count:
-    let delay=bank.lag*i.float32/max(1,bank.count-1).float32
-    let u=clamp((phase-delay)/(if bank.count==1:1'f32 else:1-bank.lag),0'f32,1'f32)
-    let k=u*u*(3-2*u)
+    let k=if bank.drives.len>0:
+        bank.drives[i].ramTravel(seconds(phase))
+      else:
+        let delay=bank.lag*i.float32/max(1,bank.count-1).float32
+        let u=clamp((phase-delay)/(if bank.count==1:1'f32 else:1-bank.lag),0'f32,1'f32)
+        u*u*(3-2*u)
     let angle=bank.startAngle+(bank.endAngle-bank.startAngle)*k
     let box=foldEnvelope(bank.size[0],bank.size[1],bank.size[2],angle)
     let target=bank.radius+bank.travel*k

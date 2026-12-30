@@ -21,11 +21,13 @@ import std/[algorithm, macros, math, os, strutils, tables]
 import ./[api, forms, studio, cinema, director, effects, environment,
           volumes, caustics, entropy, optical_print, foley, rigid,
           room_dsl, spatial_grammar, prop_affordance, realism, facelight]
+from ./story import Story, lightAt, relight, beatAt, start, amount
 from ./buildings import lampsLit
 import ../output/api as writer
 
 export facelight, forms, volumes, caustics, entropy, optical_print, foley, rigid,
        room_dsl, spatial_grammar
+export Story
 export api except Vec3f
 export studio except Vec3f
 export cinema except Vec3f
@@ -53,6 +55,9 @@ type
     tick*: Tick
     seconds*: float32
     shotName*: string
+    beatName*: string
+    beatSeconds*: float32
+    beatProgress*: float32
     anchors*: seq[SceneAnchor]
     channels*: seq[SceneChannel]
     probing*: bool  ## Only looking for moving meshes. Skip costly bodies and cloth.
@@ -124,6 +129,11 @@ type
     hasRoom: bool
     windowSide: WallSide
     probing: bool
+    hasStory*: bool
+    storyPlan*: Story
+    storyRelight*: bool
+    storyLightFromLeft*: bool
+    storyLightChangeSec*: float
 
 # ---------------------------------------------------------------------------
 # 1. Context & Track Helpers
@@ -223,6 +233,21 @@ proc withClimate*(stage: SceneStage, c: EnvClimate,
   stage.hasClimate = true
   if sky != nil:
     stage.sky = sky
+  stage
+
+proc withStory*(stage: SceneStage, plan: Story, relight = true,
+                fromLeft = false, lightChange = 0.8): SceneStage {.discardable.} =
+  ## Attach a `sculpt/story` beat plan to `stage` so cuts, `SceneContext` beat state,
+  ## and optional motivated key/fill relighting stay driven from one plan.
+  if plan.beats.len == 0:
+    raise newException(ValueError, "withStory requires a Story with at least one beat")
+  if lightChange < 0.0:
+    raise newException(ValueError, "withStory lightChange must be nonnegative")
+  stage.hasStory = true
+  stage.storyPlan = plan
+  stage.storyRelight = relight
+  stage.storyLightFromLeft = fromLeft
+  stage.storyLightChangeSec = lightChange
   stage
 
 proc withSky*(stage: SceneStage, sky: Environment): SceneStage {.discardable.} =
@@ -613,10 +638,19 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
     let safeFocus = max(rawFocus, mm * 0.001'f32 + 0.02'f32)
     result.photograph(lens(mm, gate, stop), metres(safeFocus))
 
+    var activeClimate = savedStage.climate
+    let canStoryRelight = savedStage.hasStory and savedStage.storyRelight and
+      hypot(eyePos.rawVec3[0] - aimPos.rawVec3[0], eyePos.rawVec3[2] - aimPos.rawVec3[2]) > 1e-5'f32
     if savedStage.hasClimate:
-      applyClimate(result.light, savedStage.climate, savedStage.sky,
+      if canStoryRelight:
+        let beatLight = lightAt(savedStage.storyPlan, t, change = savedStage.storyLightChangeSec)
+        activeClimate = relight(
+          activeClimate, beatLight, eyePos.rawVec3, aimPos.rawVec3,
+          fromLeft = savedStage.storyLightFromLeft,
+        )
+      applyClimate(result.light, activeClimate, savedStage.sky,
                    savedStage.opticalLens, savedStage.sensorHeightMm)
-      if not savedStage.pristine: result.giveAir(savedStage.climate, savedStage.sky)
+      if not savedStage.pristine: result.giveAir(activeClimate, savedStage.sky)
     else:
       if savedStage.sky != nil:
         result.light.environment = savedStage.sky
@@ -634,12 +668,34 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
 
     let unlit = not savedStage.hasClimate and savedStage.sky == nil and not savedStage.pristine
     # Layers that read the climate, like a yard's buildings, need the sun first.
-    if unlit: savedStage.climate = savedStage.unlitDaylight
+    if unlit:
+      activeClimate = savedStage.unlitDaylight
+      if canStoryRelight:
+        let beatLight = lightAt(savedStage.storyPlan, t, change = savedStage.storyLightChangeSec)
+        activeClimate = relight(
+          activeClimate, beatLight, eyePos.rawVec3, aimPos.rawVec3,
+          fromLeft = savedStage.storyLightFromLeft,
+        )
+      savedStage.climate = activeClimate
+
+    let secNow = float32(int64(t)) / 48000'f32
+    var curBeatName = ""
+    var curBeatSec = 0'f32
+    var curBeatProg = 0'f32
+    if savedStage.hasStory and savedStage.storyPlan.beats.len > 0:
+      let bIdx = beatAt(savedStage.storyPlan, float(secNow))
+      let b = savedStage.storyPlan.beats[bIdx]
+      curBeatName = b.name
+      curBeatSec = max(0'f32, float32(float(secNow) - start(savedStage.storyPlan, b.name)))
+      curBeatProg = amount(savedStage.storyPlan, b.name, t)
 
     let ctx = SceneContext(
       tick: t,
-      seconds: float32(int64(t)) / 48000'f32,
+      seconds: secNow,
       shotName: savedShot.name,
+      beatName: curBeatName,
+      beatSeconds: curBeatSec,
+      beatProgress: curBeatProg,
       anchors: savedStage.anchors,
       channels: savedStage.channels,
       probing: savedStage.probing,
@@ -648,8 +704,8 @@ proc authoredComposition(stage: SceneStage, shot: StageShot): Composition =
       layer(result, ctx)
 
     if unlit and not result.light.handLit(savedStage.hasRoom):
-      applyClimate(result.light, savedStage.climate, nil, savedStage.opticalLens, savedStage.sensorHeightMm)
-      result.giveAir(savedStage.climate, nil)
+      applyClimate(result.light, activeClimate, nil, savedStage.opticalLens, savedStage.sensorHeightMm)
+      result.giveAir(activeClimate, nil)
 
     if savedStage.finishOverrides.len > 0:
       for ov in savedStage.finishOverrides:
@@ -711,7 +767,7 @@ proc compileEdit*(stage: SceneStage): Edit =
   var cuts = newSeqOfCap[Cut](max(0, ordered.len - 1))
   for i in 1 ..< ordered.len:
     let s = ordered[i]
-    cuts.add cut(Beat(name: s.name, tick: s.startTick), stage.buildShotComposition(s, pastShot(i)))
+    cuts.add cut(effects.Beat(name: s.name, tick: s.startTick), stage.buildShotComposition(s, pastShot(i)))
   edit(opening, cuts)
 
 proc activeShotAt*(stage: SceneStage, t: Tick): StageShot =
@@ -862,6 +918,24 @@ macro sceneStage*(body: untyped): SceneStage =
           call.add newTree(nnkExprEqExpr, ident"sky", st[2])
         else:
           error("Unknown `climate` argument (expected `sky = ...`)", st[2])
+      call.copyLineInfo(st)
+      stmts.add newTree(nnkDiscardStmt, call)
+
+    of "story":
+      if st.len < 2:
+        error("`story` expects `<Story expr> [, relight = true, fromLeft = false, change = 0.8]`", st)
+      var call = newCall(bindSym"withStory", stageSym, st[1])
+      for i in 2 ..< st.len:
+        let arg = st[i]
+        if arg.kind == nnkExprEqExpr and arg[0].kind == nnkIdent:
+          let k = arg[0].strVal
+          case k
+          of "relight": call.add newTree(nnkExprEqExpr, ident"relight", arg[1])
+          of "fromLeft": call.add newTree(nnkExprEqExpr, ident"fromLeft", arg[1])
+          of "change", "lightChange": call.add newTree(nnkExprEqExpr, ident"lightChange", newCall(bindSym"float", arg[1]))
+          else: error("Unknown `story` option `" & k & "` (expected `relight`, `fromLeft`, `change`)", arg)
+        else:
+          error("`story` options after plan must be named `key = value`", arg)
       call.copyLineInfo(st)
       stmts.add newTree(nnkDiscardStmt, call)
 

@@ -370,9 +370,9 @@ proc addCastHead*(art:var Sculpture,mount:Mount,actor:CastFace,emotion:Expressio
   if fineHair:art.put(mount,"babyHairs",actor.baby,actor.fibres)
   if teeth:
     when defined(sculptDevelopment):
-      if actor.dental==nil:art.addDentition(mount,actor.bite,emotion,hinge)
+      if actor.dental==nil:art.addDentition(mount,actor.bite,emotion,hinge,tongue)
       else:art.addDentition(mount,actor.dental,emotion,hinge,tongue)
-    else:art.addDentition(mount,actor.bite,emotion,hinge)
+    else:art.addDentition(mount,actor.bite,emotion,hinge,tongue)
   art.put(mount,"roots",actor.hair.base,actor.roots)
   art.put(mount,"hair",actor.hair.strands.swayedHair(actor.haircut,mount,hairLoad),actor.fibres)
 

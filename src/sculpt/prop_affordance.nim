@@ -77,6 +77,12 @@ type
     duration*: Tick
     samples*: seq[SloshSample]
 
+  ClinkPlan* = object
+    poseA*, poseB*: Pose
+    gripWorldA*, gripWorldB*: Vec3
+    contactPoint*: Vec3
+    bowlGapM*: float32
+
 # ---------------------------------------------------------------------------
 # Default Liquid Finishes
 # ---------------------------------------------------------------------------
@@ -547,6 +553,201 @@ func solveSocketGrip*(
     approachWorld: appWorld,
     palmPoint: palmWorld,
     fingerClearanceM: computeFingerClearance(spec, sock)
+  )
+
+# ---------------------------------------------------------------------------
+# Exact Prop-to-Prop Clink & Prop-Mastered Hand Placement
+# ---------------------------------------------------------------------------
+
+func measureOuterRadiusAtY*(mesh: Mesh, yMin, yMax: float32): tuple[maxRadius, contactY: float32] =
+  ## Scan all vertices of `mesh` with `v.y in [yMin, yMax]` and return the exact
+  ## maximum horizontal radius `sqrt(v.x^2 + v.z^2)` and its `y` height (e.g. widest
+  ## belly of a revolved wine glass bowl).
+  if mesh == nil or mesh.vertices.len == 0:
+    raise newException(ValueError, "measureOuterRadiusAtY requires a non-empty mesh")
+  if not (isFinite(yMin) and isFinite(yMax) and yMin <= yMax):
+    raise newException(ValueError, "measureOuterRadiusAtY requires finite yMin <= yMax")
+  var found = false
+  var bestR = -1.0'f32
+  var bestY = 0.0'f32
+  for v in mesh.vertices:
+    let p = v.rawVec3
+    if p[1] >= yMin and p[1] <= yMax:
+      let r = hypot(p[0], p[2])
+      if not found or r > bestR:
+        found = true
+        bestR = r
+        bestY = p[1]
+  if not found:
+    raise newException(ValueError, "measureOuterRadiusAtY found no vertices in [yMin, yMax]")
+  (maxRadius: bestR, contactY: bestY)
+
+proc planGlassClink*(
+    meshA, meshB: Mesh,
+    restA, restB, clinkCenter: Vec3,
+    lift: float32,
+    tiltRad = 0.105'f32,
+    clinkImpulse = 0.0'f32,
+    gripLocalY = 0.068'f32,
+    contactGapM = 0.001'f32,
+    bowlYMin = 0.10'f32,
+    bowlYMax = 0.24'f32
+): ClinkPlan =
+  ## Plan exact crystal-to-crystal glass clink poses from measured bowl geometry.
+  ## Glass A tilts inward with `roll(-tiltRad)` (left -> +X) and glass B tilts inward
+  ## with `roll(+tiltRad)` (right -> -X) so that at `lift = 1.0` and `clinkImpulse = 0.0`
+  ## their innermost tilted bowl surfaces meet at `clinkCenter` with exact clearance
+  ## `contactGapM` (zero gap, zero interpenetration).
+  if meshA == nil or meshB == nil or meshA.vertices.len == 0 or meshB.vertices.len == 0:
+    raise newException(ValueError, "planGlassClink requires non-empty meshA and meshB")
+  if not (isFinite(restA) and isFinite(restB) and isFinite(clinkCenter) and
+          isFinite(lift) and isFinite(tiltRad) and isFinite(clinkImpulse) and
+          isFinite(gripLocalY) and isFinite(contactGapM) and contactGapM >= 0'f32 and
+          isFinite(bowlYMin) and isFinite(bowlYMax) and bowlYMin <= bowlYMax):
+    raise newException(ValueError, "planGlassClink requires finite parameters and contactGapM >= 0")
+
+  # Validate bowl bands & measure exact widest radii on both glasses
+  discard measureOuterRadiusAtY(meshA, bowlYMin, bowlYMax)
+  discard measureOuterRadiusAtY(meshB, bowlYMin, bowlYMax)
+
+  let fullRotA = roll(radians(-tiltRad))
+  let fullRotB = roll(radians(tiltRad))
+
+  # Collect bowl vertices and find the exact innermost horizontal extreme of each tilted bowl
+  var bowlA = newSeqOfCap[Point[Local]](meshA.vertices.len)
+  var maxXA = -Inf.float32
+  var contactYA = 0.0'f32
+  var contactIdxA = 0
+  for v in meshA.vertices:
+    let y = v.rawVec3[1]
+    if y >= bowlYMin and y <= bowlYMax:
+      let idx = bowlA.len
+      bowlA.add v
+      let rv = apply(fullRotA, v).rawVec3
+      if rv[0] > maxXA:
+        maxXA = rv[0]
+        contactYA = rv[1]
+        contactIdxA = idx
+
+  var bowlB = newSeqOfCap[Point[Local]](meshB.vertices.len)
+  var minXB = Inf.float32
+  var contactYB = 0.0'f32
+  var contactIdxB = 0
+  for v in meshB.vertices:
+    let y = v.rawVec3[1]
+    if y >= bowlYMin and y <= bowlYMax:
+      let idx = bowlB.len
+      bowlB.add v
+      let rv = apply(fullRotB, v).rawVec3
+      if rv[0] < minXB:
+        minXB = rv[0]
+        contactYB = rv[1]
+        contactIdxB = idx
+
+  # Exact X/Y offsets so rotated extreme points touch at clinkCenter with gap = contactGapM
+  let halfGap = contactGapM * 0.5'f32
+  let dxA = -(maxXA + halfGap)
+  let dxB = -minXB + halfGap
+  let targetPosA = vec3(clinkCenter[0] + dxA, clinkCenter[1] - contactYA, clinkCenter[2])
+  let targetPosB = vec3(clinkCenter[0] + dxB, clinkCenter[1] - contactYB, clinkCenter[2])
+
+  let u = clamp(lift, 0.0'f32, 1.0'f32)
+  let recoil = 0.003'f32 * clinkImpulse
+  let posA = restA + (targetPosA - restA) * u - vec3(recoil, 0.0'f32, 0.0'f32)
+  let posB = restB + (targetPosB - restB) * u + vec3(recoil, 0.0'f32, 0.0'f32)
+  let tilt = tiltRad * u
+
+  let poseA = moveBy(posA[0], posA[1], posA[2]) * roll(radians(-tilt))
+  let poseB = moveBy(posB[0], posB[1], posB[2]) * roll(radians(tilt))
+
+  let gripLocal = localPoint(0.0'f32, gripLocalY, 0.0'f32)
+  let gripWorldA = apply(poseA, gripLocal).rawVec3
+  let gripWorldB = apply(poseB, gripLocal).rawVec3
+
+  # Transform bowl vertices into world space and compute exact minimum vertex-to-vertex gap
+  var wA = newSeq[Vec3](bowlA.len)
+  var maxWorldXA = -Inf.float32
+  for i, v in bowlA:
+    let p = apply(poseA, v).rawVec3
+    wA[i] = p
+    if p[0] > maxWorldXA: maxWorldXA = p[0]
+
+  var wB = newSeq[Vec3](bowlB.len)
+  var minWorldXB = Inf.float32
+  for i, v in bowlB:
+    let p = apply(poseB, v).rawVec3
+    wB[i] = p
+    if p[0] < minWorldXB: minWorldXB = p[0]
+
+  let seedA = wA[contactIdxA]
+  let seedB = wB[contactIdxB]
+  let seedDiff = seedB - seedA
+  var minDist2 = dot(seedDiff, seedDiff)
+  var bestA = seedA
+  var bestB = seedB
+
+  for a in wA:
+    if a[0] < minWorldXB:
+      let dx = minWorldXB - a[0]
+      if dx * dx >= minDist2:
+        continue
+    for b in wB:
+      let dx = b[0] - a[0]
+      let dx2 = dx * dx
+      if dx2 >= minDist2:
+        continue
+      let dy = b[1] - a[1]
+      let dz = b[2] - a[2]
+      let d2 = dx2 + dy * dy + dz * dz
+      if d2 < minDist2:
+        minDist2 = d2
+        bestA = a
+        bestB = b
+
+  ClinkPlan(
+    poseA: poseA,
+    poseB: poseB,
+    gripWorldA: gripWorldA,
+    gripWorldB: gripWorldB,
+    contactPoint: (bestA + bestB) * 0.5'f32,
+    bowlGapM: sqrt(max(0.0'f32, minDist2))
+  )
+
+func wristPoseForPropGrip*(
+    gripWorld, forearmDir, palmHintDir: Vec3,
+    pinchLocalInHand: Vec3,
+    leftHand: bool
+): Pose =
+  ## Prop-mastered hand placement matching `HandModel` local axes:
+  ## `+Y` follows `forearmDir`, `+Z` follows orthogonalized `palmHintDir`, and X is
+  ## reflected for the right hand (`leftHand = false`). Translates the wrist so that
+  ## `apply(result, pinchLocalInHand) == gripWorld` to `< 1e-5 m`, keeping prop contact
+  ## mathematically locked while the hand and arm meet the stem.
+  if not (isFinite(gripWorld) and isFinite(forearmDir) and isFinite(palmHintDir) and
+          isFinite(pinchLocalInHand)):
+    raise newException(ValueError, "wristPoseForPropGrip requires finite vectors")
+  if length(forearmDir) <= 1e-6'f32:
+    raise newException(ValueError, "wristPoseForPropGrip requires non-zero forearmDir")
+
+  let yAxis = unit(forearmDir)
+  let rawZ = palmHintDir - yAxis * dot(palmHintDir, yAxis)
+  let zAxis = if length(rawZ) > 1e-5'f32:
+      unit(rawZ)
+    else:
+      unit(cross(yAxis, if abs(yAxis[1]) < 0.85'f32: vec3(0'f32, 1'f32, 0'f32) else: vec3(1'f32, 0'f32, 0'f32)))
+  let rawX = unit(cross(yAxis, zAxis))
+  let xAxis = if leftHand: rawX else: rawX * -1.0'f32
+
+  let rotatedPinch = xAxis * pinchLocalInHand[0] +
+                     yAxis * pinchLocalInHand[1] +
+                     zAxis * pinchLocalInHand[2]
+  let wristPos = gripWorld - rotatedPinch
+
+  fromColumns[Local, Local](
+    vec4(xAxis[0], xAxis[1], xAxis[2], 0'f32),
+    vec4(yAxis[0], yAxis[1], yAxis[2], 0'f32),
+    vec4(zAxis[0], zAxis[1], zAxis[2], 0'f32),
+    vec4(wristPos[0], wristPos[1], wristPos[2], 1'f32)
   )
 
 # ---------------------------------------------------------------------------

@@ -6,18 +6,37 @@ when defined(sculptGpuDeform):import ./strand_pose
 import ../clock/api as clock
 export effects
 
+when defined(linux) and not defined(musl):
+  proc cMallocTrim(pad: csize_t): cint {.importc: "malloc_trim", header: "<malloc.h>".}
+  proc trimProcessHeap() {.inline.} =
+    ## Return fragmented glibc arena pages to the OS during long frame loops.
+    discard cMallocTrim(0)
+else:
+  proc trimProcessHeap() {.inline.} = discard
+
 when defined(sculptProduction) and defined(sculptDevelopment):
   {.error: "Choose either a production or a development build".}
 
-type RenderChannel* {.pure.} = enum production, development
+type
+  RenderChannel* {.pure.} = enum production, development
+  PostLinear* = proc(img: var Image) {.closure.}
+    ## Linear-light post-processing hook called on each finished delivery frame
+    ## after denoising, history and any `withOverlay`, and before bloom/tone-mapping.
 
 type FinalRender* = object
   capture:Take
   levels:int
   nativeSensor:bool
+  probe:MotionProbe
+  perSlice:float32
+  maxSlices:int
   when defined(sculptDevelopment) and defined(animWithGl):
     device:string
     adaptive,uncertainty:bool
+  overlayName:string
+  overlayFn:LinearOverlay
+  postLinear*:PostLinear
+  postLinearName:string
 
 func finalRender*(preview:Take):FinalRender =
   ## Double the delivery width and height, then sample a 2x linear sensor.
@@ -42,6 +61,36 @@ func renderChannel*(preset:FinalRender):RenderChannel =
   discard preset.settings
   if defined(sculptDevelopment) or preset.nativeSensor or preset.capture.traceIdentity.len>0:RenderChannel.development
   else:RenderChannel.production
+
+func followMotion*(preset:FinalRender,probe:MotionProbe,pixelsPerSlice=2.4'f32,maxSlices=12):FinalRender =
+  ## Give each frame as many shutter slices as its motion needs, never fewer than the
+  ## preset's own. Calm frames stay cheap and fast ones blur instead of ghosting. The
+  ## probe returns the camera and landmarks at any moment, see `adaptShutter`. A GPU
+  ## pipeline adds the slices up on the card and finishes the frame once.
+  if probe==nil:raise newException(ValueError,"Expected a motion probe")
+  result=preset
+  result.probe=probe
+  result.perSlice=pixelsPerSlice
+  result.maxSlices=maxSlices
+
+func withOverlay*(preset:FinalRender,name:string,overlay:LinearOverlay):FinalRender =
+  ## Draw onto every finished linear frame before bloom, see `LinearOverlay`. The name
+  ## goes into the manifest, so a resumed render cannot mix two looks.
+  if overlay==nil or name.len==0:raise newException(ValueError,"Expected a named overlay")
+  result=preset
+  result.capture=preset.settings.overlaid(overlay)
+  result.overlayName=name
+  result.overlayFn=overlay
+
+func withPostLinear*(preset:FinalRender,fn:PostLinear,name=""):FinalRender =
+  ## Run linear-light post-processing (e.g. `CompGrade` or colour balance) on every
+  ## finished delivery frame after denoising, history and any `withOverlay`, and
+  ## before bloom, tone-mapping and export.
+  discard preset.settings
+  if fn==nil:raise newException(ValueError,"Expected a postLinear hook")
+  result=preset
+  result.postLinear=fn
+  result.postLinearName=name
 
 when not defined(sculptProduction):
   func withTracer*(preset:FinalRender,id:string,tracer:LinearTracer,hip:LinearFinish=nil):FinalRender =
@@ -88,18 +137,24 @@ proc complete(path:string,cfg:Take):bool =
   var actual=newString(header.len)
   f.readBuffer(addr actual[0],actual.len)==actual.len and actual==header
 
+proc shutterPlan(preset:FinalRender,cfg:Take,frame:int):Take =
+  if preset.probe==nil:cfg else:cfg.adaptShutter(frame,preset.probe,preset.perSlice,preset.maxSlices)
+
 when defined(sculptDevelopment) and defined(animWithGl):
-  proc renderOverlapped(movie:Edit,cfg:Take,history:Stabilizer,lo:int,
+  proc renderOverlapped(movie:Edit,cfg:Take,preset:FinalRender,history:Stabilizer,lo:int,
                         missing:openArray[int],dir:string) =
     # The caller already partitioned by cut. One pending image, one prepared
     # pose. All Nim references, shot callbacks and the GL context stay local.
-    if cfg.slices!=1:raise newException(ValueError,"Overlap needs one shutter sample")
+    # expose composes the later slices of a frame while it traces the earlier ones.
     let cue=movie.cameraAt(frameTick(lo,cfg))
     let compose=movie.compositionAt(frameTick(lo,cfg))
     let finalFrame=missing[^1]
     var nextFrame=lo
     var ready=false
     var staged:Exposure
+    var plan=cfg
+    var nextPlan:Take
+    var planned = -1
     var failed:ref CatchableError
     var previous:RenderedFrame
     var unpublished = -1
@@ -117,25 +172,33 @@ when defined(sculptDevelopment) and defined(animWithGl):
       publish()
       if nextFrame<=finalFrame:
         try:
-          # The sole shutter midpoint is the nominal tick, even at fractional fps.
-          staged=compose(frameTick(nextFrame,cfg))
+          nextPlan=preset.shutterPlan(cfg,nextFrame)
+          planned=nextFrame
+          for _,_,t in exposureTicks(nextFrame,nextPlan):
+            staged=compose(t)
+            break
           ready=true
         except CatchableError as err:
           # Commit the valid current frame before reporting a future failure.
           failed=err
+    proc coming():ptr Exposure =
+      if ready:addr staged else:nil
     var cursor=0
     try:
       for f in lo..finalFrame:
         let start=getMonoTime()
         nextFrame=f+1
-        var picture=acquire.expose(f,cfg,history=history,cutTick=cue.tick,duringTrace=advance,displayOnly=true)
+        plan=if planned==f:nextPlan else:preset.shutterPlan(cfg,f)
+        var picture=acquire.expose(f,plan,history=history,cutTick=cue.tick,duringTrace=advance,displayOnly=true,upcoming=coming)
         publish() # Also supports a capture that falls back to synchronous execution.
         if f==missing[cursor]:
           previous=move(picture)
           unpublished=f
           inc cursor
           if f==finalFrame:publish()
-          echo f," ",cue.name," ",(getMonoTime()-start).inMilliseconds," ms"
+          echo f," ",cue.name," ",(getMonoTime()-start).inMilliseconds," ms",
+            (if preset.probe==nil:"" else:" " & $plan.slices & " slices")
+          if ((f - lo) and 15) == 15: trimProcessHeap()
         if failed!=nil:raise failed
     finally:publish()
 
@@ -157,6 +220,10 @@ proc renderFinal*(movie:Edit,dir:string,first,past:int,preset=finalRender(),
     "denoise":"OIDN","history":"cut-aware","width":cfg.width,"height":cfg.height,
     "samples":cfg.samples,"slices":cfg.slices,"shutter":cfg.shutter.toFloat32,
     "fps":[cfg.fps.num,cfg.fps.den],"levels":preset.levels}
+  if preset.probe!=nil:spec["adaptiveShutter"] = %*{"pixelsPerSlice":preset.perSlice,"maxSlices":preset.maxSlices}
+  if preset.overlayName.len>0:spec["overlay"] = %preset.overlayName
+  if preset.postLinear!=nil:
+    spec["postLinear"] = if preset.postLinearName.len>0: %preset.postLinearName else: %true
   if cfg.traceIdentity.len>0:spec["tracer"] = %cfg.traceIdentity
   if preset.nativeSensor:spec["nativeSensor"] = %true
   when defined(sculptDevelopment) and defined(animWithGl):
@@ -207,19 +274,30 @@ proc renderFinal*(movie:Edit,dir:string,first,past:int,preset=finalRender(),
       if int64(frameTick(mid,cfg))<int64(cut):lo=mid+1
       else:hi=mid
     history.reset()
+    trimProcessHeap()
     if lo<firstMissing:echo "Replaying frames ",lo," to ",firstMissing-1," for history"
+    var runCfg=cfg
+    if preset.postLinear!=nil:
+      let prevOverlay=preset.overlayFn
+      let postFn=preset.postLinear
+      runCfg=runCfg.overlaid(proc(img:var Image,frame:int,open,close:Tick) =
+        if prevOverlay!=nil:prevOverlay(img,frame,open,close)
+        postFn(img))
     when defined(sculptDevelopment) and defined(animWithGl):
       if cfg.overlapsFrames and lo<pending[last]:
-        movie.renderOverlapped(cfg,history,lo,pending.toOpenArray(next,last),dir)
+        movie.renderOverlapped(runCfg,preset,history,lo,pending.toOpenArray(next,last),dir)
         next=last+1
         continue
     for f in lo..pending[last]:
       let start=getMonoTime()
-      let picture=movie.expose(f,cfg,history=history,displayOnly=true)
+      let plan=preset.shutterPlan(runCfg,f)
+      let picture=movie.expose(f,plan,history=history,displayOnly=true)
       if f==pending[next]:
         picture.writeFrame(stem(f))
-        echo f," ",picture.cameraCue," ",(getMonoTime()-start).inMilliseconds," ms"
+        echo f," ",picture.cameraCue," ",(getMonoTime()-start).inMilliseconds," ms",
+          (if preset.probe==nil:"" else:" " & $plan.slices & " slices")
         inc next
+        if ((f - lo) and 15) == 15: trimProcessHeap()
   result=pending.len
 
 proc renderFinal*(shot:Composition,dir:string,first,past:int,preset=finalRender(),
@@ -242,24 +320,31 @@ proc renderGpuJobs(jobs:openArray[GpuJob],device:string,preset:FinalRender,
     raise newException(IOError,"CAP001: GPU delivery requires -d:sculptDevelopment -d:animWithGl")
   else:
     if hero and preset.nativeSensor:raise newException(ValueError,"Hero needs a cinematic finalRender preset")
+    # Several shutter slices already spread their samples over time. Per-tile
+    # sampling and its feedback expect one exposure per frame.
+    let single=preset.settings.slices==1 and preset.probe==nil
+    let adaptive=adaptive and single
+    let uncertainty=uncertainty and single
+    let usePipeline = pipeline or hero
+    let useResident = resident or pipeline or hero
     var pt = openDiscreteGpu(device)
     defer: pt.destroy()
     var gpu = if hero:preset else:preset.nativeDelivery(preset.settings.samples)
     gpu.device = pt.device.renderer
-    gpu.adaptive=adaptive
-    gpu.uncertainty=uncertainty
+    gpu.adaptive=adaptive and usePipeline
+    gpu.uncertainty=uncertainty and usePipeline
     echo "GPU renderer ",gpu.device
-    if pipeline or hero:
+    template renderJobs() =
+      for job in jobs:
+        result+=job.movie.renderFinal(job.dir,job.first,job.past,gpu,resume)
+    if usePipeline:
       let process:DeviceCapture=proc(scene:Exposure,w,h,samples:int,request:DeviceFrame):Image =
-        var pass=pt.renderGpu(scene.art,w,h,scene.light,spp=samples,resident=true,
+        var pass=pt.renderGpu(scene.art,w,h,scene.light,spp=samples,resident=true,frameSeed=request.salt,
           matchLightSampling=true,extraMaterialGlsl=extraMaterialGlsl,shaderBindings=shaderBindings,
           output=unsafeAddr request,adaptive=adaptive,uncertainty=uncertainty)
         echo "GPU timing ",pass.timing
         result=move(pass.image)
       gpu=gpu.withPipeline(gpuTransportId("gpuPipeline",gpu.device),process,overlap=overlap)
-      template renderJobs() =
-        for job in jobs:
-          result+=job.movie.renderFinal(job.dir,job.first,job.past,gpu,resume)
       when defined(sculptGpuDeform):
         withStrandCapture:renderJobs()
       else:renderJobs()
@@ -268,17 +353,20 @@ proc renderGpuJobs(jobs:openArray[GpuJob],device:string,preset:FinalRender,
     let trace:LinearTracer = proc(scene:Exposure,w,h,samples:int,salt:uint32,
                                      guides:ptr Guides):Image =
       var pass = pt.renderGpu(scene.art,w,h,scene.light,spp=samples,frameSeed=salt,
-        bakeMaterials=true,matchLightSampling=true,resident=resident,
-        primaryWorkers=(if resident:0 else:workers),extraMaterialGlsl=extraMaterialGlsl,
+        bakeMaterials=true,matchLightSampling=true,resident=useResident,
+        primaryWorkers=(if useResident:0 else:workers),extraMaterialGlsl=extraMaterialGlsl,
         shaderBindings=shaderBindings)
       if guides != nil: guides[] = move(pass.guides)
       echo "GPU timing ",pass.timing
       result = move(pass.image)
     let filter = if hip: hipDenoise(gpu.device.split(" (",1)[0]) else: nil
-    let mode=if resident:"gpuResident" else:"gpuPreview"
+    let mode=if useResident:"gpuResident" else:"gpuPreview"
     gpu = gpu.withTracer(gpuTransportId(mode,gpu.device),trace,filter)
-    for job in jobs:
-      result+=job.movie.renderFinal(job.dir,job.first,job.past,gpu,resume)
+    when defined(sculptGpuDeform):
+      if useResident:
+        withStrandCapture:renderJobs()
+      else:renderJobs()
+    else:renderJobs()
 
 proc renderGpuFinal*(movie:Edit,dir:string,first,past:int,device:string,
                      preset=finalRender(),resume=false,extraMaterialGlsl="",
@@ -294,9 +382,28 @@ proc renderGpuFinal*(movie:Edit,dir:string,first,past:int,device:string,
   ## Hero keeps the cinematic 2x sensor and includes the shared HIP pipeline.
   ## Adaptive selects the same sensor with per-tile lens sampling.
   ## Uncertainty adds feedback from motion-compensated linear history.
+  when defined(sculptDevelopment) and defined(animWithGl):
+    if not (hero or adaptive or uncertainty) and (preset.nativeSensor or pipeline):
+      echo "Note: 1x native delivery active (2x adaptive + temporal-uncertainty disabled; omit .nativeDelivery and pipeline=true on finalRender for defaultGpuPipeline)"
   renderGpuJobs([(movie,dir,first,past)],device,preset,resume,extraMaterialGlsl,
                 shaderBindings,hip,resident,pipeline,hero or adaptive or uncertainty,
                 overlap,adaptive or uncertainty,uncertainty)
+
+proc renderGpuFrames*(movie:Edit,dirs:openArray[string],frames:openArray[int],device:string,
+                      preset:FinalRender,extraMaterialGlsl="",
+                      shaderBindings:seq[typeof(Finish().shader)] = @[]):int {.discardable.} =
+  ## Separate stills from one film in one GPU session, each into its own fresh
+  ## directory, with no preroll. Opening the card, its shaders and the denoiser
+  ## once is most of the saving over a survey for every frame.
+  if frames.len==0 or dirs.len!=frames.len:
+    raise newException(ValueError,"Expected a directory for every frame")
+  var jobs:seq[GpuJob]
+  for i,f in frames:
+    let tick=frameTick(f,preset.settings)
+    let shot=movie.compositionAt(tick)
+    jobs.add ((if f==0:edit(shot) else:edit(shot,Beat(tick:tick,name:"scout").cut(shot))),dirs[i],f,f+1)
+  renderGpuJobs(jobs,device,preset,false,extraMaterialGlsl,shaderBindings,true,true,
+                true,false,false)
 
 proc renderGpuSurvey*(views:openArray[Composition],dir:string,frame:int,device:string,
                       preset:FinalRender,extraMaterialGlsl="",
@@ -317,4 +424,5 @@ proc renderGpuSurvey*(views:openArray[Composition],dir:string,frame:int,device:s
       removeDir(subDir)
     let movie=if frame==0:edit(shot) else:edit(shot,cue.cut(shot))
     jobs.add (movie,subDir,frame,frame+1)
-  renderGpuJobs(jobs,device,preset,false,extraMaterialGlsl,shaderBindings,true,true,true,false,false)
+  renderGpuJobs(jobs,device,preset,false,extraMaterialGlsl,shaderBindings,true,true,
+                true,false,false)

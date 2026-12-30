@@ -5,13 +5,22 @@
     "version": "1.0.0",
     "domain": "modeling",
     "tags": [
-      "[TODO: add 3-5 tags]"
+      "vibration",
+      "resonance",
+      "chladni",
+      "eigenmode",
+      "plate"
     ]
   },
-  "description": "[TODO] Describe what Plate Modes does",
+  "description": "Resonant modes and forced vibration of a thin free rectangular plate with optional point supports, including the still-line (Chladni) amplitude map.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
   },
-  "custom_notes": ""
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-29T21:53:45.794871+00:00",
+    "runtime": "nim 2.2.10"
+  }
 }

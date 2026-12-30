@@ -21,9 +21,6 @@ import ../eval/api as evalApi
 import ../dsl/api as dslApi
 import ../fields/api as fieldsApi
 import ../mesh/api as meshApi
-import ../gpu_preview/api as gpuPreviewApi
-when defined(animWithGl):
-  import ../device/api as deviceApi
 import ./[digest, protocol, rundir, scene_io]
 
 type
@@ -82,15 +79,15 @@ Usage:
   anim check <scene.json> [--profile <name>] [--out <dir>] [--replace]
   anim plan <scene.json> [--profile <name>] [--out <dir>] [--replace]
   anim sample <scene.json> (--frame <n> | --tick <t>) [--profile <name>] [--out <dir>] [--replace]
-  anim render <scene.json> [--frames <start:end>] [--size <WxH>] [--backend <cpu|gl|software-gl|hardware-gl>] [--indicator] [--prefer-hw] [--format <ppm|png>] [--compact] [--contact-sheet] [--profile <name>] [--out <dir>] [--replace]
+  anim render <scene.json> [--frames <start:end>] [--size <WxH>] [--backend cpu] [--indicator] [--prefer-hw] [--format <ppm|png>] [--compact] [--contact-sheet] [--profile <name>] [--out <dir>] [--replace]
   anim inspect <run_dir> [--profile <name>] [--out <dir>] [--replace]
   anim compare <base_dir> <rev_dir> --edit <contact-plus-six|albedo-only|identical> [--out <dir>] [--replace]
-  anim kernel <sphere|disk> [--dump] [--backend <cpu|gl|software-gl|hardware-gl>] [--prefer-hw] [--out <dir>] [--replace]
+  anim kernel <sphere|disk> [--dump] [--backend cpu] [--prefer-hw] [--out <dir>] [--replace]
   anim cache [--sweep] [--out <dir>] [--replace]
   anim eval [--size <WxH>] [--out <dir>] [--replace]
   anim api-index [--format <md|json|all>] [--out <dir>] [--replace]
-  anim preview <scene.json> [--frames <start:end>] [--size <WxH>] [--backend <hardware-gl|software-gl|gl>] [--style <reference|studio-pbr>] [--indicator] [--format <png|ppm>] [--compact] [--contact-sheet] [--profile <name>] [--out <dir>] [--replace]
-  anim fields <pulsing_disk_gpu|morphing_sculpture|deep_blend_benchmark> [--benchmark] [--backend <cpu|gl|hardware-gl|software-gl>] [--dump] [--prefer-hw] [--out <dir>] [--replace]
+  anim preview ...   removed with the OpenGL renderer; the command exits 4
+  anim fields <pulsing_disk_gpu|morphing_sculpture|deep_blend_benchmark> [--benchmark] [--backend cpu] [--dump] [--prefer-hw] [--out <dir>] [--replace]
   anim mesh [--size <WxH>] [--out <dir>] [--replace]
 
 Exit codes:
@@ -261,31 +258,6 @@ proc probeDriNodes(): JsonNode =
       if name.startsWith("renderD") or name.startsWith("card"):
         result.add(%name)
 
-when defined(animWithGl):
-  proc deviceInfoToJson(info: deviceApi.DeviceInfo): JsonNode =
-    %*{
-      "mode": $info.mode,
-      "available": info.available,
-      "platform": info.platform,
-      "vendor": info.vendor,
-      "renderer": info.renderer,
-      "driver": info.driver,
-      "glVersion": info.glVersion,
-      "glslVersion": info.glslVersion,
-      "eglVersion": info.eglVersion,
-      "eglVendor": info.eglVendor,
-      "limits": {
-        "maxWorkGroupCountX": info.limits.maxWorkGroupCountX,
-        "maxWorkGroupSizeX": info.limits.maxWorkGroupSizeX,
-        "maxWorkGroupInvocations": info.limits.maxWorkGroupInvocations,
-        "maxShaderStorageBlockSize": info.limits.maxShaderStorageBlockSize,
-        "maxUniformBlockSize": info.limits.maxUniformBlockSize,
-        "uniformBufferOffsetAlignment": info.limits.uniformBufferOffsetAlignment,
-        "shaderStorageBufferOffsetAlignment": info.limits.shaderStorageBufferOffsetAlignment
-      },
-      "errorDetail": info.errorDetail
-    }
-
 proc capabilitiesJson*(preferHw: bool = false): JsonNode =
   const buildModeStr = when defined(release): "release" else: "debug"
   const buildProfileStr = when defined(animWithGl): "full" else: "core"
@@ -294,12 +266,8 @@ proc capabilitiesJson*(preferHw: bool = false): JsonNode =
   let py = probeToolVersion("python3", @["--version"])
   let dri = probeDriNodes()
 
-  var glStatus = "disabled-in-core-profile"
+  var glStatus = "removed"
   var glDeviceNode = newJNull()
-  when defined(animWithGl):
-    let devInfo = deviceApi.probeDevice(preferHardware = preferHw)
-    glStatus = $devInfo.mode
-    glDeviceNode = deviceInfoToJson(devInfo)
 
   %*{
     "compiler": {
@@ -328,7 +296,7 @@ proc capabilitiesJson*(preferHw: bool = false): JsonNode =
       "kernel": "integrated",
       "emitter": "integrated",
       "layout": "integrated",
-      "device": if glCompiled: "integrated" else: "disabled-in-core-profile",
+      "device": "removed",
       "indicator": "integrated",
       "media": "integrated",
       "cache": "integrated",
@@ -336,7 +304,7 @@ proc capabilitiesJson*(preferHw: bool = false): JsonNode =
       "dsl": "integrated",
       "fields": "integrated",
       "mesh": "integrated",
-      "gpu_preview": if glCompiled: "integrated" else: "disabled-in-core-profile"
+      "gpu_preview": "removed"
     },
     "glDevice": glDeviceNode,
     "tools": {
@@ -576,11 +544,11 @@ proc handleRender(inv: CliInvocation): CommandResult =
       let iss = @[makeIssue("IO001", "export", prep.err, "Use a fresh --out directory or pass --replace.")]
       return CommandResult(exitCode: ecBadInput, stdoutLine: $buildSummaryJson("render", ecBadInput, iss, "none", ""))
 
-  if not inv.indicatorFlag and reqBackend != "cpu":
+  if reqBackend != "cpu":
     var issues = @[makeIssue(
       "CAP001", "render",
-      "Full-scene render backend '" & reqBackend & "' is not supported in G2 (CPU reference backend only); no silent fallback.",
-      "Pass --backend cpu for the G2 reference renderer, or pass --indicator to dispatch the G4 indicator kernel on GL."
+      "Render backend '" & reqBackend & "' was removed with the OpenGL renderer; no silent CPU fallback.",
+      "Pass --backend cpu."
     )]
     if inv.outDir.len > 0:
       var m = defaultManifest("render", "failed", reqBackend, "none", partial = false)
@@ -592,25 +560,6 @@ proc handleRender(inv: CliInvocation): CommandResult =
       manifestPath = inv.outDir / "manifest.json"
     logStderr("CAP001: render backend '" & reqBackend & "' unsupported (no silent CPU fallback)")
     return CommandResult(exitCode: ecCapability, stdoutLine: $buildSummaryJson("render", ecCapability, issues, "none", manifestPath))
-
-  when not defined(animWithGl):
-    if useGlIndicator:
-      var issues = @[makeIssue(
-        "CAP001", "render",
-        "Indicator GL backend '" & reqBackend & "' is disabled in --core build (compiled without -d:animWithGl); no silent CPU fallback.",
-        "Rebuild with './build.sh --full' for GL indicator dispatch, or pass --backend cpu."
-      )]
-      if inv.outDir.len > 0:
-        var m = defaultManifest("render", "failed", reqBackend, "none", partial = false)
-        m.inputs["scene"] = %scenePath
-        m.options["indicator"] = %true
-        m.artifacts = @["manifest.json", "issues.jsonl", "measurements.json"]
-        issues.add(writeIssuesJsonl(inv.outDir, issues))
-        issues.add(writeMeasurementsJson(inv.outDir, timer, countIssues(issues)))
-        issues.add(writeManifestJson(inv.outDir, m))
-        manifestPath = inv.outDir / "manifest.json"
-      logStderr("CAP001: indicator backend '" & reqBackend & "' unavailable in core build (no silent CPU fallback)")
-      return CommandResult(exitCode: ecCapability, stdoutLine: $buildSummaryJson("render", ecCapability, issues, "none", manifestPath))
 
   # Read, resolve, and run Q's transferAssertions BEFORE rendering ANY frames!
   let res = readAndResolveScene(scenePath, inv.profile, timer)
@@ -1258,13 +1207,13 @@ proc handleKernel(inv: CliInvocation): CommandResult =
       issues.add(makeIssue("IO001", "export", prep.err, "Use a fresh --out directory or pass --replace."))
       return CommandResult(exitCode: ecBadInput, stdoutLine: $buildSummaryJson("kernel", ecBadInput, issues, "none", ""))
 
-  when not defined(animWithGl):
+  if reqBackend != "cpu":
     if reqBackend != "cpu":
       issues.add(makeIssue(
         code = "CAP001",
         stage = "kernel",
-        message = "Kernel backend '" & reqBackend & "' is disabled in --core build (compiled without -d:animWithGl); no silent CPU fallback.",
-        hint = "Rebuild with './build.sh --full' for GL compute dispatch, or explicitly request --backend cpu.",
+        message = "Kernel backend '" & reqBackend & "' was removed with the OpenGL renderer; no silent CPU fallback.",
+        hint = "Pass --backend cpu.",
         subject = kernName
       ))
       if inv.outDir.len > 0:
@@ -1276,7 +1225,7 @@ proc handleKernel(inv: CliInvocation): CommandResult =
         issues.add(writeMeasurementsJson(inv.outDir, timer, countIssues(issues)))
         issues.add(writeManifestJson(inv.outDir, m))
         manifestPath = inv.outDir / "manifest.json"
-      logStderr("CAP001: backend '" & reqBackend & "' unavailable in core build (no silent CPU fallback)")
+      logStderr("CAP001: backend '" & reqBackend & "' was removed with the OpenGL renderer (no silent CPU fallback)")
       return CommandResult(exitCode: ecCapability, stdoutLine: $buildSummaryJson("kernel", ecCapability, issues, "none", manifestPath))
 
   let tBuild = startClock()
@@ -1344,78 +1293,6 @@ proc handleKernel(inv: CliInvocation): CommandResult =
   var cpuVsGlMaxDelta = 0.0
   var glSentinelOk = false
   var glResourceLeaks = 0'i32
-
-  when defined(animWithGl):
-    if reqBackend != "cpu" and not protocol.hasErrors(issues):
-      let preferHw =
-        if reqBackend == "hardware-gl": true
-        elif reqBackend == "software-gl": false
-        else: inv.preferHwFlag or (getEnv("LIBGL_ALWAYS_SOFTWARE", "") == "0")
-
-      var ledger: deviceApi.ResourceCounters
-
-      let tSent = startClock()
-      let sentRep = deviceApi.runSceneSentinelPassWithLedger(
-        sceneExpected,
-        1.25'f32,
-        [4.0'f32, 3.3'f32, 7.0'f32],
-        [[-3.0'f32, 5.0'f32, 4.0'f32], [2.5'f32, -1.5'f32, 0.75'f32]],
-        ledger,
-        preferHardware = preferHw
-      )
-      timer.recordStage("gl_std140_sentinel", tSent)
-      issues.add(sentRep.issues)
-      if not protocol.hasErrors(issues):
-        glSentinelOk = sentRep.value.dispatched
-        deviceNode = deviceInfoToJson(sentRep.value.device)
-        actualBackend = "gl-" & $sentRep.value.device.mode
-        var rfArr = newJArray()
-        for f in sentRep.value.reflected.fields:
-          rfArr.add(%*{
-            "name": f.name,
-            "offset": f.offset,
-            "arrayCount": f.arrayCount,
-            "arrayStride": f.arrayStride,
-            "scalarWidth": f.scalarWidth
-          })
-        reflJson["glReflectedScene"] = %*{
-          "name": sentRep.value.reflected.name,
-          "binding": sentRep.value.reflected.binding,
-          "size": sentRep.value.reflected.size,
-          "fields": rfArr,
-          "sentinelDispatched": sentRep.value.dispatched
-        }
-
-      if not protocol.hasErrors(issues):
-        let tDisp = startClock()
-        for n in batchSizes:
-          let batchIn = buildKernelSamplesN(kernName, n)
-          let cfg = deviceApi.DispatchConfig(preferHardware: preferHw)
-          let dRep = deviceApi.dispatchWithConfig(lowerRep.value, batchIn, cfg, ledger)
-          issues.add(dRep.issues)
-          if protocol.hasErrors(issues):
-            break
-          if n > 0:
-            deviceNode = deviceInfoToJson(dRep.value.device)
-            actualBackend = "gl-" & $dRep.value.device.mode
-          let cmpGl = compareJetsToOracle(kernName, batchIn, dRep.value.jets, "GL(" & actualBackend & ")")
-          issues.add(cmpGl.issues)
-          if protocol.hasErrors(issues):
-            break
-          if n == 1027:
-            glMaxErr = cmpGl.maxErr
-            glP99Err = cmpGl.p99Err
-            for i in 0 ..< n:
-              let dv = abs(float64(dRep.value.jets[i].value) - float64(cpuLastJets[i].value))
-              if dv > cpuVsGlMaxDelta: cpuVsGlMaxDelta = dv
-              for lane in 0 .. 3:
-                let dd = abs(float64(dRep.value.jets[i].d[lane]) - float64(cpuLastJets[i].d[lane]))
-                if dd > cpuVsGlMaxDelta: cpuVsGlMaxDelta = dd
-        timer.recordStage("gl_dispatch_matrix", tDisp)
-
-      glResourceLeaks = ledger.liveTotal()
-      if glResourceLeaks != 0'i32:
-        issues.add(makeIssue("GL001", "render", "Detected " & $glResourceLeaks & " unreleased GL/EGL resources.", "Inspect cleanup paths in src/device.", subject = kernName))
 
   var exitCode = exitCodeForIssues(issues)
   let kernelExtra = %*{
@@ -1731,300 +1608,17 @@ proc handleApiIndex(inv: CliInvocation): CommandResult =
     ", primitives=" & $dslApi.ApiPrimitives.len & ", diagnostics=" & $dslApi.DiagnosticCatalog.len)
   CommandResult(exitCode: code, stdoutLine: $buildSummaryJson("api-index", code, issues, "cpu", manifestPath, extra))
 
-proc gpuDeviceInfoToJson(info: gpuPreviewApi.GpuDeviceInfo): JsonNode =
-  %*{
-    "mode": $info.mode,
-    "available": info.available,
-    "vendor": info.vendor,
-    "renderer": info.renderer,
-    "driver": info.driver,
-    "glVersion": info.glVersion,
-    "glslVersion": info.glslVersion,
-    "platform": info.platform,
-    "isDiscrete": info.isDiscrete,
-    "deviceIndex": info.deviceIndex,
-    "candidateCount": info.candidateCount,
-    "maxWorkGroupCountX": info.maxWorkGroupCountX,
-    "maxWorkGroupCountY": info.maxWorkGroupCountY,
-    "maxWorkGroupInvocations": info.maxWorkGroupInvocations,
-    "maxSsboBlockSize": info.maxSsboBlockSize
-  }
-
 proc handlePreview(inv: CliInvocation): CommandResult =
-  var timer = StageTimer()
-  let tArgs = startClock()
-  if inv.positionals.len != 1:
-    let iss = @[makeIssue("READ001", "read", "preview requires exactly 1 scene path argument.", "Run 'anim preview <scene.json> [--frames START:END] [--size 1280x720] [--backend hardware-gl|software-gl] [--style reference|studio-pbr] [--indicator] [--format png|ppm] [--compact] [--contact-sheet] --out <dir>'.")]
-    return CommandResult(exitCode: ecBadInput, stdoutLine: $buildSummaryJson("preview", ecBadInput, iss, "none", ""))
-
-  let scenePath = inv.positionals[0]
-  let imgFormat = if inv.imageFormat.len > 0: inv.imageFormat else: "png"
-  if imgFormat notin ["png", "ppm"]:
-    let iss = @[makeIssue("READ001", "read", "preview supports --format png or ppm, got '" & imgFormat & "'.", "Pass --format png or --format ppm.")]
-    return CommandResult(exitCode: ecBadInput, stdoutLine: $buildSummaryJson("preview", ecBadInput, iss, "none", ""))
-
-  let styleStr = if inv.style.len > 0: inv.style else: "reference"
-  let previewStyle =
-    if styleStr in ["studio-pbr", "pbr"]: gpuPreviewApi.psStudioPbr
-    else: gpuPreviewApi.psReference
-
-  let reqBackend =
-    if inv.backend.len > 0: inv.backend
-    elif getEnv("LIBGL_ALWAYS_SOFTWARE", "") == "1": "software-gl"
-    else: "hardware-gl"
-  let preferHw =
-    if reqBackend == "software-gl": false
-    elif reqBackend == "hardware-gl": true
-    else: inv.preferHwFlag or (getEnv("LIBGL_ALWAYS_SOFTWARE", "") != "1")
-
-  let width = if inv.size.hasValue: inv.size.width else: 1280'i32
-  let height = if inv.size.hasValue: inv.size.height else: 720'i32
-  timer.recordStage("validate_args", tArgs)
-
-  var manifestPath = ""
-  if inv.outDir.len > 0:
-    let tPrep = startClock()
-    let prep = prepareRunDir(inv.outDir, inv.replaceFlag)
-    timer.recordStage("prepare_rundir", tPrep)
-    if not prep.ok:
-      let iss = @[makeIssue("IO001", "export", prep.err, "Use a fresh --out directory or pass --replace.")]
-      return CommandResult(exitCode: ecBadInput, stdoutLine: $buildSummaryJson("preview", ecBadInput, iss, "none", ""))
-
-  if reqBackend == "cpu":
-    var issues = @[makeIssue(
-      "CAP001", "render",
-      "anim preview requires a GPU OpenGL 4.3+ backend (--backend hardware-gl|software-gl); no silent CPU fallback.",
-      "Use 'anim render --backend cpu' for the CPU reference renderer, or pass --backend hardware-gl / software-gl."
-    )]
-    if inv.outDir.len > 0:
-      var m = defaultManifest("preview", "failed", reqBackend, "none", partial = false)
-      m.inputs["scene"] = %scenePath
-      m.artifacts = @["manifest.json", "issues.jsonl", "measurements.json"]
-      issues.add(writeIssuesJsonl(inv.outDir, issues))
-      issues.add(writeMeasurementsJson(inv.outDir, timer, countIssues(issues)))
-      issues.add(writeManifestJson(inv.outDir, m))
-      manifestPath = inv.outDir / "manifest.json"
-    return CommandResult(exitCode: ecCapability, stdoutLine: $buildSummaryJson("preview", ecCapability, issues, "none", manifestPath))
-
-  let tInit = startClock()
-  let sessRep = gpuPreviewApi.initGpuSession(gpuPreviewApi.defaultGpuSessionOptions(preferHardware = preferHw))
-  timer.recordStage("gpu_session_init", tInit)
-  if protocol.hasErrors(sessRep.issues):
-    var issues = sessRep.issues
-    let code = exitCodeForIssues(issues)
-    if inv.outDir.len > 0:
-      var m = defaultManifest("preview", "failed", reqBackend, "none", partial = false)
-      m.inputs["scene"] = %scenePath
-      m.options["size"] = %($width & "x" & $height)
-      m.options["style"] = %($previewStyle)
-      m.artifacts = @["manifest.json", "issues.jsonl", "measurements.json"]
-      issues.add(writeIssuesJsonl(inv.outDir, issues))
-      issues.add(writeMeasurementsJson(inv.outDir, timer, countIssues(issues)))
-      issues.add(writeManifestJson(inv.outDir, m))
-      manifestPath = inv.outDir / "manifest.json"
-    logStderr("preview failed to initialize GPU session: " & issues[0].code & " " & issues[0].message)
-    return CommandResult(exitCode: code, stdoutLine: $buildSummaryJson("preview", code, issues, "none", manifestPath))
-
-  var session = sessRep.value
-  let deviceInfo = session.device
-  let actualBackend = "gl-" & $deviceInfo.mode
-  let deviceNode = gpuDeviceInfoToJson(deviceInfo)
-
-  let res = readAndResolveScene(scenePath, inv.profile, timer)
-  var issues = res.issues
-  var framesRendered = 0
-  var partialRun = false
-  var startF = 0'i64
-  var endF = 0'i64
-  var uploadSamplesMs: seq[float64] = @[]
-  var gpuExecSamplesMs: seq[float64] = @[]
-  var readbackSamplesMs: seq[float64] = @[]
-  var totalSamplesMs: seq[float64] = @[]
-  var ioSamplesMs: seq[float64] = @[]
-  var shaderCacheHits = 0
-  let shaderSrc = gpuPreviewApi.emitSceneRaytraceGlsl(previewStyle)
-  let shaderDigest = digest.sha256Hex(shaderSrc)
-
-  if res.ok:
-    startF = if inv.frameRange.hasValue: inv.frameRange.startFrame else: 0'i64
-    endF = if inv.frameRange.hasValue: inv.frameRange.endFrame else: int64(res.plan.shot.frames)
-    if startF < 0 or endF > int64(res.plan.shot.frames) or startF >= endF:
-      issues.add(makeIssue(
-        "TIME002", "sample",
-        "Requested frame range " & $startF & ":" & $endF & " is outside shot domain [0, " & $res.plan.shot.frames & ").",
-        "Pass --frames start:end with 0 <= start < end <= " & $res.plan.shot.frames & "."
-      ))
-
-  if res.ok and not protocol.hasErrors(issues):
-    let cpRep = samplerApi.preparePlan(res.plan)
-    issues.add(cpRep.issues)
-    if not protocol.hasErrors(issues):
-      let totalFrames = int(endF - startF)
-      uploadSamplesMs = newSeqOfCap[float64](totalFrames)
-      gpuExecSamplesMs = newSeqOfCap[float64](totalFrames)
-      readbackSamplesMs = newSeqOfCap[float64](totalFrames)
-      totalSamplesMs = newSeqOfCap[float64](totalFrames)
-      ioSamplesMs = newSeqOfCap[float64](totalFrames)
-      var sheetTiles: seq[tuple[label: string, image: Image]] = @[]
-      let sheetTargetCount = min(16, totalFrames)
-      let sheetStride = if sheetTargetCount > 1: max(1, (totalFrames - 1) div (sheetTargetCount - 1)) else: 1
-
-      if inv.outDir.len > 0:
-        try:
-          createDir(inv.outDir / "frames")
-        except OSError as e:
-          issues.add(makeIssue("IO001", "export", "Failed to create frames directory: " & e.msg, "Verify output permissions."))
-
-      let tLoop = startClock()
-      if not protocol.hasErrors(issues):
-        for f in startF ..< endF:
-          let tkRep = clockApi.tickAt(f, res.plan.shot.rate)
-          if protocol.hasErrors(tkRep.issues):
-            issues.add(tkRep.issues)
-            partialRun = framesRendered > 0
-            break
-          let snapRep = samplerApi.samplePrepared(cpRep.value, tkRep.value)
-          if protocol.hasErrors(snapRep.issues):
-            issues.add(snapRep.issues)
-            partialRun = framesRendered > 0
-            break
-
-          let frameRep = gpuPreviewApi.renderFrameGpu(
-            session,
-            snapRep.value,
-            width,
-            height,
-            res.plan,
-            withIndicator = inv.indicatorFlag,
-            style = previewStyle
-          )
-          if protocol.hasErrors(frameRep.issues):
-            issues.add(frameRep.issues)
-            partialRun = framesRendered > 0
-            break
-
-          let fr = frameRep.value
-          uploadSamplesMs.add(fr.timing.uploadMs)
-          gpuExecSamplesMs.add(fr.timing.gpuExecMs)
-          readbackSamplesMs.add(fr.timing.readbackMs)
-          totalSamplesMs.add(fr.timing.totalMs)
-          if fr.timing.shaderCacheHit:
-            inc shaderCacheHits
-
-          if inv.contactSheetFlag and inv.outDir.len > 0 and sheetTiles.len < 16:
-            let relIdx = int(f - startF)
-            if relIdx == 0 or relIdx == totalFrames - 1 or (relIdx mod sheetStride == 0 and sheetTiles.len < 15):
-              sheetTiles.add((label: "f" & align($f, 3, '0'), image: fr.image))
-
-          if inv.outDir.len > 0:
-            let stemPath = inv.outDir / "frames" / outputApi.frameStem(int(f))
-            let tIo0 = startClock()
-            var saveIssues: seq[Issue] = @[]
-            if imgFormat == "png":
-              saveIssues.add(mediaApi.savePng(fr.image, stemPath & ".png"))
-            else:
-              saveIssues.add(outputApi.save(fr.image, stemPath & ".ppm"))
-            if inv.compactFlag:
-              saveIssues.add(mediaApi.saveIdsRle(fr.image, stemPath & ".ids.rle"))
-              saveIssues.add(mediaApi.saveDepthZlib(fr.image, stemPath & ".depth.z"))
-            else:
-              saveIssues.add(outputApi.saveIds(fr.image, stemPath & ".ids"))
-              saveIssues.add(outputApi.saveDepth(fr.image, stemPath & ".depth"))
-            saveIssues.add(outputApi.saveFrameSidecar(snapRep.value, fr.image.width, fr.image.height, stemPath & ".json"))
-            let ioMs = float64(inNanoseconds(startClock() - tIo0)) / 1_000_000.0
-            if protocol.hasErrors(saveIssues):
-              issues.add(saveIssues)
-              partialRun = framesRendered > 0
-              break
-            ioSamplesMs.add(ioMs)
-
-          inc framesRendered
-      timer.recordStage("gpu_preview_render", tLoop)
-
-      if inv.contactSheetFlag and inv.outDir.len > 0 and not protocol.hasErrors(issues) and sheetTiles.len > 0:
-        let tSheet = startClock()
-        let cols = int32(min(4, sheetTiles.len))
-        let tileW = min(320'i32, width)
-        let tileH = max(1'i32, int32((int64(tileW) * int64(height)) div int64(width)))
-        let sheetRep = mediaApi.buildContactSheet(sheetTiles, cols, tileW, tileH)
-        issues.add(sheetRep.issues)
-        if not protocol.hasErrors(issues):
-          try:
-            createDir(inv.outDir / "review")
-          except OSError as e:
-            issues.add(makeIssue("IO001", "export", "Failed to create review dir: " & e.msg, "Check permissions."))
-          if not protocol.hasErrors(issues):
-            issues.add(mediaApi.savePng(sheetRep.value, inv.outDir / "review" / "contact_sheet.png"))
-        timer.recordStage("contact_sheet", tSheet)
-
-  gpuPreviewApi.destroyGpuSession(session)
-  let liveTotal = session.ledger.liveTotal()
-  if liveTotal != 0'i32:
-    issues.add(makeIssue("GL001", "render", "Persistent GPU preview session leaked " & $liveTotal & " GL/EGL resource(s).", "Inspect src/gpu_preview/gl_session.c cleanup."))
-
-  var code = exitCodeForIssues(issues)
-  let extra = %*{
-    "preview": {
-      "width": width,
-      "height": height,
-      "style": $previewStyle,
-      "indicator": inv.indicatorFlag,
-      "startFrame": startF,
-      "endFrame": endF,
-      "framesRendered": framesRendered,
-      "shaderDigest": shaderDigest,
-      "shaderCacheHits": shaderCacheHits,
-      "liveTotal": liveTotal,
-      "device": deviceNode,
-      "uploadMs": latencyStatsJson(uploadSamplesMs),
-      "gpuExecMs": latencyStatsJson(gpuExecSamplesMs),
-      "readbackMs": latencyStatsJson(readbackSamplesMs),
-      "totalMs": latencyStatsJson(totalSamplesMs),
-      "ioMs": latencyStatsJson(ioSamplesMs)
-    }
-  }
-
-  if inv.outDir.len > 0:
-    let tWrite = startClock()
-    var artifacts = @["manifest.json", "issues.jsonl", "measurements.json"]
-    var planDigest = ""
-    if res.ok and not protocol.hasErrors(issues):
-      let planStr = pretty(planToJson(res.plan)) & "\n"
-      planDigest = digest.sha256Hex(planStr)
-      issues.add(writeTextLf(inv.outDir / "plan.json", planStr, "plan.json"))
-      artifacts.add("plan.json")
-      if framesRendered > 0:
-        artifacts.add("frames/")
-      if inv.contactSheetFlag and fileExists(inv.outDir / "review" / "contact_sheet.png"):
-        artifacts.add("review/contact_sheet.png")
-    code = exitCodeForIssues(issues)
-    var m = defaultManifest("preview", if code == ecOk: "ok" else: "failed", reqBackend, actualBackend, partial = partialRun)
-    m.profile = inv.profile
-    m.inputs["scene"] = %scenePath
-    m.options["size"] = %($width & "x" & $height)
-    m.options["frames"] = %($startF & ":" & $endF)
-    m.options["framesRendered"] = %framesRendered
-    m.options["style"] = %($previewStyle)
-    m.options["indicator"] = %inv.indicatorFlag
-    m.options["format"] = %imgFormat
-    m.options["compact"] = %inv.compactFlag
-    m.options["contactSheet"] = %inv.contactSheetFlag
-    m.device = deviceNode
-    if res.inputDigest.len > 0: m.digests[scenePath] = %res.inputDigest
-    if planDigest.len > 0: m.digests["plan.json"] = %planDigest
-    m.digests["preview.comp"] = %shaderDigest
-    m.artifacts = artifacts
-    issues.add(writeIssuesJsonl(inv.outDir, issues))
-    issues.add(writeMeasurementsJson(inv.outDir, timer, countIssues(issues), extra))
-    issues.add(writeManifestJson(inv.outDir, m))
-    timer.recordStage("write_artifacts", tWrite)
-    code = exitCodeForIssues(issues)
-    manifestPath = inv.outDir / "manifest.json"
-
-  logStderr("preview '" & scenePath & "' (" & $framesRendered & "f @ " & $width & "x" & $height &
-    ", " & $previewStyle & ", " & deviceInfo.renderer & ", liveTotal=" & $liveTotal & "): status=" &
-    (if code == ecOk: "ok" else: "failed"))
-  CommandResult(exitCode: code, stdoutLine: $buildSummaryJson("preview", code, issues, actualBackend, manifestPath, extra))
+  ## The OpenGL preview renderer was removed. Keep the command name so callers
+  ## get a clear error instead of an unknown-command failure or a silent CPU render.
+  discard inv
+  let iss = @[makeIssue(
+    "CAP001", "render",
+    "anim preview was removed with the OpenGL renderer; no other renderer is used in its place.",
+    "Use the Sculpt GPU path tracer, or anim render --backend cpu for the CPU reference renderer."
+  )]
+  logStderr("CAP001: anim preview was removed with the OpenGL renderer")
+  CommandResult(exitCode: ecCapability, stdoutLine: $buildSummaryJson("preview", ecCapability, iss, "none", ""))
 
 proc buildFieldsSamples1027(): seq[Vec4] =
   result = newSeqOfCap[Vec4](1027)
@@ -2066,12 +1660,12 @@ proc handleFields(inv: CliInvocation): CommandResult =
       let iss = @[makeIssue("IO001", "export", prep.err, "Use a fresh --out directory or pass --replace.")]
       return CommandResult(exitCode: ecBadInput, stdoutLine: $buildSummaryJson("fields", ecBadInput, iss, "none", ""))
 
-  when not defined(animWithGl):
+  if reqBackend != "cpu":
     if reqBackend != "cpu":
       issues.add(makeIssue(
         "CAP001", "kernel",
-        "Fields backend '" & reqBackend & "' is disabled in --core build (compiled without -d:animWithGl); no silent CPU fallback.",
-        "Rebuild with './build.sh --full' for GL compute dispatch, or pass --backend cpu.",
+        "Fields backend '" & reqBackend & "' was removed with the OpenGL renderer; no silent CPU fallback.",
+        "Pass --backend cpu.",
         subject = fieldName
       ))
       if inv.outDir.len > 0:
@@ -2123,35 +1717,6 @@ proc handleFields(inv: CliInvocation): CommandResult =
     if reqBackend == "hardware-gl": true
     elif reqBackend == "software-gl": false
     else: inv.preferHwFlag or (getEnv("LIBGL_ALWAYS_SOFTWARE", "") == "0")
-
-  when defined(animWithGl):
-    if reqBackend != "cpu" and not protocol.hasErrors(issues):
-      let tDisp = startClock()
-      var ledger: deviceApi.ResourceCounters
-      let dRep = fieldsApi.dispatchField(fieldGraph, samples, preferHardware = preferHw, ledger = ledger)
-      timer.recordStage("gl_dispatch", tDisp)
-      issues.add(dRep.issues)
-      if not protocol.hasErrors(issues):
-        deviceNode = deviceInfoToJson(dRep.value.device)
-        actualBackend = "gl-" & $dRep.value.device.mode
-        let glJets = dRep.value.jets
-        for i in 0 ..< min(glJets.len, cpuJets.len):
-          let dv = abs(float64(glJets[i].value) - float64(cpuJets[i].value))
-          if dv > glMaxErr: glMaxErr = dv
-          if not cpuJets[i].derivUndefined:
-            for lane in 0 .. 3:
-              let dd = abs(float64(glJets[i].d[lane]) - float64(cpuJets[i].d[lane]))
-              if dd > glMaxErr: glMaxErr = dd
-              let tol = 2e-5 + 3e-6 * abs(float64(cpuJets[i].d[lane]))
-              if dd > tol:
-                issues.add(makeIssue("NUM001", "kernel",
-                  "GL vs CPU field gradient mismatch at sample " & $i & " lane " & $lane & ": err=" & $dd & " > tol=" & $tol,
-                  "Inspect GLSL lowering in src/fields/glsl.nim.", subject = fieldName))
-                break
-            if protocol.hasErrors(issues): break
-      glResourceLeaks = ledger.liveTotal()
-      if glResourceLeaks != 0'i32:
-        issues.add(makeIssue("GL001", "render", "Fields GL dispatch leaked " & $glResourceLeaks & " resources.", "Inspect device cleanup.", subject = fieldName))
 
   var expMd = ""
   var expRowsArr = newJArray()

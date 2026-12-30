@@ -4,6 +4,8 @@ set -euo pipefail
 # Root build script for the Nim animation compiler (Ticket I).
 # All binaries and nimcaches stay strictly outside the source tree under /tmp/nim_anim_build.
 # Default --core profile compiles with ZERO GL headers or libraries.
+# The old OpenGL renderer was removed. --full still passes -d:animWithGl, but anim no longer links GL.
+# Sculpt GPU builds still need -d:animWithGl.
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT_DIR"

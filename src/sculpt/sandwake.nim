@@ -202,8 +202,29 @@ proc grains*(w:DustWake,sec:float32,perJet=65):Mesh =
       for t in [[0'i32,1,3],[0'i32,2,1],[0'i32,3,2],[1'i32,2,3]]:
         result.triangles.add [k+t[0],k+t[1],k+t[2]]
 
-func dustGlsl*(w:DustWake,haze=0.004'f32):string =
+type AirLight* = object
+  ## What lights the air. One bright colour everywhere is what makes haze look like a
+  ## video game: real haze is as dark as the shade it hangs in, and burns only toward the sun.
+  shade*:Vec3       ## Haze looked at with the sun behind you.
+  sunlit*:Vec3      ## Added looking straight at the sun.
+  smokeShade*:Vec3  ## The same two for smoke and dust.
+  smokeSunlit*:Vec3
+  focus*:float32    ## How tightly the glow gathers round the sun. 4 is wide, 12 a shaft.
+
+func airGlsl(l:AirLight,haze,smoke:var string) =
+  func n(x:float32):string=formatFloat(x,ffScientific,8)
+  func xyz(v:Vec3):string="vec3(" & n(v[0]) & "," & n(v[1]) & "," & n(v[2]) & ")"
+  for v in [l.shade,l.sunlit,l.smokeShade,l.smokeSunlit]:
+    if not isFinite(v) or min(v[0],min(v[1],v[2]))<0:raise newException(ValueError,"Air cannot give out less than no light")
+  if not (l.focus>0 and isFinite(l.focus)):raise newException(ValueError,"The glow round the sun needs a positive focus")
+  haze="(" & xyz(l.shade) & "+" & xyz(l.sunlit) & "*pow(back," & n(l.focus) & "))"
+  smoke="(" & xyz(l.smokeShade) & "+" & xyz(l.smokeSunlit) & "*pow(back," & n(l.focus) & "))"
+
+func dustGlsl*(w:DustWake,haze=0.004'f32,ceiling=0'f32,air=AirLight()):string =
   ## Compile a fixed cue table once. No per-frame shader rebuilds.
+  ## A ceiling (try 40) caps the visible sun disc, so a low sun in frame blooms
+  ## into a soft round glow and not a clipped square. 0 leaves highlights alone.
+  ## `air` lights haze and smoke from the sun's side. Left out, both are evenly bright.
   if w.cues.len==0 or haze<0 or not isFinite(haze):raise newException(ValueError,"Expected dust cues and finite haze")
   func n(x:float32):string=formatFloat(x,ffScientific,8)
   func xyz(v:Vec3):string=n(v[0]) & "," & n(v[1]) & "," & n(v[2])
@@ -218,7 +239,7 @@ func dustGlsl*(w:DustWake,haze=0.004'f32):string =
 vec3 cameraHaze(vec3 ray,float reach,vec3 color) {
   float back=max(0.,dot(ray,sunDirOneMinusCos.xyz));
   float farTau=dustHaze*max(0.,min(reach,480.)-13.)*exp(-max(0.,ray.y)*9.);
-  return mix(color,vec3(1.23,1.01,.78)*(1.+back*back),1.-exp(-farTau));
+  /*ceiling*/return mix(color,vec3(1.23,1.01,.78)*(1.+back*back),1.-exp(-farTau));
 }
 vec4 cameraAir(vec3 eye,vec3 ray,float reach,float sec,out float depth) {
   float back=max(0.,dot(ray,sunDirOneMinusCos.xyz));
@@ -268,3 +289,11 @@ vec4 cameraAir(vec3 eye,vec3 ray,float reach,float sec,out float depth) {
   return vec4(light*source/max(.001,tau),1.-exp(-tau));
 }
 """
+  if air!=AirLight():
+    var hazy,smoky:string
+    air.airGlsl(hazy,smoky)
+    let (flatHaze,flatSmoke)=("vec3(1.23,1.01,.78)*(1.+back*back)","vec3(1.11,.711,.346)*(1.+1.22*pow(back,4.))")
+    doAssert result.count(flatHaze)==1 and result.count(flatSmoke)==1
+    result=result.replace(flatHaze,hazy).replace(flatSmoke,smoky)
+  result=result.replace("/*ceiling*/",if ceiling<=0:"" else:
+    "float peak=max(color.r,max(color.g,color.b));\n  if(peak>" & n(ceiling) & ") color*=" & n(ceiling) & "/peak;\n  ")

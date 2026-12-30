@@ -57,11 +57,11 @@ block articulation:
   var rest,opening:Sculpture
   rest.addDentition(root(),bite,expression())
   opening.addDentition(root(),bite,expression(jaw=0.25))
-  doAssert rest.pieces.len==13 and opening.pieces.len==13
+  doAssert rest.pieces.len==14 and opening.pieces.len==14
   for i,piece in rest.pieces:
     let a = apply(piece.toWorld,localPoint(0,0,0)).rawVec3
     let b = apply(opening.pieces[i].toWorld,localPoint(0,0,0)).rawVec3
-    if i==12:doAssert b[1]<a[1] and b[2]<a[2]
+    if i>=12:doAssert b[1]<a[1] and b[2]<a[2]
     elif i mod 2==0:doAssert a==b
     else:doAssert length(a-b-vec3(0,0.007,0.0045))<0.000001
   echo "PASS maxilla fixed, lower arch and tongue follow the jaw"

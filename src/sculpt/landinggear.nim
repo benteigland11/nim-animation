@@ -366,6 +366,32 @@ func turnAt*(plan:TurnCatch,t:Tick,skid:SkidSample):TurnSample =
     result.angle=strike+b*speed*u*(1-u*u*(1-u/2))
   result.remaining=finish-result.angle
 
+proc verifyHandoff(grip:SkidCatch,turn:TurnCatch,release:Tick,
+                   minEntry,minCarry:float32) {.compileTime.} =
+  if not (minEntry>0 and minEntry<=1 and minCarry>0 and minCarry<=1):
+    raise newException(ValueError,"Expected positive entry and carry fractions up to one")
+  let brake=grip.brake
+  let speed=brake.wheels.speed+brake.contact.speed
+  let strike=brake.skidAt(grip.grip.start)
+  # Allow for float32 rounding when the entry sits exactly on the limit.
+  if not (speed>0 and strike.road.speed>=minEntry*speed*(1-1e-5'f32)):
+    raise newException(ValueError,"Ground contact too late. Required approach fraction " & $minEntry)
+  let lock=brake.skidAt(turn.start)
+  if int64(grip.grip.stop)!=int64(turn.start) or lock.road.speed<=0 or
+      lock.angle!=turn.angle or lock.rate!=turn.rate:
+    raise newException(ValueError,"Start the turn at grip lock on the same moving chassis")
+  if int64(turn.toe)>=int64(release):
+    raise newException(ValueError,"Plant the leading toe before the previous support releases")
+  let strikeRate=turn.turnAt(turn.toe,brake.skidAt(turn.toe)).rate
+  if not (abs(lock.rate)>0 and abs(strikeRate)>=minCarry*abs(lock.rate)*(1-1e-5'f32)):
+    raise newException(ValueError,"Insufficient angular velocity at toe strike. Required fraction " & $minCarry)
+
+template checkHandoff*(grip,turn,release,minEntry,minCarry:untyped) =
+  ## Compile-time hand-to-boot transfer on one clock. Fractions are
+  ## speed at touch / approach speed and yaw rate at toe / rate at lock.
+  static:
+    verifyHandoff(grip,turn,release,minEntry,minCarry)
+
 type VaultDrive* = object
   ## Reduced vertical motion of a supported mass. Time is physical seconds.
   push*,flight*,rise*,releaseSpeed*,impactSpeed*:float32

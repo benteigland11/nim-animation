@@ -126,6 +126,40 @@ proc checkPhrase() =
     ", wrist separation in height mm ",1000*(high[2][1]-low[2][1])
 checkPhrase()
 
+block sustainedTurn:
+  # Check body-space timing in the world, with the motors and ground
+  # response enabled. A still pose alone misses a snap on either side.
+  const style=forms[Woman.miraSen].style
+  const glide=roundDance(1.44,0.86,10'f32/24,18,13,6,sustained=true)
+  check(glide,style,480000)
+  proc peak(d:RoundDance):tuple[accel,jerk:array[3,float32]] =
+    func steps(t:Tick):WalkBeat=d.danceBeat(style,t)
+    let model=Woman.miraSen.model(1000)
+    let h=model.performModel(steps,Tick(484800),
+      motors=driveSettings(mass=60).withGroundReaction(friction=0.7)).human
+    doAssert h.skeleton.toeStrikes(Tick(480000)).len==24
+    var prev,delta,previousAccel:array[3,Vec3]
+    for i in 0..239:
+      let t=Tick(i*2000)
+      let w=h.motion(t)
+      let bones=h.body.bonesAt(t)
+      doAssert not h.skeleton.motorFrame(t).reachStop
+      for j,v in [w.gait.pelvis,bones.arm[0][2],bones.arm[1][2]]:
+        let p=apply(w.placement,Point[Local](v)).rawVec3
+        let accel=(p-prev[j])-delta[j]
+        if i>=2:result.accel[j]=max(result.accel[j],length(accel)*24*24)
+        if i>=3:result.jerk[j]=max(result.jerk[j],length(accel-previousAccel[j])*24*24*24)
+        previousAccel[j]=accel
+        delta[j]=p-prev[j]
+        prev[j]=p
+  let control=peak(roundDance(1.44,0.86,10'f32/24,18,13,6))
+  let flowing=peak(glide)
+  echo "Peak pelvis and wrist acceleration m/s² ",control.accel," -> ",flowing.accel
+  echo "Peak pelvis and wrist jerk m/s³ ",control.jerk," -> ",flowing.jerk
+  for j in 0..2:
+    doAssert flowing.accel[j]<0.8*control.accel[j]
+    doAssert flowing.jerk[j]<0.8*control.jerk[j]
+
 proc checkSkirt() =
   let model=Woman.miraSen.model(1000)
   let style=model.form.style

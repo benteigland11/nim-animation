@@ -28,7 +28,54 @@ block:
   let hits=fixture.assemblyCrossings(proc(id:string):string=id)
   doAssert hits.len==1 and hits[0].pieceA.endsWith("guard") and hits[0].pieceB.endsWith("link")
   doAssert fixture.assemblyCrossings(proc(id:string):string="shared").len==0
+  proc own(id:string):string=id
+  doAssert fixture.assemblyCrossings(own,proc(a,b:string):bool=a=="/guard" and b=="/link")==hits
+  doAssert fixture.assemblyCrossings(own,proc(a,b:string):bool=b=="/neighbour").len==0
 echo "PASS formed stock, slide stop and overlapping control"
+
+block:
+  # A 45-degree cut baked into the stock. World and mount axes overlap
+  # and the centre line misses the separating direction by 24 degrees.
+  var stock=blockMesh()
+  for v in stock.vertices.mitems:
+    let q=v.rawVec3
+    v=localPoint((q[0]-q[1])*0.70710678,(q[0]+q[1])*0.70710678,q[2])
+  var fixture:Sculpture
+  fixture.put(root().child("arm",rx(0)),"plate",stock,red)
+  fixture.put(root(),"fin",stock,red,moveBy(1.02,0.40,0))
+  const armGap=clearanceProfile("/arm",0.002)
+  doAssert fixture.scanClearance(armGap).issues.len==1
+  let fine=fixture.scanClearance(armGap,refine=true)
+  doAssert fine.issues.len==0 and abs(fine.closest.bound-0.00409163)<1e-5
+  echo "PASS oblique face clearance"
+
+block:
+  const plan=packingPlan(["/bay/hand","/bay/handrail"],0.002)
+  static:
+    doAssert not compiles(block:
+      const ambiguous=packingPlan(["/bay","/bay/hand"],0.002)
+      discard ambiguous)
+  let bay=root().child("bay",rx(0))
+  var car:Sculpture
+  car.put(bay.child("hand",rx(0)),"palm",blockMesh(),red,stretch(0.1,0.1,0.1))
+  car.put(bay.child("handrail",rx(0)),"rail",blockMesh(),red,moveBy(2,0,0))
+  doAssert car.requirePacking(plan).bound>1
+  for invalid in [PackingPlan(), packingPlan(["/bay/missing"],0.002),
+                  packingPlan(["/bay/hand"],1.5)]:
+    try:
+      discard car.requirePacking(invalid)
+      doAssert false,"Missing stock or an insufficient gap must fail"
+    except ValueError:discard
+  car.put(root(),"floor",blockMesh(),red)
+  # The whole palm is inside the floor. No triangle crosses its surface.
+  doAssert car.assemblyCrossings(proc(id:string):string=id).len==0
+  doAssert car.scanClearance(clearanceProfile("/bay/hand",0),refine=true).issues.len==1
+  try:
+    discard car.requirePacking(plan)
+    doAssert false,"A buried part must fail the road fit"
+  except ValueError as ex:
+    doAssert "/bay/hand/palm" in ex.msg and "/floor" in ex.msg
+  echo "PASS parked stock and containment"
 
 block:
   const profile=clearanceProfile("/head",0.003,joint="/neck")

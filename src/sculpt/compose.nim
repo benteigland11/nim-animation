@@ -1,7 +1,8 @@
 ## Progressive-Disclosure Scene Composer (`sculpt/compose`).
 ##
 ## Import: `import sculpt/compose` (re-exports `palette`, `scene_stage`, `grounded_rig`,
-## `vehicle_shell`, `morph_plan`, `stagecast`, `fracture_vfx`, `cinematic`, `math except sec`).
+## `vehicle_shell`, `morph_plan`, `stagecast`, `fracture_vfx`, `cinematic`, `finishbatch`,
+## `airflow`, `sparks`, `math except sec`).
 ## Helpers: `secs(s)`/`sec(s)` -> `Tick`, `pt(x,y,z)`, `vec(x,y,z)`, `yawDeg(d)`/`pitchDeg(d)`/`rollDeg(d)` -> `Pose`,
 ## `degRad(d)` -> `Radians`, `defaultActor(name, outfit, build, skinTone)`, plus Breakwater `palette` finishes.
 ##
@@ -31,14 +32,20 @@
 ##     cameras:
 ##       cut "wide", at = secs(0.0), eye = (2.4, 1.4, 2.8), aim = (0.4, 1.0, 0.4), mm = 35, fstop = 4.0
 import std/[algorithm, json, macros, math, os, osproc, strutils, tables]
-import ./[palette, scene_stage, grounded_rig, vehicle_shell, morph_plan, fracture_vfx, stagecast, livedin, realism, surface, buildings]
+import ./[palette, scene_stage, grounded_rig, vehicle_shell, morph_plan, fracture_vfx,
+          stagecast, livedin, realism, surface, buildings, saltflat, finishbatch, airflow, sparks,
+          cue_sheet]
+from ./story import Story, at, ending, amount, frameAt, frameCount, reviewFrames, lightAt,
+                    relight, storyTick, start, stop, duration
 from ./speech import Phone, speechTrack, SpeechTrack
 from ./denoise import cinematic
 
 export palette, grounded_rig, vehicle_shell, morph_plan, cinematic
+export finishbatch, airflow, sparks, cue_sheet
+export Story, at, ending, amount, frameAt, frameCount, reviewFrames, lightAt, relight, storyTick
 export scene_stage except Vec3f
 export stagecast except Vec3f
-export buildings
+export buildings, saltflat
 export livedin.neighbours, livedin.fieldStone, livedin.openCountry, livedin.putCountry, livedin.Country, livedin.unseenRoom, livedin.skyPane
 export math except sec
 export fracture_vfx except FacePosX, FaceNegX, FacePosY, FaceNegY, FacePosZ, FaceNegZ, Vec3f
@@ -201,6 +208,112 @@ proc lookDaylight*(ahead = vec3(0, 0, -1)): SceneLook =
   ## Clear daytime with a side light for a lens facing `ahead`. A scene without a
   ## look gets this, turned to its first shot.
   SceneLook(name: "daylight", climate: checkedClimate(daylightClimate(ahead)))
+
+proc lookSaltFlat*(sunAzimuthDeg = -62'f32, sunElevDeg = 50'f32): SceneLook =
+  ## Hard high sun on white salt, exposed for the white, so the sky goes deep blue
+  ## as it does in photographs. The air is dry and far hills stay in sight.
+  var cl = daylightClimate()
+  cl.sunDir = sunFromAngles(sunAzimuthDeg, sunElevDeg)
+  cl.sunColor = vec3(11.4, 10.5, 9.3)
+  cl.sunKelvin = 5500
+  cl.sunDiameterDeg = 0.53
+  cl.skyHorizon = vec3(1.02, 1.16, 1.30)
+  cl.skyZenith = vec3(0.16, 0.34, 0.74)
+  cl.exposure = 0.50
+  cl.clouds = 0.40
+  cl.visibility = 42000
+  cl.bloom = 0.02
+  SceneLook(name: "salt_flat", climate: checkedClimate(cl))
+
+proc lookDesertGold*(sunAzimuthDeg = 78'f32, sunElevDeg = 16'f32): SceneLook =
+  ## Low gold sun across sand or red rock, with cool blue in the shadows. Set the
+  ## azimuth so the light crosses the shot, or ridges lose their dark side.
+  var cl = daylightClimate()
+  cl.sunDir = sunFromAngles(sunAzimuthDeg, sunElevDeg)
+  cl.sunColor = vec3(12.6, 8.2, 4.6)
+  cl.sunKelvin = 4100
+  cl.sunDiameterDeg = 0.53
+  cl.skyHorizon = vec3(1.02, 0.86, 0.68)
+  cl.skyZenith = vec3(0.17, 0.29, 0.52)
+  cl.exposure = 0.80
+  cl.clouds = 0.22
+  cl.visibility = 16000
+  cl.bloom = 0.03
+  SceneLook(name: "desert_gold", climate: checkedClimate(cl))
+
+proc lookSunBlades*(sunAzimuthDeg = 176'f32, sunElevDeg = 66'f32): SceneLook =
+  ## High sun into a deep slot of red rock. Light bounces from wall to wall and
+  ## turns from gold to plum on its way down. Give `canyon` this look's sun, so its
+  ## `blades` line up. The eye has opened up for the shade, so sunlit rock burns out.
+  var cl = daylightClimate()
+  cl.sunDir = sunFromAngles(sunAzimuthDeg, sunElevDeg)
+  cl.sunColor = vec3(12.4, 10.6, 8.2)
+  cl.sunKelvin = 5200
+  cl.sunDiameterDeg = 0.53
+  cl.skyHorizon = vec3(0.98, 1.00, 1.02)
+  cl.skyZenith = vec3(0.17, 0.33, 0.68)
+  cl.bounces = 6
+  cl.exposure = 3.4
+  cl.clouds = 0.12
+  cl.visibility = 24000
+  cl.bloom = 0.05
+  SceneLook(name: "sun_blades", climate: checkedClimate(cl))
+
+proc lookDustStorm*(visibility = 130'f32, gloom = 0'f32): SceneLook =
+  ## The sun lost behind a brown wall of dust. Everything fades within `visibility`
+  ## metres, so build sets in layers: near, twenty metres, sixty, gone. Raise `gloom`
+  ## to 1 when headlights and lightning should carry the shot. `stormAir`, `headlight`
+  ## and `lightning` in `sculpt/duststorm` fill the air.
+  if not (visibility in 10'f32..5000'f32 and gloom in 0'f32..1'f32):
+    raise newException(ValueError, "A dust storm needs 10 to 5000 metres of visibility and gloom in 0..1")
+  var cl = daylightClimate()
+  let day = 1'f32 - 0.80'f32 * gloom
+  cl.sunDir = sunFromAngles(150, 40)
+  cl.sunColor = vec3(0.95, 0.52, 0.24) * day
+  cl.sunKelvin = 3000
+  cl.sunDiameterDeg = 24
+  cl.skyHorizon = vec3(0.225, 0.146, 0.090) * day
+  cl.skyZenith = vec3(0.300, 0.200, 0.128) * day
+  # Dust grains are coarser than the wavelengths, so they dim all colours nearly alike.
+  cl.extinction = vec3(0.92, 1.0, 1.12) * (3.912'f32 / visibility)
+  cl.visibility = visibility
+  cl.exposure = 0.80'f32 + 0.75'f32 * gloom
+  cl.clouds = 0
+  cl.bloom = 0.10
+  SceneLook(name: "dust_storm", climate: checkedClimate(cl))
+
+proc lookDesertNight*(moonAzimuthDeg = 60'f32, moonElevDeg = 38'f32): SceneLook =
+  ## Moonlight on open ground, dim and blue, with room for headlights and lamps to be
+  ## the brightest things in the shot. Hang `starDome` from `sculpt/stars` over it.
+  var cl = daylightClimate()
+  cl.sunDir = sunFromAngles(moonAzimuthDeg, moonElevDeg)
+  cl.sunColor = vec3(0.30, 0.40, 0.60)
+  cl.sunKelvin = 8200
+  cl.sunDiameterDeg = 0.53
+  cl.skyHorizon = vec3(0.040, 0.055, 0.092)
+  cl.skyZenith = vec3(0.007, 0.012, 0.028)
+  cl.exposure = 1.15
+  cl.clouds = 0
+  cl.visibility = 30000
+  cl.bloom = 0.09
+  SceneLook(name: "desert_night", climate: checkedClimate(cl))
+
+proc lookFirstLight*(sunAzimuthDeg = 120'f32, sunElevDeg = 2.5'f32): SceneLook =
+  ## The minutes round sunrise: a rose edge to a deep blue sky, soft blue shade and a
+  ## first thin sun, still weaker than a floodlight. Raise the elevation for more sun.
+  var cl = daylightClimate()
+  let up = smoothstep(-1'f32, 9'f32, sunElevDeg)
+  cl.sunDir = sunFromAngles(sunAzimuthDeg, max(0.6'f32, sunElevDeg))
+  cl.sunColor = vec3(9.5, 4.6, 2.0) * (up * (0.30'f32 + 0.70'f32 * up))
+  cl.sunKelvin = 2700
+  cl.sunDiameterDeg = 0.53
+  cl.skyHorizon = lerp(vec3(0.42, 0.27, 0.25), vec3(0.95, 0.62, 0.42), up)
+  cl.skyZenith = lerp(vec3(0.045, 0.075, 0.175), vec3(0.13, 0.20, 0.38), up)
+  cl.exposure = 1.15'f32 - 0.25'f32 * up
+  cl.clouds = 0.26
+  cl.visibility = 14000
+  cl.bloom = 0.07
+  SceneLook(name: "first_light", climate: checkedClimate(cl))
 
 proc lookNightPort*(): SceneLook =
   ## High-contrast moonlit blue-cyan industrial waterfront look for glowing practicals and wet steel.
@@ -408,6 +521,7 @@ type
     targetPos*: Vec3
 
   CastDialogueAction* = object
+    take: RecordedSpeech
     line*: string
     atSec*: float32
     durationSec*: float32
@@ -449,7 +563,7 @@ type
     splashEnergyThreshold*: float32
     shocks*: seq[VesselShock]
 
-  TimeWarpKnot = tuple[sceneTick, planTick: int64]
+  TimeWarpKnot = ReadingKnot
 
   CompiledCastActor = ref object
     name: string
@@ -475,6 +589,12 @@ type
     namedVessels*: seq[ComposedVesselEntry]
     groundHeightFn*: EnvHeightFn
     worldAudio*: seq[WorldAudioBinding]
+    airflowField*: AirflowField
+    sparkFlights*: seq[SparkFlight]
+    sparkGain*: float32
+    sparkLayerRegistered: bool
+    sparkFieldDirty: bool
+    compiledSparkField: SparkField
     castLayerRegistered: bool
     castDirty: bool
     compiledCast: seq[CompiledCastActor]
@@ -493,6 +613,11 @@ proc initComposedScene*(name = "scene"): ComposedScene =
     castActors: @[],
     namedVessels: @[],
     worldAudio: @[],
+    airflowField: newAirflowField(),
+    sparkFlights: @[],
+    sparkGain: 15000'f32,
+    sparkLayerRegistered: false,
+    sparkFieldDirty: true,
     castDirty: true,
     grabbedVesselOwners: initTable[string, int](),
     freeVesselSlosh: initTable[string, SloshTrack](),
@@ -512,11 +637,235 @@ proc setGroundHeight*(sc: ComposedScene, heightFn: EnvHeightFn): ComposedScene {
   sc.castDirty = true
   sc
 
+# ---------------------------------------------------------------------------
+# 4a. Unified Airflow Force Bus & Shutter-Streaked Sparks on `ComposedScene`
+# ---------------------------------------------------------------------------
+
+proc setAirflow*(sc: ComposedScene, field: AirflowField): ComposedScene {.discardable.} =
+  ## Attach a world `AirflowField` shared by cloth, plumes, sparks, and scene queries.
+  if sc == nil:
+    raise newException(ValueError, "setAirflow requires a non-nil ComposedScene")
+  sc.airflowField = field
+  sc
+
+proc setAirflow*(sc: ComposedScene, source: AirflowSource): ComposedScene {.discardable.} =
+  ## Attach a single `AirflowSource` as `sc`'s world `AirflowField`.
+  if sc == nil:
+    raise newException(ValueError, "setAirflow requires a non-nil ComposedScene")
+  sc.airflowField = newAirflowField([source])
+  sc
+
+proc addAirflow*(sc: ComposedScene, source: AirflowSource): ComposedScene {.discardable.} =
+  ## Append an additional `AirflowSource` onto `sc`'s world `AirflowField`.
+  if sc == nil:
+    raise newException(ValueError, "addAirflow requires a non-nil ComposedScene")
+  sc.airflowField.add(source)
+  sc
+
+proc sampleAirflow*(sc: ComposedScene, pos: Vec3, tSec: float32): Vec3 =
+  ## Sample `sc`'s unified world `AirflowField` velocity (m/s) at `pos` and `tSec`.
+  if sc == nil: return vec3(0'f32, 0'f32, 0'f32)
+  sampleAirflow(sc.airflowField, pos, tSec)
+
+proc ensureSparkField*(sc: ComposedScene): SparkField =
+  ## Lazily gather all registered `sparkFlights` into a time-indexed `SparkField`.
+  if sc == nil or sc.sparkFlights.len == 0:
+    return SparkField()
+  if sc.sparkFieldDirty:
+    var copyFlights = sc.sparkFlights
+    sc.compiledSparkField = gather(copyFlights)
+    sc.sparkFieldDirty = false
+  sc.compiledSparkField
+
+proc ensureSparkLayerRegistered(sc: ComposedScene) =
+  if sc.sparkLayerRegistered: return
+  sc.sparkLayerRegistered = true
+  let savedSc = sc
+  sc.stage.addLayer(proc(ex: var Exposure, ctx: SceneContext) =
+    if savedSc.sparkFlights.len == 0 or ctx.probing:
+      return
+    let field = savedSc.ensureSparkField()
+    ex.art.sparkLight(field, ctx.seconds, gain = savedSc.sparkGain)
+  )
+
+proc sparkOverlay*(sc: ComposedScene, gain = -1'f32): LinearOverlay =
+  ## Build a shutter-sampled `LinearOverlay` that draws all `sc.sparkFlights` through
+  ## the active stage camera with axial depth occlusion and optical depth-of-field blur.
+  let savedSc = sc
+  let overrideGain = gain
+  result = proc(image: var Image, frame: int, open, close: Tick) =
+    discard frame
+    if savedSc == nil or savedSc.sparkFlights.len == 0 or savedSc.stage.shots.len == 0:
+      return
+    let field = savedSc.ensureSparkField()
+    let tOpen = int64(open)
+    let tClose = int64(close)
+    if tClose <= tOpen: return
+    let midTick = Tick((tOpen + tClose) div 2)
+    let shot = savedSc.stage.activeShotAt(midTick)
+    let gate = if shot.gateMm > 0'f32: shot.gateMm else: 18'f32
+    let mm = if shot.mm > 0'f32: shot.mm else: 35'f32
+    let stop = if shot.stop > 0'f32: shot.stop else: 4.0'f32
+    var eyes: seq[SparkEye]
+    var focusM = 0'f32
+    var apertureM = 0'f32
+    for k in 0 .. 8:
+      let tk = Tick(tOpen + (tClose - tOpen) * int64(k) div 8)
+      let eyePos = shot.eye(tk)
+      let aimPos = shot.aim(tk)
+      var ex = composeShot(tk, eyePos, aimPos)
+      let rawFocus = if shot.focusDist > 0'f32: shot.focusDist else: length((aimPos - eyePos).rawVec3)
+      let safeFocus = max(rawFocus, mm * 0.001'f32 + 0.02'f32)
+      ex.photograph(lens(mm, gate, stop), metres(safeFocus))
+      if k == 4:
+        focusM = ex.light.focus
+        apertureM = ex.light.aperture
+      let tSec = float32(int64(tk)) / 48000.0'f32
+      if eyes.len == 0 or tSec > eyes[^1].t:
+        eyes.add (tSec, ex.art.camera)
+    if eyes.len >= 2:
+      let useGain = if overrideGain > 0'f32: overrideGain else: savedSc.sparkGain
+      discard image.streaks(field, eyes, gain = useGain, focus = focusM, aperture = apertureM)
+
+proc addSparkBurst*(
+    sc: ComposedScene,
+    at: Vec3,
+    normal = vec3(0'f32, 1'f32, 0'f32),
+    slip = vec3(0'f32, 0'f32, 0'f32),
+    tSec = 0.0'f32,
+    energy = 120_000'f32,
+    speed = 10.0'f32,
+    floorY = 0.0'f32,
+    seed = 17'u32,
+    amount = 1.0'f32,
+    gain = 15000'f32,
+    spec = sparkSpec(start = 1980)
+): ComposedScene {.discardable.} =
+  ## Emit a physically based burning-metal spark burst onto `sc` with automatic
+  ## `sparkLight` dynamic lighting and shutter-streaked `LinearOverlay` rendering.
+  if sc == nil:
+    raise newException(ValueError, "addSparkBurst requires a non-nil ComposedScene")
+  let flights = spec.strike(at, normal, slip, tSec, energy, speed, seed, floor = floorY, amount = amount)
+  if flights.len > 0:
+    sc.sparkFlights.add flights
+    if gain > 0'f32: sc.sparkGain = gain
+    sc.sparkFieldDirty = true
+    sc.ensureSparkLayerRegistered()
+  sc
+
+proc addSparkStream*(
+    sc: ComposedScene,
+    pathAt: proc(t: float32): tuple[pos, vel: Vec3],
+    t0, t1: float32,
+    ratePerSec = 120.0'f32,
+    floorY = 0.0'f32,
+    seed = 17'u32,
+    gain = 15000'f32,
+    spec = sparkSpec(start = 1980),
+    spread = 2.4'f32
+): ComposedScene {.discardable.} =
+  ## Emit a continuous airflow-advected spark stream along `pathAt(t)` over `[t0, t1]`
+  ## onto `sc` with automatic `sparkLight` dynamic lighting and shutter-streaked rendering.
+  if sc == nil:
+    raise newException(ValueError, "addSparkStream requires a non-nil ComposedScene")
+  let flights = sparkStream(pathAt, t0, t1, ratePerSec = ratePerSec, floorY = floorY,
+                            seed = seed, airflow = sc.airflowField, spec = spec, spread = spread)
+  if flights.len > 0:
+    sc.sparkFlights.add flights
+    if gain > 0'f32: sc.sparkGain = gain
+    sc.sparkFieldDirty = true
+    sc.ensureSparkLayerRegistered()
+  sc
+
 proc applyLook*(sc: ComposedScene, lk: SceneLook): ComposedScene {.discardable.} =
   ## Apply a named `SceneLook` preset (climate, sky, and optional film print stock).
   sc.stage.withClimate(lk.climate, sky = lk.sky)
   if lk.hasPrintStock:
     sc.stage.withOpticalPrint(lk.printGrade)
+  sc
+
+proc applyStory*(sc: ComposedScene, plan: Story, relight = true,
+                 fromLeft = false, lightChange = 0.8): ComposedScene {.discardable.} =
+  ## Bind a `sculpt/story` beat plan directly to `sc` so camera cuts, actor timings,
+  ## motivated lighting (`relight`), review frames, duration, and `exportCueSheet`
+  ## all derive from one source of truth.
+  if sc == nil:
+    raise newException(ValueError, "applyStory requires a non-nil ComposedScene")
+  sc.stage.withStory(plan, relight = relight, fromLeft = fromLeft, lightChange = lightChange)
+  sc
+
+func hasStory*(sc: ComposedScene): bool {.inline.} =
+  sc != nil and sc.stage != nil and sc.stage.hasStory
+
+func storyPlan*(sc: ComposedScene): Story =
+  if not sc.hasStory:
+    raise newException(ValueError, "Scene `" & (if sc != nil: sc.name else: "<nil>") & "` has no attached story plan")
+  sc.stage.storyPlan
+
+func beatTick*(sc: ComposedScene, beatName: string, after = 0.0): Tick =
+  ## Resolve a named beat on `sc`'s attached `Story` plan into a 48 kHz `Tick`.
+  at(sc.storyPlan(), beatName, after = after)
+
+func beatStartSec*(sc: ComposedScene, beatName: string, after = 0.0): float32 =
+  ## Resolve the start of `beatName` (+ `after` seconds) on `sc`'s attached `Story`.
+  float32(start(sc.storyPlan(), beatName) + after)
+
+func beatStopSec*(sc: ComposedScene, beatName: string, before = 0.0): float32 =
+  ## Resolve the end of `beatName` (- `before` seconds) on `sc`'s attached `Story`.
+  float32(stop(sc.storyPlan(), beatName) - before)
+
+func beatAmount*(sc: ComposedScene, beatName: string, t: Tick, after = 0.0, over = 0.0): float32 =
+  ## Eased `0..1` action progress for `beatName` on `sc`'s attached `Story`.
+  amount(sc.storyPlan(), beatName, t, after = after, over = over)
+
+proc durationSec*(sc: ComposedScene, fallbackSec = 4.0'f32): float32 =
+  ## Infer scene duration in seconds from the attached `Story`, compiled cast/rig
+  ## duration, last camera cut, or `fallbackSec`.
+  if sc == nil:
+    return fallbackSec
+  if sc.hasStory:
+    return float32(duration(sc.stage.storyPlan))
+  if int64(sc.compiledDuration) > 0:
+    return float32(int64(sc.compiledDuration)) / 48000'f32
+  var maxSec = 0'f32
+  for tr in sc.transformers:
+    if int64(tr.morph.duration) > 0:
+      maxSec = max(maxSec, float32(int64(tr.morph.duration)) / 48000'f32)
+  for v in sc.namedVessels:
+    if int64(v.duration) > 0:
+      maxSec = max(maxSec, float32(int64(v.duration)) / 48000'f32)
+  for s in sc.stage.shots:
+    maxSec = max(maxSec, float32(int64(s.startTick)) / 48000'f32 + 2.0'f32)
+  if maxSec > 0'f32: maxSec else: fallbackSec
+
+proc reviewFrames*(sc: ComposedScene, fps = 24): seq[int] =
+  ## Recommended review frames for `sc`: `storyPlan.reviewFrames(fps)` when a `Story`
+  ## is bound, otherwise the sorted shot start frames (or `[0, fps]`).
+  if sc == nil or fps <= 0:
+    return @[0]
+  if sc.hasStory:
+    return reviewFrames(sc.stage.storyPlan, fps = fps)
+  if sc.stage.shots.len > 0:
+    let ticksPerFrame = 48000'i64 div int64(fps)
+    var seen = initTable[int, bool]()
+    var frames: seq[int]
+    for s in sc.stage.shots:
+      let f = max(0, int(int64(s.startTick) div max(1'i64, ticksPerFrame)))
+      if f notin seen:
+        seen[f] = true
+        frames.add f
+    frames.sort()
+    return frames
+  @[0, fps]
+
+proc addBeatCut*(sc: ComposedScene, name, beatName: string,
+                 eye, aim: PointTrack, after = 0.0,
+                 mm = 35'f32, stop = 4'f32,
+                 focusDist = 0'f32, gateMm = 18'f32): ComposedScene {.discardable.} =
+  ## Register a camera cut anchored directly to `beatName` on `sc`'s attached `Story`.
+  let tk = sc.beatTick(beatName, after = after)
+  discard addShot(sc.stage, name, tk, eye, aim, mm = mm, stop = stop,
+                  focusDist = focusDist, gateMm = gateMm)
   sc
 
 proc applyLook*(sc: ComposedScene, cl: EnvClimate,
@@ -555,6 +904,20 @@ proc addYardFloor*(sc: ComposedScene, size = 32.0'f32,
                         savedSc.stage.climate.sunDir, y,
                         lit = lampsLit(savedSc.stage.climate.sunDir, savedSc.stage.climate.skyZenith, savedSc.stage.climate.sunColor))
   )
+  sc
+
+proc addSaltFlat*(sc: ComposedScene; water = 0.004'f32; plate = 1.6'f32; dirt = 0.12'f32;
+                  wallAt = 0'f32; wallHeight = 305'f32; mountains = true; seed = 1'u32;
+                  sand = duneSand()): ComposedScene {.discardable.} =
+  ## A salt flat at Y = 0 out to the horizon. `water` is its level in metres: -0.03
+  ## dry, 0 pools, 0.012 ridges in a mirror, 0.04 an unbroken mirror. `wallAt` puts
+  ## a wall of dunes that many metres down -Z. Goes with `lookSaltFlat()`.
+  if sc == nil: raise newException(ValueError, "addSaltFlat requires a non-nil ComposedScene")
+  let flat = saltFlat(seed, wallAt, wallHeight, mountains)
+  let crust = saltCrust(water, plate, dirt)
+  sc.stage.addLayer(proc(ex: var Exposure, ctx: SceneContext) =
+    discard ctx
+    ex.art.putSaltFlat(root(), flat, crust, sand))
   sc
 
 proc addTransformer*(
@@ -950,25 +1313,6 @@ func mapSceneToPlan(knots: openArray[TimeWarpKnot], sceneTick: Tick, maxPlanTick
   let last = knots[^1]
   Tick(clamp(last.planTick + (s - last.sceneTick), 0'i64, maxPlanTick))
 
-func mapPlanToScene(knots: openArray[TimeWarpKnot], planTick: Tick): Tick =
-  let p = max(0'i64, int64(planTick))
-  if knots.len == 0:
-    return Tick(p)
-  if p <= knots[0].planTick:
-    return Tick(knots[0].sceneTick)
-  for i in 1 ..< knots.len:
-    let a = knots[i - 1]
-    let b = knots[i]
-    if p <= b.planTick:
-      let dp = b.planTick - a.planTick
-      if dp <= 0'i64:
-        return Tick(b.sceneTick)
-      let u = float64(p - a.planTick) / float64(dp)
-      let s = a.sceneTick + int64(round(u * float64(b.sceneTick - a.sceneTick)))
-      return Tick(max(0'i64, s))
-  let last = knots[^1]
-  Tick(max(0'i64, last.sceneTick + (p - last.planTick)))
-
 proc ensureCastCompiled*(sc: ComposedScene, durationHint = Tick(0))
 
 proc ensureCastLayerRegistered(sc: ComposedScene) =
@@ -1259,8 +1603,7 @@ proc addLookAt*(sc: ComposedScene, actorName: string, targetName: string, atSec 
 
 proc addDialogue*(sc: ComposedScene, actorName: string, line: string,
                   atSec: float32, durationSec = 1.5'f32): ComposedScene {.discardable.} =
-  ## Record a timed spoken line for `actorName`, driving real lip articulation, prosody,
-  ## breath, and head-nod motion on the shared 48 kHz scene clock.
+  ## Text-only blocking without a soundtrack. Pass RecordedSpeech to sync a take.
   if sc == nil:
     raise newException(ValueError, "addDialogue requires a non-nil ComposedScene")
   if not isFinite(atSec) or atSec < 0'f32 or not isFinite(durationSec) or durationSec <= 0'f32:
@@ -1271,6 +1614,15 @@ proc addDialogue*(sc: ComposedScene, actorName: string, line: string,
   sc.castDirty = true
   sc
 
+proc addDialogue*(sc: ComposedScene, actorName: string, take: RecordedSpeech,
+                  atSec: float32): ComposedScene {.discardable.} =
+  ## Recorded dialogue keeps its measured duration through changes of walk speed.
+  if take.sampleCount <= 0:
+    raise newException(ValueError, "Expected a recorded line with audio")
+  discard sc.addDialogue(actorName, "", atSec, take.sampleCount.float32/48000)
+  sc.castActors[sc.findActorIdx(actorName)].dialogues[^1].take = take
+  sc
+
 func resolveFacingYaw(at, facing: Vec3): float32 =
   if hypot(facing[0], facing[2]) < 1e-4'f32:
     let d = facing - at
@@ -1279,8 +1631,8 @@ func resolveFacingYaw(at, facing: Vec3): float32 =
     return 0'f32
   arctan2(facing[0], facing[2])
 
-func synthesizeDialogueLine(line: string, durTicks: int): tuple[track: SpeechTrack, prosody: Prosody] =
-  let safeDur = max(12000, durTicks)
+func rehearseText(line: string, durTicks: int): tuple[track: SpeechTrack, prosody: Prosody] =
+  let safeDur = max(1, durTicks)
   var symbols: seq[string]
   let lower = line.toLowerAscii()
   var i = 0
@@ -1316,18 +1668,27 @@ func synthesizeDialogueLine(line: string, durTicks: int): tuple[track: SpeechTra
     of 'a': symbols.add "A:"
     of 'e': symbols.add "E"
     of 'i', 'y': symbols.add "I"
-    of 'r': symbols.add "r"
+    of 'r', 's', 'z', 'k', 'l', 'n', 'd', 'g', 't', 'h': symbols.add $ch
     else:
       if ch in {'a'..'z'}: symbols.add "t"
     inc i
   if symbols.len == 0:
     symbols = @["A:", "_"]
   var phones = newSeqOfCap[Phone](symbols.len + 1)
-  let step = max(1, safeDur div max(1, symbols.len))
-  for idx, sym in symbols:
-    let tk = min(safeDur - 1, idx * step)
+  # A silent read-through has no signal. Give vowels more room than stops
+  # and respect the requested duration even for a very short pickup.
+  func units(sym:string):int =
+    case sym
+    of "A:", "oU", "u:", "E", "I", "i:": 5
+    of "s", "S", "f", "v", "z", "m", "n": 3
+    else: 2
+  var total, elapsed: int
+  for sym in symbols: total += units(sym)
+  for sym in symbols:
+    let tk = elapsed * safeDur div total
     if phones.len == 0 or tk > phones[^1].tick:
       phones.add (tk, sym)
+    elapsed += units(sym)
   let trk = speechTrack(phones, safeDur)
   var accents: seq[VocalAccent]
   let words = line.splitWhitespace()
@@ -1335,7 +1696,7 @@ func synthesizeDialogueLine(line: string, durTicks: int): tuple[track: SpeechTra
   let inflections = [Inflection.offer, Inflection.insist, Inflection.qualify]
   for k in 0 ..< accentCount:
     let frac = (float32(k) + 0.35'f32) / float32(accentCount)
-    let tk = clamp(int(round(frac * float32(safeDur))), 1, safeDur - 1)
+    let tk = clamp(int(round(frac * float32(safeDur))), 0, safeDur - 1)
     if accents.len == 0 or tk > accents[^1].tick:
       accents.add VocalAccent(
         tick: tk,
@@ -1604,24 +1965,20 @@ proc ensureCastCompiled*(sc: ComposedScene, durationHint = Tick(0)) =
     lastSceneTick += tailGap
     addKnot(lastSceneTick, int64(b.stageDuration))
 
-    # Synthesize real lip-sync & prosody tracks mapped onto plan ticks matching director scene times
-    let finalPlanDur = int64(b.stageDuration)
+    # Keep dialogue on the original recording clock through walking, stops
+    # and holds. Mapping just the endpoints stretches individual syllables.
     if entry.dialogues.len > 0:
       var sortedDlg = entry.dialogues
       sortedDlg.sort(proc(a, b: CastDialogueAction): int = cmp(a.atSec, b.atSec))
       var lines = newSeqOfCap[ActorLine[ComposeSoloActor]](sortedDlg.len)
-      var priorStop = 0
       for d in sortedDlg:
-        let s0 = sec(d.atSec)
-        let s1 = sec(d.atSec + d.durationSec)
-        let p0 = int(int64(mapSceneToPlan(knots, s0, finalPlanDur)))
-        let p1 = int(int64(mapSceneToPlan(knots, s1, finalPlanDur)))
-        let startTk = max(priorStop, p0)
-        let durTk = max(12000, p1 - startTk)
-        let (trk, pros) = synthesizeDialogueLine(d.line, durTk)
-        lines.add actorLine(csaActor, startTk, pros, trk)
-        priorStop = startTk + durTk
-      b.reading(lines)
+        let at = int(sec(d.atSec))
+        if d.take.sampleCount > 0:
+          lines.add actorLine(csaActor, at, d.take)
+        else:
+          let (trk, pros) = rehearseText(d.line, int(sec(d.durationSec)))
+          lines.add actorLine(csaActor, at, pros, trk)
+      b.reading(lines, knots)
 
     let plan = finishStage(b)
     let planMaxTick = max(0'i64, int64(plan.stageDuration) - 1)
@@ -2008,6 +2365,92 @@ proc compileAudio*(sc: ComposedScene, duration: Tick): SoundStage =
       let src = syntheticSourceForPanDist(sc.stage, t, s.pan, s.dist)
       result.control(key, t, max(0'f32, s.level), mic, src)
 
+proc exportCueSheet*(sc: ComposedScene, fps = 24, duration = Tick(0)): CueSheet =
+  ## Compile `sc` into a canonical `sculpt.cues.v1` `CueSheet` uniting camera shots,
+  ## VFX bursts, merged 48 kHz audio impacts, and frame-sampled scene channels.
+  if sc == nil:
+    raise newException(ValueError, "exportCueSheet requires a non-nil ComposedScene")
+  if fps <= 0:
+    raise newException(ValueError, "exportCueSheet requires fps > 0")
+  let effDur =
+    if int64(duration) > 0: duration
+    else: secs(sc.durationSec())
+  let effSec = max(1.0'f32 / float32(fps), float32(int64(effDur)) / 48000'f32)
+  let totalFrames =
+    if int64(duration) <= 0 and sc.hasStory:
+      max(1, frameCount(sc.stage.storyPlan, fps = fps))
+    else:
+      max(1, int(round(float64(effSec) * float64(fps))))
+  result = newCueSheet(sc.name, fps = fps, frames = totalFrames)
+
+  # 1. Camera shots as half-open [firstFrame, pastFrame) intervals
+  if sc.stage.shots.len > 0:
+    var ordered = sc.stage.shots
+    ordered.sort(proc(a, b: StageShot): int = cmp(int64(a.startTick), int64(b.startTick)))
+    let ticksPerFrame = max(1'i64, 48000'i64 div int64(fps))
+    for i, s in ordered:
+      let firstF = max(0, int(int64(s.startTick) div ticksPerFrame))
+      let nextF =
+        if i + 1 < ordered.len:
+          max(firstF + 1, int(int64(ordered[i + 1].startTick) div ticksPerFrame))
+        else:
+          max(firstF + 1, totalFrames)
+      let mm = if s.mm > 0'f32: s.mm else: 35'f32
+      result.addShot(s.name, firstF, nextF, lensMm = mm)
+  else:
+    result.addShot("main", 0, totalFrames, lensMm = 35'f32)
+
+  # 2. VFX bursts (direct world coordinates + strength)
+  var burstKeys = initTable[string, bool]()
+  for b in sc.stage.vfxBursts:
+    let tSec = float32(int64(b.triggerTick)) / 48000'f32
+    result.addImpact(
+      kind = "vfx_burst",
+      source = b.foleyTag,
+      target = "scene",
+      tSec = tSec,
+      pos = b.origin.rawVec3,
+      normal = vec3(0'f32, 1'f32, 0'f32),
+      strength = b.impulse,
+    )
+    burstKeys["vfx." & b.foleyTag & "@" & $int64(b.triggerTick)] = true
+
+  # 3. Audio impacts from compileAudio (skipping duplicate vfx.* entries already emitted)
+  let audioStage = sc.compileAudio(effDur)
+  let audioSheet = audioStage.cueSheet()
+  if audioSheet.hasKey("impacts") and audioSheet["impacts"].kind == JArray:
+    for h in audioSheet["impacts"]:
+      let id = h["id"].getStr
+      let tk = h["tick"].getBiggestInt
+      if (id & "@" & $tk) in burstKeys:
+        continue
+      let tSec = float32(tk) / 48000'f32
+      let imp = max(0'f32, float32(h["impulse"].getFloat))
+      let pan = float32(h["pan"].getFloat)
+      let dist = float32(h["distance"].getFloat)
+      let srcPt = syntheticSourceForPanDist(sc.stage, Tick(tk), pan, dist)
+      let dotIdx = id.find('.')
+      let kind = if dotIdx > 0: id[0 ..< dotIdx] else: id
+      let srcName = if dotIdx > 0 and dotIdx + 1 < id.len: id[dotIdx + 1 .. ^1] else: id
+      result.addImpact(
+        kind = kind,
+        source = srcName,
+        target = "scene",
+        tSec = tSec,
+        pos = srcPt.rawVec3,
+        normal = vec3(0'f32, 1'f32, 0'f32),
+        strength = imp,
+      )
+
+  # 4. Sampled scene scalar channels at `fps`
+  let ticksPerFrame = 48000'i64 div int64(fps)
+  for ch in sc.stage.channels:
+    if ch.track == nil or ch.name.len == 0: continue
+    var samples = newSeqOfCap[float32](totalFrames)
+    for f in 0 ..< totalFrames:
+      samples.add ch.track(Tick(int64(f) * ticksPerFrame))
+    result.setCurve(ch.name, samples)
+
 proc bakeRig*(plan: Recipe, cacheDir: string, name = "rig"): RigidTake =
   ## Write `plan` to `<cacheDir>/<name>_plan.json`, invoke the pinned `nim-physics`
   ## baker (`SCULPT_BAKER`, defaulting to `build/rigid/bake`), and return the baked `RigidTake`.
@@ -2035,7 +2478,10 @@ proc renderFrame*(sc: ComposedScene, frame: int, settings: Take,
   ## Render a single frame of `sc`, applying configured optical print grading and
   ## optionally writing `<outPrefix>.ppm` (and lossless pure-Nim `<outPrefix>.png` when `exportPng = true`).
   sc.ensureCastCompiled()
-  result = sc.stage.renderStageFrame(frame, settings, outPrefix = outPrefix)
+  let effectiveTake =
+    if sc.sparkFlights.len > 0: settings.overlaid(sc.sparkOverlay())
+    else: settings
+  result = sc.stage.renderStageFrame(frame, effectiveTake, outPrefix = outPrefix)
   if exportPng and outPrefix.len > 0:
     savePng(result, outPrefix & ".png")
 
@@ -2048,6 +2494,68 @@ proc renderStills*(sc: ComposedScene, outDir: string, frames: openArray[int],
   for f in frames:
     let base = outDir / (prefix & "_" & align($f, 4, '0'))
     result.add sc.renderFrame(f, settings, outPrefix = base, exportPng = exportPng)
+
+type
+  RenderTier* = enum
+    rtGpuHip
+    rtGpuCpuOidn
+    rtCpu
+
+var gLastRenderTier = rtCpu
+
+proc lastRenderTier*(): RenderTier =
+  ## Return the execution tier used by the most recent GPU/fallback render call.
+  gLastRenderTier
+
+func isHipOidnError*(msg: string): bool =
+  ## True when `msg` indicates a HIP OIDN or GL-HIP buffer-sharing failure that can
+  ## cleanly step down to Tier-2 Vulkan ray-query trace + CPU OIDN.
+  let low = msg.toLowerAscii()
+  if "discrete gpu unavailable" in low or "cap001:" in low or
+     "vkcreate" in low or "vulkan" in low or "egl" in low:
+    return false
+  "hip" in low or "oidn" in low or "buffer sharing" in low or "openimagedenoise" in low
+
+proc executeTierCascade*(
+    tryTier1: proc(): int,
+    tryTier2: proc(): int,
+    runTier3: proc(): int,
+    allowTier1 = true,
+    onTier1Fail: proc() = nil,
+    onTier2Fail: proc() = nil
+): int =
+  ## Execute the 3-tier render fallback cascade in order:
+  ## - Tier 1: `rtGpuHip` (Vulkan + HIP)
+  ## - Tier 2: `rtGpuCpuOidn` (Vulkan trace + CPU OIDN) when Tier 1 raises a HIP/OIDN error
+  ## - Tier 3: `rtCpu` (CPU Embree + CPU OIDN) when Vulkan/GPU itself is unavailable
+  var stepToTier2 = not allowTier1
+  var fallbackReason = ""
+  if allowTier1 and tryTier1 != nil:
+    try:
+      result = tryTier1()
+      gLastRenderTier = rtGpuHip
+      return
+    except CatchableError as err:
+      if onTier1Fail != nil:
+        onTier1Fail()
+      if isHipOidnError(err.msg):
+        echo "[compose] HIP OIDN unavailable (", err.msg, "), stepping down to Tier-2 Vulkan trace + CPU OIDN"
+        stepToTier2 = true
+      else:
+        fallbackReason = err.msg
+        stepToTier2 = false
+  if stepToTier2 and tryTier2 != nil:
+    try:
+      result = tryTier2()
+      gLastRenderTier = rtGpuCpuOidn
+      return
+    except CatchableError as err:
+      if onTier2Fail != nil:
+        onTier2Fail()
+      fallbackReason = err.msg
+  echo "[compose] GPU unavailable (", fallbackReason, "), falling back to CPU cinematic"
+  gLastRenderTier = rtCpu
+  result = runTier3()
 
 when defined(sculptDevelopment) and defined(animWithGl):
   type
@@ -2077,9 +2585,11 @@ when defined(sculptDevelopment) and defined(animWithGl):
       extraMaterialGlsl = "",
       shaderBindings: openArray[GpuMaterialBinding] = @[]
   ): int {.discardable.} =
-    ## Render review stills on the discrete GPU (`renderGpuSurvey` with Vulkan ray queries,
-    ## persistent resident BVH, and HIP OIDN denoising). `width`/`height` are base preview
-    ## dimensions doubled by `.finalRender` (e.g. 960x540 -> 1920x1080 delivery).
+    ## Render review stills on the discrete GPU with automatic 3-tier fallback:
+    ## - Tier 1: Full fused `Vulkan + HIP` (`renderGpuSurvey`)
+    ## - Tier 2: Hybrid `Vulkan + CPU-OIDN` (`renderGpuFinal(..., pipeline = false, hip = false, resident = true)`)
+    ## - Tier 3: CPU `.cinematic` Embree + CPU OIDN (only if Vulkan device creation itself fails)
+    ## `width`/`height` are base preview dimensions doubled by `.finalRender`.
     ## Applies `sc.stage.printGrade` when `sc.stage.usePrintGrade` is enabled.
     if sc == nil:
       raise newException(ValueError, "renderGpuStills requires a non-nil ComposedScene")
@@ -2087,32 +2597,89 @@ when defined(sculptDevelopment) and defined(animWithGl):
       raise newException(ValueError, "renderGpuStills requires at least one frame")
     let resolvedDevice = resolveGpuDevice(device)
     let movie = sc.compileEdit()
-    let preset = take(width, samples, workers, height = height).finalRender
+    let basePreset = take(width, samples, workers, height = height).finalRender
+    let preset =
+      if sc.sparkFlights.len > 0: basePreset.withOverlay("compose-sparks", sc.sparkOverlay())
+      else: basePreset
     let bindings = @shaderBindings
     createDir(outDir)
-    var gpuAvailable = true
+    var activeTier = rtGpuHip
+    if frames.len > 1:
+      # All of them in one session. A failure falls through to the loop below,
+      # which finds out what is wrong and steps down one still at a time.
+      var dirs: seq[string]
+      for f in frames:
+        dirs.add outDir / $f / "01"
+        if dirExists(dirs[^1]): removeDir(dirs[^1])
+      try:
+        result = movie.renderGpuFrames(dirs, frames, resolvedDevice, preset,
+                                       extraMaterialGlsl = extraMaterialGlsl, shaderBindings = bindings)
+        gLastRenderTier = rtGpuHip
+        if sc.stage.usePrintGrade:
+          for i, f in frames:
+            applyPrintStockToPpm(dirs[i] / (align($f, 4, '0') & ".ppm"), sc.stage.printGrade)
+        return
+      except CatchableError:
+        result = 0
+        for d in dirs:
+          if dirExists(d): removeDir(d)
     for f in frames:
       let tickRep = clock.tickAt(int64(f), preset.settings.fps)
       if tickRep.issues.len > 0:
         raise newException(ValueError, tickRep.issues[0].message)
       let frameDir = outDir / $f
-      let ppmBase = frameDir / "01" / align($f, 4, '0')
-      if gpuAvailable:
+      let subDir = frameDir / "01"
+      let ppmBase = subDir / align($f, 4, '0')
+      let activeView = movie.compositionAt(tickRep.value)
+      if activeTier == rtGpuHip:
         try:
-          let activeView = movie.compositionAt(tickRep.value)
           result += @[activeView].renderGpuSurvey(
             frameDir, f, resolvedDevice, preset,
             extraMaterialGlsl = extraMaterialGlsl,
             shaderBindings = bindings,
           )
+          gLastRenderTier = rtGpuHip
           if sc.stage.usePrintGrade:
             applyPrintStockToPpm(ppmBase & ".ppm", sc.stage.printGrade)
           continue
         except CatchableError as err:
-          gpuAvailable = false
+          if dirExists(frameDir):
+            try: removeDir(frameDir) except CatchableError: discard
+          if isHipOidnError(err.msg):
+            echo "[compose] HIP OIDN unavailable (", err.msg, "), stepping down to Tier-2 Vulkan trace + CPU OIDN"
+            activeTier = rtGpuCpuOidn
+          else:
+            echo "[compose] GPU unavailable (", err.msg, "), falling back to CPU cinematic"
+            activeTier = rtCpu
+      if activeTier == rtGpuCpuOidn:
+        try:
+          if dirExists(subDir):
+            removeDir(subDir)
+          let cue = Beat(tick: tickRep.value, name: "scout")
+          let singleMovie = if f == 0: edit(activeView) else: edit(activeView, cue.cut(activeView))
+          result += singleMovie.renderGpuFinal(
+            subDir, f, f + 1, resolvedDevice, preset,
+            resume = false,
+            extraMaterialGlsl = extraMaterialGlsl,
+            shaderBindings = bindings,
+            hip = false,
+            resident = true,
+            pipeline = false,
+            hero = false,
+            overlap = false,
+            adaptive = false,
+            uncertainty = false,
+          )
+          gLastRenderTier = rtGpuCpuOidn
+          if sc.stage.usePrintGrade:
+            applyPrintStockToPpm(ppmBase & ".ppm", sc.stage.printGrade)
+          continue
+        except CatchableError as err:
           echo "[compose] GPU unavailable (", err.msg, "), falling back to CPU cinematic"
           if dirExists(frameDir):
             try: removeDir(frameDir) except CatchableError: discard
+          activeTier = rtCpu
+      gLastRenderTier = rtCpu
       let cpuTake = take(width = width, samples = samples, workers = workers, height = height).cinematic
       discard sc.renderFrame(f, cpuTake, outPrefix = ppmBase)
       inc result
@@ -2131,37 +2698,65 @@ when defined(sculptDevelopment) and defined(animWithGl):
       hip = true,
       resident = true,
       pipeline = true,
-      overlap = false,
+      overlap = true,
       resume = false,
       extraMaterialGlsl = "",
       shaderBindings: openArray[GpuMaterialBinding] = @[]
   ): int {.discardable.} =
-    ## Render `[firstFrame, pastFrame)` on the discrete GPU (`renderGpuFinal` with
-    ## Vulkan ray queries, resident BVH, HIP OIDN, cut-aware temporal history, and
-    ## optional frame-overlap pipelining). Falls back cleanly to CPU `.cinematic`
-    ## when the GPU or HIP denoiser is unavailable. `width`/`height` are doubled by `.finalRender`.
+    ## Render `[firstFrame, pastFrame)` on the discrete GPU with automatic 3-tier fallback:
+    ## - Tier 1: Full fused `Vulkan + HIP`, with any number of shutter slices. The next frame is
+    ##   prepared while the card traces (`overlap`). Leave `hip`, `resident` and `pipeline` alone:
+    ##   turning them off moves the denoiser to the CPU and costs most of the frame time.
+    ## - Tier 2: Hybrid `Vulkan + CPU-OIDN` (`pipeline = false, hip = false, resident = true`) on HIP OIDN failure
+    ## - Tier 3: CPU `.cinematic` Embree + CPU OIDN only if Vulkan device creation itself fails
+    ## `width`/`height` are doubled by `.finalRender`.
     if sc == nil:
       raise newException(ValueError, "renderGpuMovie requires a non-nil ComposedScene")
     if firstFrame < 0 or pastFrame <= firstFrame:
       raise newException(ValueError, "renderGpuMovie requires 0 <= firstFrame < pastFrame")
     let resolvedDevice = resolveGpuDevice(device)
     let movie = sc.compileEdit()
-    let preset = take(width, samples, workers, slices = slices, height = height,
-                      shutter = degrees(shutterDeg)).finalRender
+    let basePreset = take(width, samples, workers, slices = slices, height = height,
+                          shutter = degrees(shutterDeg)).finalRender
+    let preset =
+      if sc.sparkFlights.len > 0: basePreset.withOverlay("compose-sparks", sc.sparkOverlay())
+      else: basePreset
     let bindings = @shaderBindings
-    try:
-      result = movie.renderGpuFinal(
+    let manifestPath = outDir / "final.json"
+    let hadManifestBefore = fileExists(manifestPath)
+    let cleanStaleManifest = proc() =
+      if not hadManifestBefore and fileExists(manifestPath):
+        try: removeFile(manifestPath) except CatchableError: discard
+
+    let runTier1 = proc(): int =
+      movie.renderGpuFinal(
         outDir, firstFrame, pastFrame, resolvedDevice, preset,
         resume = resume,
         extraMaterialGlsl = extraMaterialGlsl,
         shaderBindings = bindings,
         pipeline = pipeline,
-        overlap = overlap and slices == 1,
-        hip = hip,
+        overlap = overlap,
+        hip = true,
         resident = resident,
+        hero = false,
+        adaptive = false,
+        uncertainty = false,
       )
-    except CatchableError as err:
-      echo "[compose] GPU unavailable (", err.msg, "), falling back to CPU cinematic"
+    let runTier2 = proc(): int =
+      movie.renderGpuFinal(
+        outDir, firstFrame, pastFrame, resolvedDevice, preset,
+        resume = resume,
+        extraMaterialGlsl = extraMaterialGlsl,
+        shaderBindings = bindings,
+        pipeline = false,
+        overlap = false,
+        hip = false,
+        resident = true,
+        hero = false,
+        adaptive = false,
+        uncertainty = false,
+      )
+    let runTier3 = proc(): int =
       createDir(outDir)
       let cpuTake = take(width = width, samples = samples, workers = workers,
                          slices = slices, height = height,
@@ -2172,6 +2767,14 @@ when defined(sculptDevelopment) and defined(animWithGl):
           continue
         discard sc.renderFrame(f, cpuTake, outPrefix = outBase)
         inc result
+    result = executeTierCascade(
+      tryTier1 = runTier1,
+      tryTier2 = runTier2,
+      runTier3 = runTier3,
+      allowTier1 = hip,
+      onTier1Fail = cleanStaleManifest,
+      onTier2Fail = cleanStaleManifest,
+    )
 
 # ---------------------------------------------------------------------------
 # 6. Compile-Time Declarative Macro: `composeScene`
@@ -2452,28 +3055,91 @@ proc expandFxBlock(body, scSym: NimNode): NimNode {.compileTime.} =
       result.add newTree(nnkDiscardStmt, call)
     of "burst":
       if st.len < 3:
-        error("`burst` expects `<tick>, <pos> [, dustRadius = ..., dustDensity = ..., dustDuration = ..., foleyTag = ..., impulse = ...]`", st)
-      let posExpr = worldPointExprFromNode(st[2])
-      var call = newCall(bindSym"addVfxBurst", stageExpr.copyNimTree, st[1], posExpr)
+        error("`burst` expects `<tick> | beat = <name>, <pos> [, after = 0.0, dustRadius = ..., dustDensity = ..., dustDuration = ..., foleyTag = ..., impulse = ...]`", st)
+      var tickExpr: NimNode = nil
+      var beatExpr: NimNode = nil
+      var afterExpr: NimNode = newLit(0.0)
+      var posExpr: NimNode = nil
+      if st[1].kind == nnkExprEqExpr and st[1][0].kind == nnkIdent and st[1][0].strVal == "beat":
+        beatExpr = st[1][1]
+        posExpr = worldPointExprFromNode(st[2])
+      else:
+        tickExpr = st[1]
+        posExpr = worldPointExprFromNode(st[2])
+      var extraArgs: seq[NimNode]
       for i in 3 ..< st.len:
         let arg = st[i]
         if arg.kind == nnkExprEqExpr and arg[0].kind == nnkIdent:
           let k = arg[0].strVal
           case k
-          of "dustRadius", "radius": call.add newTree(nnkExprEqExpr, ident"dustRadius", newCall(bindSym"float32", arg[1]))
-          of "dustDensity", "density": call.add newTree(nnkExprEqExpr, ident"dustDensity", newCall(bindSym"float32", arg[1]))
-          of "dustDuration", "duration": call.add newTree(nnkExprEqExpr, ident"dustDuration", newCall(bindSym"float32", arg[1]))
-          of "foleyTag", "tag": call.add newTree(nnkExprEqExpr, ident"foleyTag", arg[1])
-          of "impulse": call.add newTree(nnkExprEqExpr, ident"impulse", newCall(bindSym"float32", arg[1]))
+          of "after": afterExpr = newCall(bindSym"float", arg[1])
+          of "dustRadius", "radius": extraArgs.add newTree(nnkExprEqExpr, ident"dustRadius", newCall(bindSym"float32", arg[1]))
+          of "dustDensity", "density": extraArgs.add newTree(nnkExprEqExpr, ident"dustDensity", newCall(bindSym"float32", arg[1]))
+          of "dustDuration", "duration": extraArgs.add newTree(nnkExprEqExpr, ident"dustDuration", newCall(bindSym"float32", arg[1]))
+          of "foleyTag", "tag": extraArgs.add newTree(nnkExprEqExpr, ident"foleyTag", arg[1])
+          of "impulse": extraArgs.add newTree(nnkExprEqExpr, ident"impulse", newCall(bindSym"float32", arg[1]))
           else: error("Unknown `burst` option `" & k & "`", arg)
         else:
           error("`burst` options after pos must be named `key = value`", arg)
+      if beatExpr != nil:
+        tickExpr = newCall(bindSym"beatTick", scSym, beatExpr, newTree(nnkExprEqExpr, ident"after", afterExpr))
+      var call = newCall(bindSym"addVfxBurst", stageExpr.copyNimTree, tickExpr, posExpr)
+      for a in extraArgs: call.add a
       call.copyLineInfo(st)
       result.add newTree(nnkDiscardStmt, call)
     of "overrideFinish":
       if st.len != 3:
         error("`overrideFinish` expects `<prefix>, <finishExpr>`", st)
       var call = newCall(bindSym"overrideFinish", stageExpr.copyNimTree, st[1], st[2])
+      call.copyLineInfo(st)
+      result.add newTree(nnkDiscardStmt, call)
+    of "airflow":
+      if st.len != 2:
+        error("`airflow` expects an `AirflowField` or `AirflowSource` expression", st)
+      var call = newCall(bindSym"setAirflow", scSym, st[1])
+      call.copyLineInfo(st)
+      result.add newTree(nnkDiscardStmt, call)
+    of "sparkBurst":
+      if st.len < 2:
+        error("`sparkBurst` expects `<at> [, normal = ..., slip = ..., tSec = ..., energy = ..., speed = ..., floorY = ..., seed = ..., amount = ..., gain = ...]`", st)
+      var call = newCall(bindSym"addSparkBurst", scSym, vec3ExprFromNode(st[1]))
+      for i in 2 ..< st.len:
+        let arg = st[i]
+        if arg.kind == nnkExprEqExpr and arg[0].kind == nnkIdent:
+          let k = arg[0].strVal
+          case k
+          of "normal": call.add newTree(nnkExprEqExpr, ident"normal", vec3ExprFromNode(arg[1]))
+          of "slip": call.add newTree(nnkExprEqExpr, ident"slip", vec3ExprFromNode(arg[1]))
+          of "tSec", "t": call.add newTree(nnkExprEqExpr, ident"tSec", newCall(bindSym"float32", arg[1]))
+          of "energy": call.add newTree(nnkExprEqExpr, ident"energy", newCall(bindSym"float32", arg[1]))
+          of "speed": call.add newTree(nnkExprEqExpr, ident"speed", newCall(bindSym"float32", arg[1]))
+          of "floorY", "floor": call.add newTree(nnkExprEqExpr, ident"floorY", newCall(bindSym"float32", arg[1]))
+          of "seed": call.add newTree(nnkExprEqExpr, ident"seed", newCall(bindSym"uint32", arg[1]))
+          of "amount": call.add newTree(nnkExprEqExpr, ident"amount", newCall(bindSym"float32", arg[1]))
+          of "gain": call.add newTree(nnkExprEqExpr, ident"gain", newCall(bindSym"float32", arg[1]))
+          else: error("Unknown `sparkBurst` option `" & k & "`", arg)
+        else:
+          error("`sparkBurst` options after `at` must be named `key = value`", arg)
+      call.copyLineInfo(st)
+      result.add newTree(nnkDiscardStmt, call)
+    of "sparkStream":
+      if st.len < 4:
+        error("`sparkStream` expects `<pathAt>, <t0>, <t1> [, ratePerSec = ..., floorY = ..., seed = ..., gain = ..., spread = ...]`", st)
+      var call = newCall(bindSym"addSparkStream", scSym, st[1],
+                         newCall(bindSym"float32", st[2]), newCall(bindSym"float32", st[3]))
+      for i in 4 ..< st.len:
+        let arg = st[i]
+        if arg.kind == nnkExprEqExpr and arg[0].kind == nnkIdent:
+          let k = arg[0].strVal
+          case k
+          of "ratePerSec", "rate": call.add newTree(nnkExprEqExpr, ident"ratePerSec", newCall(bindSym"float32", arg[1]))
+          of "floorY", "floor": call.add newTree(nnkExprEqExpr, ident"floorY", newCall(bindSym"float32", arg[1]))
+          of "seed": call.add newTree(nnkExprEqExpr, ident"seed", newCall(bindSym"uint32", arg[1]))
+          of "gain": call.add newTree(nnkExprEqExpr, ident"gain", newCall(bindSym"float32", arg[1]))
+          of "spread": call.add newTree(nnkExprEqExpr, ident"spread", newCall(bindSym"float32", arg[1]))
+          else: error("Unknown `sparkStream` option `" & k & "`", arg)
+        else:
+          error("`sparkStream` options after `t1` must be named `key = value`", arg)
       call.copyLineInfo(st)
       result.add newTree(nnkDiscardStmt, call)
     else:
@@ -2518,11 +3184,14 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
 
     of "walk":
       if st.len < 3:
-        error("`walk` expects `<actorName>, to = (x,y,z) [, fromSec = ..., toSec = ...]`", st)
+        error("`walk` expects `<actorName>, to = (x,y,z) [, fromSec = ..., toSec = ... | fromBeat = ..., toBeat = ...]`", st)
       let actorNode = st[1]
       var toNode: NimNode = nil
       var fromNode: NimNode = newLit(0.0'f32)
       var toSecNode: NimNode = newLit(1.5'f32)
+      var hasFromSec, hasToSec = false
+      var fromBeatNode, toBeatNode: NimNode = nil
+      var afterNode: NimNode = newLit(0.0)
       var idx = 2
       if idx < st.len and st[idx].kind != nnkExprEqExpr:
         toNode = vec3ExprFromNode(st[idx])
@@ -2533,23 +3202,44 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
           let k = arg[0].strVal
           case k
           of "to", "dest": toNode = vec3ExprFromNode(arg[1])
-          of "fromSec", "start": fromNode = newCall(bindSym"float32", arg[1])
-          of "toSec", "finish", "endSec": toSecNode = newCall(bindSym"float32", arg[1])
+          of "fromSec", "start":
+            hasFromSec = true
+            fromNode = newCall(bindSym"float32", arg[1])
+          of "toSec", "finish", "endSec":
+            hasToSec = true
+            toSecNode = newCall(bindSym"float32", arg[1])
+          of "fromBeat", "beat": fromBeatNode = arg[1]
+          of "toBeat": toBeatNode = arg[1]
+          of "after": afterNode = newCall(bindSym"float", arg[1])
           else: error("Unknown `walk` option `" & k & "`", arg)
         else:
           error("`walk` options must be named `key = value`", arg)
       if toNode == nil:
         error("`walk` requires `to = (x, y, z)` destination", st)
+      if fromBeatNode != nil and hasFromSec:
+        error("`walk` cannot specify both `fromBeat` and `fromSec`", st)
+      if toBeatNode != nil and hasToSec:
+        error("`walk` cannot specify both `toBeat` and `toSec`", st)
+      if fromBeatNode != nil:
+        fromNode = newCall(bindSym"beatStartSec", scSym, fromBeatNode,
+                           newTree(nnkExprEqExpr, ident"after", afterNode))
+        if toBeatNode == nil and not hasToSec:
+          toSecNode = newCall(bindSym"beatStopSec", scSym, fromBeatNode)
+      if toBeatNode != nil:
+        toSecNode = newCall(bindSym"beatStartSec", scSym, toBeatNode)
       var call = newCall(bindSym"addWalk", scSym, actorNode, toNode, fromNode, toSecNode)
       call.copyLineInfo(st)
       result.add newTree(nnkDiscardStmt, call)
 
     of "grab":
       if st.len < 3:
-        error("`grab` expects `<actorName>, prop = <propName> [, atSec = ..., hand = \"right\"]`", st)
+        error("`grab` expects `<actorName>, prop = <propName> [, atSec = ... | beat = <beatName>, after = 0.0, hand = \"right\"]`", st)
       let actorNode = st[1]
       var propNode: NimNode = nil
       var atSecNode: NimNode = newLit(0.0'f32)
+      var hasAtSec = false
+      var beatNode: NimNode = nil
+      var afterNode: NimNode = newLit(0.0)
       var handNode: NimNode = newLit("right")
       var idx = 2
       if idx < st.len and st[idx].kind != nnkExprEqExpr:
@@ -2561,13 +3251,22 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
           let k = arg[0].strVal
           case k
           of "prop", "propName": propNode = arg[1]
-          of "atSec", "at": atSecNode = newCall(bindSym"float32", arg[1])
+          of "atSec", "at":
+            hasAtSec = true
+            atSecNode = newCall(bindSym"float32", arg[1])
+          of "beat", "atBeat": beatNode = arg[1]
+          of "after": afterNode = newCall(bindSym"float", arg[1])
           of "hand": handNode = arg[1]
           else: error("Unknown `grab` option `" & k & "`", arg)
         else:
           error("`grab` options must be named `key = value`", arg)
       if propNode == nil:
         error("`grab` requires `prop = <propName>`", st)
+      if beatNode != nil and hasAtSec:
+        error("`grab` cannot specify both `beat` and `atSec`", st)
+      if beatNode != nil:
+        atSecNode = newCall(bindSym"beatStartSec", scSym, beatNode,
+                            newTree(nnkExprEqExpr, ident"after", afterNode))
       var call = newCall(bindSym"addGrab", scSym, actorNode, propNode, atSecNode,
                          newTree(nnkExprEqExpr, ident"hand", handNode))
       call.copyLineInfo(st)
@@ -2575,10 +3274,13 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
 
     of "lookAt":
       if st.len < 3:
-        error("`lookAt` expects `<actorName>, <targetName | (x,y,z)> [, atSec = 0.0]`", st)
+        error("`lookAt` expects `<actorName>, <targetName | (x,y,z)> [, atSec = 0.0 | beat = <beatName>, after = 0.0]`", st)
       let actorNode = st[1]
       var targetNode: NimNode = nil
       var atSecNode: NimNode = newLit(0.0'f32)
+      var hasAtSec = false
+      var beatNode: NimNode = nil
+      var afterNode: NimNode = newLit(0.0)
       var idx = 2
       if idx < st.len and st[idx].kind != nnkExprEqExpr:
         targetNode = st[idx]
@@ -2589,12 +3291,21 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
           let k = arg[0].strVal
           case k
           of "target", "to": targetNode = arg[1]
-          of "atSec", "at": atSecNode = newCall(bindSym"float32", arg[1])
+          of "atSec", "at":
+            hasAtSec = true
+            atSecNode = newCall(bindSym"float32", arg[1])
+          of "beat", "atBeat": beatNode = arg[1]
+          of "after": afterNode = newCall(bindSym"float", arg[1])
           else: error("Unknown `lookAt` option `" & k & "`", arg)
         else:
           error("`lookAt` options must be named `key = value`", arg)
       if targetNode == nil:
         error("`lookAt` requires a target name or `(x, y, z)` point", st)
+      if beatNode != nil and hasAtSec:
+        error("`lookAt` cannot specify both `beat` and `atSec`", st)
+      if beatNode != nil:
+        atSecNode = newCall(bindSym"beatStartSec", scSym, beatNode,
+                            newTree(nnkExprEqExpr, ident"after", afterNode))
       let resolvedTarget =
         if targetNode.kind == nnkTupleConstr and targetNode.len == 3:
           vec3ExprFromNode(targetNode)
@@ -2607,23 +3318,36 @@ proc expandCastBlock(body, scSym: NimNode): NimNode {.compileTime.} =
 
     of "say", "dialogue":
       if st.len < 3:
-        error("`say` expects `<actorName>, <line> [, atSec = 0.0, duration = 1.5]`", st)
+        error("`say` expects `<actorName>, <line> [, atSec = 0.0 | beat = <beatName>, after = 0.0, duration = 1.5]`", st)
       let actorNode = st[1]
       let lineNode = st[2]
       var atSecNode: NimNode = newLit(0.0'f32)
-      var durNode: NimNode = newLit(1.5'f32)
+      var hasAtSec = false
+      var beatNode: NimNode = nil
+      var afterNode: NimNode = newLit(0.0)
+      var durNode: NimNode = nil
       for i in 3 ..< st.len:
         let arg = st[i]
         if arg.kind == nnkExprEqExpr and arg[0].kind == nnkIdent:
           let k = arg[0].strVal
           case k
-          of "atSec", "at": atSecNode = newCall(bindSym"float32", arg[1])
+          of "atSec", "at":
+            hasAtSec = true
+            atSecNode = newCall(bindSym"float32", arg[1])
+          of "beat", "atBeat": beatNode = arg[1]
+          of "after": afterNode = newCall(bindSym"float", arg[1])
           of "duration", "durationSec": durNode = newCall(bindSym"float32", arg[1])
           else: error("Unknown `say` option `" & k & "`", arg)
         else:
           error("`say` options must be named `key = value`", arg)
-      var call = newCall(bindSym"addDialogue", scSym, actorNode, lineNode, atSecNode,
-                         newTree(nnkExprEqExpr, ident"durationSec", durNode))
+      if beatNode != nil and hasAtSec:
+        error("`say` cannot specify both `beat` and `atSec`", st)
+      if beatNode != nil:
+        atSecNode = newCall(bindSym"beatStartSec", scSym, beatNode,
+                            newTree(nnkExprEqExpr, ident"after", afterNode))
+      var call = newCall(bindSym"addDialogue", scSym, actorNode, lineNode, atSecNode)
+      if durNode != nil:
+        call.add newTree(nnkExprEqExpr, ident"durationSec", durNode)
       call.copyLineInfo(st)
       result.add newTree(nnkDiscardStmt, call)
 
@@ -2635,15 +3359,18 @@ proc expandCamerasBlock(body, scSym: NimNode): NimNode {.compileTime.} =
   for st in body:
     if st.kind == nnkCommentStmt: continue
     if st.kind notin {nnkCall, nnkCommand} or st[0].kind != nnkIdent:
-      error("Inside `cameras:`, expected `cut <name>, at = <tick>, eye = ..., aim = ...`", st)
+      error("Inside `cameras:`, expected `cut <name>, ...` or `beat <beatName>, ...`", st)
     let verb = st[0].strVal
-    if verb notin ["cut", "shot"]:
-      error("Unknown `cameras:` directive `" & verb & "` (expected `cut`)", st)
+    if verb notin ["cut", "shot", "beat"]:
+      error("Unknown `cameras:` directive `" & verb & "` (expected `cut` or `beat`)", st)
     if st.len < 4:
-      error("`cut` expects `<name>, at = <tick>, eye = ..., aim = ... [, mm = ..., fstop = ..., focus = ..., gateMm = ...]`", st)
+      error("`" & verb & "` expects `<name>, eye = ..., aim = ... [, at = <tick> | beat = <beatName>, after = 0.0, mm = ..., fstop = ..., focus = ..., gateMm = ...]`", st)
 
-    let nameNode = st[1]
+    var nameNode = st[1]
     var atNode: NimNode = quote do: Tick(0)
+    var hasAt = false
+    var beatNode: NimNode = if verb == "beat": st[1] else: nil
+    var afterNode: NimNode = newLit(0.0)
     var eyeNode: NimNode = nil
     var aimNode: NimNode = nil
     var mmNode: NimNode = newLit(35.0'f32)
@@ -2654,11 +3381,21 @@ proc expandCamerasBlock(body, scSym: NimNode): NimNode {.compileTime.} =
     for i in 2 ..< st.len:
       let arg = st[i]
       if arg.kind != nnkExprEqExpr or arg[0].kind != nnkIdent:
-        error("`cut` options after name must be named `key = value`", arg)
+        error("`" & verb & "` options after name must be named `key = value`", arg)
       let k = arg[0].strVal
       let v = arg[1]
       case k
-      of "at", "startTick": atNode = v
+      of "at", "startTick":
+        hasAt = true
+        atNode = v
+      of "beat":
+        if verb == "beat":
+          error("`beat <beatName>` already names the beat; do not pass `beat = ...` again", arg)
+        beatNode = v
+      of "name":
+        nameNode = v
+      of "after":
+        afterNode = newCall(bindSym"float", v)
       of "eye": eyeNode = pointTrackExprFromNode(v)
       of "aim": aimNode = pointTrackExprFromNode(v)
       of "mm": mmNode = newCall(bindSym"float32", v)
@@ -2666,31 +3403,45 @@ proc expandCamerasBlock(body, scSym: NimNode): NimNode {.compileTime.} =
       of "focus", "focusDist": focusNode = newCall(bindSym"float32", v)
       of "gateMm", "gate": gateNode = newCall(bindSym"float32", v)
       else:
-        error("Unknown `cut` option `" & k & "`", arg)
+        error("Unknown `" & verb & "` option `" & k & "`", arg)
 
+    if hasAt and beatNode != nil:
+      error("Camera `" & verb & "` cannot specify both `at = ...` and `beat = ...`", st)
     if eyeNode == nil:
-      error("`cut` requires `eye = ...`", st)
+      error("`" & verb & "` requires `eye = ...`", st)
     if aimNode == nil:
-      error("`cut` requires `aim = ...`", st)
+      error("`" & verb & "` requires `aim = ...`", st)
 
-    let shotStmt = quote do:
-      discard addShot(
-        `scSym`.stage, `nameNode`, `atNode`,
-        `eyeNode`, `aimNode`,
-        mm = `mmNode`, stop = `stopNode`,
-        focusDist = `focusNode`, gateMm = `gateNode`
-      )
+    let shotStmt =
+      if beatNode != nil:
+        quote do:
+          discard addBeatCut(
+            `scSym`, `nameNode`, `beatNode`,
+            `eyeNode`, `aimNode`,
+            after = `afterNode`,
+            mm = `mmNode`, stop = `stopNode`,
+            focusDist = `focusNode`, gateMm = `gateNode`
+          )
+      else:
+        quote do:
+          discard addShot(
+            `scSym`.stage, `nameNode`, `atNode`,
+            `eyeNode`, `aimNode`,
+            mm = `mmNode`, stop = `stopNode`,
+            focusDist = `focusNode`, gateMm = `gateNode`
+          )
     shotStmt.copyLineInfo(st)
     result.add shotStmt
 
 macro composeScene*(name: string, body: untyped): ComposedScene =
   ## Progressive-disclosure film-director scene composition macro.
   ## Every section is optional and composable in any order:
+  ## - `story <Story expr> [, relight = true, fromLeft = false, change = 0.8]`
   ## - `look <SceneLook or EnvClimate expr> [, sky = <envFn>]`
   ## - `set:` (`room`, `yard`, `floor`, `anchor`)
   ## - `hero:` (`transformer`, `rigid`, `vessel`, `fracture`)
   ## - `fx:` (`entropy`, `opticalPrint`, `opticalLens`, `volume`, `caustic`, `burst`)
-  ## - `cameras:` (`cut <name>, at = <tick>, eye = (x,y,z)|Point|Track, aim = ..., mm = ..., fstop = ..., focus = ...`)
+  ## - `cameras:` (`cut <name>, at = <tick> | beat = <beatName>, eye = ..., aim = ...` or `beat <beatName>, eye = ..., aim = ...`)
   ## - `overrideFinish <prefix>, <finish>`
   ## - `anchor <name>, <mount> [, keepOut = ...]`
   ## - `channel <name>, <track>`
@@ -2700,18 +3451,42 @@ macro composeScene*(name: string, body: untyped): ComposedScene =
     error("composeScene body cannot be empty", body)
 
   let scSym = genSym(nskLet, "composedSceneVal")
+  var initStmts = newStmtList()
+  var storyStmts = newStmtList()
   var stmts = newStmtList()
-  stmts.add quote do:
+  var hasStoryDirective = false
+  initStmts.add quote do:
     let `scSym` = initComposedScene(`name`)
 
   for st in body:
     if st.kind == nnkCommentStmt: continue
     if st.kind notin {nnkCall, nnkCommand}:
-      error("Expected composeScene directive (`look`, `set:`, `hero:`, `actors:`/`` `cast`: ``, `fx:`, `cameras:`, `overrideFinish`, `anchor`, `channel`, `layer:`, `raw:`)", st)
+      error("Expected composeScene directive (`story`, `look`, `set:`, `hero:`, `actors:`/`` `cast`: ``, `fx:`, `cameras:`, `overrideFinish`, `anchor`, `channel`, `layer:`, `raw:`)", st)
     let verb = directiveVerb(st[0])
     if verb.len == 0:
-      error("Expected composeScene directive (`look`, `set:`, `hero:`, `actors:`/`` `cast`: ``, `fx:`, `cameras:`, `overrideFinish`, `anchor`, `channel`, `layer:`, `raw:`)", st)
+      error("Expected composeScene directive (`story`, `look`, `set:`, `hero:`, `actors:`/`` `cast`: ``, `fx:`, `cameras:`, `overrideFinish`, `anchor`, `channel`, `layer:`, `raw:`)", st)
     case verb
+    of "story":
+      if hasStoryDirective:
+        error("Duplicate `story` directive in composeScene", st)
+      hasStoryDirective = true
+      if st.len < 2:
+        error("`story` expects `<Story expr> [, relight = true, fromLeft = false, change = 0.8]`", st)
+      var call = newCall(bindSym"applyStory", scSym, st[1])
+      for i in 2 ..< st.len:
+        let arg = st[i]
+        if arg.kind == nnkExprEqExpr and arg[0].kind == nnkIdent:
+          let k = arg[0].strVal
+          case k
+          of "relight": call.add newTree(nnkExprEqExpr, ident"relight", arg[1])
+          of "fromLeft": call.add newTree(nnkExprEqExpr, ident"fromLeft", arg[1])
+          of "change", "lightChange": call.add newTree(nnkExprEqExpr, ident"lightChange", newCall(bindSym"float", arg[1]))
+          else: error("Unknown `story` option `" & k & "` (expected `relight`, `fromLeft`, `change`)", arg)
+        else:
+          error("`story` options after plan must be named `key = value`", arg)
+      call.copyLineInfo(st)
+      storyStmts.add newTree(nnkDiscardStmt, call)
+
     of "look":
       if st.len notin 2..4:
         error("`look` expects `<SceneLook or EnvClimate expr> [, sky = <envFn>] [, faceLight = 0..1]`", st)
@@ -2826,9 +3601,13 @@ macro composeScene*(name: string, body: untyped): ComposedScene =
       stmts.add rawStmt
 
     else:
-      error("Unknown composeScene directive `" & verb & "`", st)
+      error("Unknown composeScene directive `" & verb & "` (expected `story`, `look`, `set:`, `hero:`, `actors:`/`` `cast`: ``, `fx:`, `cameras:`, `overrideFinish`, `anchor`, `channel`, `layer:`, `raw:`)", st)
 
+  var allStmts = newStmtList()
+  for s in initStmts: allStmts.add s
+  for s in storyStmts: allStmts.add s
+  for s in stmts: allStmts.add s
   result = quote do:
     block:
-      `stmts`
+      `allStmts`
       `scSym`

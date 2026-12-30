@@ -8,7 +8,8 @@ when defined(sculptGpuDeform):
 import ../../cg/modeling_spectral_optics_nim/src/spectral_optics_lib as spectralOptics
 from ./dynamics import Simulation, ParticleFrame, SimulationReport, sample, report
 from ../output/api import savePng, savePngRgba
-export forms, spectralOptics, savePng, savePngRgba
+export forms, savePng, savePngRgba
+export spectralOptics except Vec3f
 
 type
   Pigment* = proc(u, v: float32, tick: Tick, dye, emission: var Vec3) {.nimcall, gcsafe, raises: [].}
@@ -35,6 +36,7 @@ type
     pixelSpan*:float32  ## Width in metres at camera depth, perpendicular to optical axis.
     deferGrain*:bool    ## Store the skin mask for a later, per-ray evaluation.
     backFace*:bool      ## True on the reverse side of a two-sided sheet.
+    skipRelief*:bool    ## True on rough indirect bounces where micro-normal relief is imperceptible.
     params*: array[4, float32] ## Copied from Finish.params during shader evaluation.
     tick*: Tick
   SurfaceResponse* = object
@@ -65,6 +67,8 @@ type
     host*: Shader
     independentOfUV*: bool  ## Compiler-proven for procedural surfaces in object or world space.
     readsVarying*: bool     ## Compiler-proven when the dual surface reads varyingX/varyingY/varyingZ.
+    writesOpacity*: bool    ## Compiler-proven when the dual surface assigns `opacity`.
+    writesTissue*: bool     ## Compiler-proven when the dual surface assigns `sss` or scattering radii.
     glsl*: proc():string {.nimcall,gcsafe,raises:[],noSideEffect.}
   Finish* = object
     shader*: Shader
@@ -74,6 +78,9 @@ type
     neckDye*:Vec3  ## Zero for an independent face or body material.
     dermis*: Shader  ## Optional fitted skin response after the identity material.
     transmission*: float32
+    unseen*: bool  ## A light the camera looks straight through. See `unseenLight`.
+    lightsFrom*, lightsTo*: int32  ## The pieces an unseen light is for. See `lightOnly`.
+    spill*: float32  ## What everything else gets of it, 0 to 1.
     sunScatter*: float32
     pigment*: Pigment
     base*, grazing*, glow*: Vec3
@@ -189,6 +196,44 @@ func coated*(base: Finish, opacity = 1'f32, shader: Shader = nil): Finish =
   result.program = SurfaceProgram()
   result.hitProgram = SurfaceProgram()
 
+func unseenLight*(base: Finish): Finish =
+  ## An area light that lights the set and shows in reflections, while the
+  ## camera and shadows pass straight through it. Use it where something else
+  ## draws the source, such as a flame.
+  if base.glow == default(Vec3) or base.shader != nil or base.pigment != nil or
+     base.dermis != nil or base.program.glsl != nil or base.refract > 0 or base.transmission > 0:
+    raise newException(ValueError, "An unseen light needs a plain glowing finish")
+  result = base
+  result.unseen = true
+
+func piecesOf*(scene: Sculpture; prefix: string): Slice[int32] =
+  ## The pieces whose names start with `prefix`, for `lightOnly`. They have to lie
+  ## together in the scene, as everything put on one mount does.
+  result = 0'i32 .. -1'i32
+  for i, p in scene.pieces:
+    if string(p.id).len < prefix.len or string(p.id)[0..<prefix.len] != prefix: continue
+    if result.b < result.a: result = int32(i)..int32(i)
+    elif result.b == int32(i) - 1: result.b = int32(i)
+    else: raise newException(ValueError, "Pieces of " & prefix & " are apart, with " & string(scene.pieces[i - 1].id) & " between them")
+  if result.b < result.a: raise newException(ValueError, "No piece starts with " & prefix)
+
+func lightOnly*(light: Finish; pieces: Slice[int32]; spill = 0'f32): Finish =
+  ## Light linking, as effects studios call it: an unseen light that shines on some
+  ## pieces and gives everything else only `spill` of itself. A light made for a
+  ## character then leaves the ground and the set as they were. Add no pieces before
+  ## those named here afterwards, because they are known by their place in the scene.
+  if not light.unseen: raise newException(ValueError, "Only an unseen light can be linked. Make it with unseenLight first")
+  if pieces.a < 0 or pieces.b < pieces.a or not (spill in 0'f32..1'f32):
+    raise newException(ValueError, "A linked light needs a run of pieces and a spill of 0 to 1")
+  result = light
+  result.lightsFrom = pieces.a
+  result.lightsTo = pieces.b + 1
+  result.spill = spill
+
+func reaches*(light: Finish; piece: int): float32 {.inline.} =
+  ## The part of a light that a piece gets, 1 for a light that was not linked.
+  if light.lightsTo <= light.lightsFrom or (piece >= light.lightsFrom and piece < light.lightsTo): 1'f32 else: light.spill
+
 func phase*(tick: Tick, period: Tick): float32 =
   let p = int64(period)
   if p <= 0: raise newException(ValueError, "Period must be positive")
@@ -227,7 +272,7 @@ proc put*(scene: var Sculpture, parent: Mount, name: string, mesh: Mesh,
   let node = child(parent, name, pose)
   if node.path in scene.names: raise newException(ValueError, "Duplicate part " & node.path)
   if inverse(node.pose).issues.len > 0: raise newException(ValueError, "Singular transform " & node.path)
-  if cast[pointer](mesh) notin scene.checked:
+  if not mesh.kept and cast[pointer](mesh) notin scene.checked:
     mesh.validate()
     scene.checked.incl cast[pointer](mesh)
   scene.names.incl node.path

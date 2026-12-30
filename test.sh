@@ -17,11 +17,11 @@ BUILD_ROOT="${ANIM_BUILD_ROOT:-/tmp/nim_anim_build}"
 
 # Integrated ticket suites (updated incrementally by Ticket I as each gate lands)
 INTEGRATED_CORE_SUITES=(clock output math inspection kernel reader author planner sampler reference indicator emitter layout)
-INTEGRATED_FULL_SUITES=(device indicator)
+INTEGRATED_FULL_SUITES=(indicator)
 
 # Integrated G5 suites (all 7 verified modules)
-INTEGRATED_G5_CORE_SUITES=(media cache eval dsl mesh fields gpu_preview)
-INTEGRATED_G5_FULL_SUITES=(fields gpu_preview)
+INTEGRATED_G5_CORE_SUITES=(media cache eval dsl mesh fields)
+INTEGRATED_G5_FULL_SUITES=(fields)
 
 usage() {
   cat >&2 <<'EOF'
@@ -186,21 +186,16 @@ verify_cli_smoke() {
     echo "FAIL: expected exit 4 for unsupported render backend gl, got $ren_gl_rc" >&2; exit 1
   fi
 
-  if [[ "$PROFILE" == "core" ]]; then
-    set +e
-    "$bin" kernel sphere --dump --backend gl --out "$smoke_dir/kernel gl" >/dev/null 2>&1
-    local kgl_rc=$?
-    set -e
-    if [[ "$kgl_rc" -ne 4 ]]; then
-      echo "FAIL: expected exit 4 for kernel gl in core build, got $kgl_rc" >&2; exit 1
-    fi
-  else
-    # Full profile: run kernel sphere --backend gl on BOTH SW and HW GL + validate JSON schemas
-    EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}" LIBGL_ALWAYS_SOFTWARE=1 \
-      "$bin" kernel sphere --dump --backend gl --out "$smoke_dir/kernel gl sw" >/dev/null 2>"$smoke_dir/kgl_sw.err"
-    EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}" LIBGL_ALWAYS_SOFTWARE=0 \
-      "$bin" kernel sphere --dump --backend gl --prefer-hw --out "$smoke_dir/kernel gl hw" >/dev/null 2>"$smoke_dir/kgl_hw.err"
+  # The OpenGL renderer was removed: kernel --backend gl must exit 4 in both profiles.
+  set +e
+  "$bin" kernel sphere --dump --backend gl --out "$smoke_dir/kernel gl" >/dev/null 2>&1
+  local kgl_rc=$?
+  set -e
+  if [[ "$kgl_rc" -ne 4 ]]; then
+    echo "FAIL: expected exit 4 for removed kernel backend gl, got $kgl_rc" >&2; exit 1
+  fi
 
+  if [[ "$PROFILE" == "full" ]]; then
     local py_bin="${PYTHON:-python3}"
     if [[ -z "${PYTHON:-}" ]] && ! "$py_bin" -c 'import jsonschema' 2>/dev/null; then
       py_bin=/usr/bin/python3
@@ -286,32 +281,23 @@ PY
       echo "FAIL: G5 anim mesh failed: $g5_mesh_out" >&2; exit 1
     }
 
-    # G5-GPU: anim preview (CAP001/exit 4 in --core; SW+HW GL in --full)
-    if [[ "$PROFILE" == "core" ]]; then
-      set +e
-      "$bin" preview contracts/transfer.json --frames 0:2 --out "$smoke_dir/g5 prev cap" >/dev/null 2>&1
-      local g5_prev_rc=$?
-      set -e
-      if [[ "$g5_prev_rc" -ne 4 ]]; then
-        echo "FAIL: expected exit 4 for anim preview in --core, got $g5_prev_rc" >&2; exit 1
-      fi
-    else
-      local g5_prev_sw
-      g5_prev_sw="$(EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}" LIBGL_ALWAYS_SOFTWARE=1 \
-        "$bin" preview contracts/transfer.json --frames 0:4 --size 320x180 --backend software-gl --style reference --indicator --format png --compact --contact-sheet --out "$smoke_dir/g5 prev sw" 2>"$smoke_dir/g5_prev_sw.err")"
-      [[ "$g5_prev_sw" == *'"status":"ok"'* \
-         && -f "$smoke_dir/g5 prev sw/frames/000000.png" \
-         && -f "$smoke_dir/g5 prev sw/review/contact_sheet.png" ]] || {
-        echo "FAIL: G5 anim preview SW failed: $g5_prev_sw" >&2; exit 1
-      }
-      local g5_prev_hw
-      g5_prev_hw="$(EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}" LIBGL_ALWAYS_SOFTWARE=0 \
-        "$bin" preview contracts/transfer.json --frames 0:4 --size 320x180 --backend hardware-gl --style studio-pbr --indicator --format png --out "$smoke_dir/g5 prev hw" 2>"$smoke_dir/g5_prev_hw.err")"
-      [[ "$g5_prev_hw" == *'"status":"ok"'* && -f "$smoke_dir/g5 prev hw/frames/000000.png" ]] || {
-        echo "FAIL: G5 anim preview HW failed: $g5_prev_hw" >&2; exit 1
-      }
-      EGL_PLATFORM="${EGL_PLATFORM:-surfaceless}" LIBGL_ALWAYS_SOFTWARE=0 \
-        "$bin" fields pulsing_disk_gpu --backend hardware-gl --dump --out "$smoke_dir/g5 fields hw" >/dev/null 2>"$smoke_dir/g5_fld_hw.err"
+    # anim preview was removed with the OpenGL renderer: exit 4 in both profiles.
+    set +e
+    "$bin" preview contracts/transfer.json --frames 0:2 --out "$smoke_dir/g5 prev cap" >/dev/null 2>"$smoke_dir/g5_prev.err"
+    local g5_prev_rc=$?
+    set -e
+    if [[ "$g5_prev_rc" -ne 4 ]]; then
+      echo "FAIL: expected exit 4 for removed anim preview, got $g5_prev_rc" >&2; exit 1
+    fi
+    grep -q "removed with the OpenGL renderer" "$smoke_dir/g5_prev.err" || {
+      echo "FAIL: removed anim preview did not explain the removal" >&2; exit 1
+    }
+    set +e
+    "$bin" fields pulsing_disk_gpu --backend hardware-gl --dump --out "$smoke_dir/g5 fields hw" >/dev/null 2>&1
+    local g5_fld_hw_rc=$?
+    set -e
+    if [[ "$g5_fld_hw_rc" -ne 4 ]]; then
+      echo "FAIL: expected exit 4 for removed fields backend hardware-gl, got $g5_fld_hw_rc" >&2; exit 1
     fi
     echo "PASS G5 CLI smoke (all 7 G5 modules, $mode/$PROFILE)"
   fi
@@ -338,10 +324,9 @@ for mode in "${MODES[@]}"; do
 
   if [[ "$PROFILE" == "full" ]]; then
     for owner in "${INTEGRATED_FULL_SUITES[@]}"; do
-      run_gl_dual_test "suite_${owner}" "tests/${owner}/run.nim" "$mode"
+      run_nim_test "suite_${owner}" "tests/${owner}/run.nim" "$mode"
     done
-    run_gl_dual_test "g3_test" "tests/integration/g3_test.nim" "$mode"
-    run_gl_dual_test "g4_test" "tests/integration/g4_test.nim" "$mode"
+    run_nim_test "g4_test" "tests/integration/g4_test.nim" "$mode"
   fi
 
   if [[ "$WITH_G5" -eq 1 ]]; then
@@ -350,16 +335,16 @@ for mode in "${MODES[@]}"; do
       run_nim_test "g5_test" "tests/integration/g5_test.nim" "$mode"
     fi
     for owner in "${INTEGRATED_G5_CORE_SUITES[@]}"; do
-      if [[ "$PROFILE" == "full" && ( "$owner" == "fields" || "$owner" == "gpu_preview" ) ]]; then
+      if [[ "$PROFILE" == "full" && "$owner" == "fields" ]]; then
         continue
       fi
       run_nim_test "g5_${owner}" "tests/${owner}/run.nim" "$mode"
     done
     if [[ "$PROFILE" == "full" ]]; then
       for owner in "${INTEGRATED_G5_FULL_SUITES[@]}"; do
-        run_gl_dual_test "g5_${owner}" "tests/${owner}/run.nim" "$mode"
+        run_nim_test "g5_${owner}" "tests/${owner}/run.nim" "$mode"
       done
-      run_gl_dual_test "g5_test" "tests/integration/g5_test.nim" "$mode"
+      run_nim_test "g5_test" "tests/integration/g5_test.nim" "$mode"
     fi
   fi
 done

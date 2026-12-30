@@ -22,9 +22,6 @@ import std/[math, monotimes, times]
 import ../../contracts/v1
 import ../math/api as mathApi
 import ../kernel/api as kernelApi
-when defined(animWithGl):
-  import ../emitter/api as emitterApi
-  import ../device/api as deviceApi
 
 const
   TicksPerSecond* = 48_000.0'f64
@@ -520,17 +517,16 @@ proc compositeDetailed*(frame: Snapshot, base: Image, plan: Plan,
   ## Returns metrics including bounded dispatch counts, backend identity, and elapsed ms.
   let targetEnt = if opts.targetEntity.len > 0: opts.targetEntity else: DefaultTargetEntity
 
-  # Enforce explicit capability failure before any early exit: never silently fall back to CPU!
-  when not defined(animWithGl):
-    if opts.useGl:
-      return Report[tuple[image: Image, metrics: IndicatorMetrics]](
-        issues: @[makeIndicatorIssue(
-          "CAP001", "render", "indicator",
-          "GL indicator compositing requested (useGl=true), but this build excludes OpenGL (-d:animWithGl not enabled); no silent CPU fallback.",
-          "Rebuild with -d:animWithGl (e.g. ./build.sh --full) or pass useGl=false to use the CPU baseline.",
-          frame.tick
-        )]
-      )
+  # The OpenGL indicator path was removed. Never silently fall back to CPU.
+  if opts.useGl:
+    return Report[tuple[image: Image, metrics: IndicatorMetrics]](
+      issues: @[makeIndicatorIssue(
+        "CAP001", "render", "indicator",
+        "GL indicator compositing requested (useGl=true), but the OpenGL renderer was removed; no silent CPU fallback.",
+        "Pass useGl=false to use the CPU indicator.",
+        frame.tick
+      )]
+    )
 
   let tStart = getMonoTime()
   let state = computeIndicatorState(plan, frame.tick, targetEnt)
@@ -574,34 +570,6 @@ proc compositeDetailed*(frame: Snapshot, base: Image, plan: Plan,
       return Report[tuple[image: Image, metrics: IndicatorMetrics]](issues: cpuRep.issues)
     jets = cpuRep.value
     metrics.backendUsed = "cpu"
-  else:
-    when defined(animWithGl):
-      let lowerRep = emitterApi.lower(diskKernel)
-      if lowerRep.issues.len > 0:
-        return Report[tuple[image: Image, metrics: IndicatorMetrics]](issues: lowerRep.issues)
-      var ledger: deviceApi.ResourceCounters
-      let dispRep = deviceApi.dispatchWithConfig(
-        lowerRep.value,
-        g.inputs,
-        deviceApi.DispatchConfig(preferHardware: opts.preferHardware),
-        ledger
-      )
-      metrics.liveGlResources = ledger.liveTotal()
-      doAssert metrics.liveGlResources == 0'i32, "GL resource leak in indicator composite"
-      if dispRep.issues.len > 0:
-        return Report[tuple[image: Image, metrics: IndicatorMetrics]](issues: dispRep.issues)
-      jets = dispRep.value.jets
-      let dev = dispRep.value.device
-      metrics.backendUsed =
-        case dev.mode
-        of deviceApi.dmHardware: "gl-hardware"
-        of deviceApi.dmSoftware: "gl-software"
-        else: "gl-" & $dev.mode
-      metrics.deviceVendor = dev.vendor
-      metrics.deviceRenderer = dev.renderer
-      metrics.deviceDriver = dev.driver
-      metrics.deviceGlVersion = dev.glVersion
-
   let diskColor = if state.locked: LockedDiskColor else: OpenDiskColor
   for k, c in g.candidates:
     let val = jets[k].value
@@ -637,122 +605,13 @@ proc compareCpuVsGlMask*(frame: Snapshot, base: Image, plan: Plan,
   ## latency including transfers, reporting ambiguous edge samples (`|val| <= edgeTol`)
   ## separately, and rejecting mismatches outside that band with `NUM001` naming
   ## the first failing pixel and head-local coordinates (SPEC §9.2).
-  when not defined(animWithGl):
-    discard preferHardware
-    discard edgeTol
-    return Report[MaskComparison](
-      issues: @[makeIndicatorIssue(
-        "CAP001", "render", "indicator",
-        "CPU vs GL mask comparison requires GL support (-d:animWithGl).",
-        "Rebuild with -d:animWithGl to run GPU mask comparison.",
-        frame.tick
-      )]
-    )
-  else:
-    let state = computeIndicatorState(plan, frame.tick, DefaultTargetEntity)
-    let gatheredRep = gatherCandidates(frame, base, state, DefaultTargetEntity)
-    if gatheredRep.issues.len > 0:
-      return Report[MaskComparison](issues: gatheredRep.issues)
-
-    let g = gatheredRep.value
-    var cmp = MaskComparison(
-      state: state,
-      candidateCount: int32(g.candidates.len),
-      firstFailX: -1'i32,
-      firstFailY: -1'i32
-    )
-    if g.candidates.len == 0:
-      return Report[MaskComparison](value: cmp, issues: @[])
-
-    let diskKernel = kernelApi.disk()
-
-    # CPU reference evaluation
-    let tCpu0 = getMonoTime()
-    let cpuRep = kernelApi.evaluateBatch(diskKernel, g.inputs)
-    cmp.cpuMs = float64(inNanoseconds(getMonoTime() - tCpu0)) / 1_000_000.0'f64
-    if cpuRep.issues.len > 0:
-      return Report[MaskComparison](issues: cpuRep.issues)
-
-    let lowerRep = emitterApi.lower(diskKernel)
-    if lowerRep.issues.len > 0:
-      return Report[MaskComparison](issues: lowerRep.issues)
-    let shader = lowerRep.value
-    let cfg = deviceApi.DispatchConfig(preferHardware: preferHardware)
-
-    # Cold GL dispatch (includes shader compile + buffer transfers + readback)
-    var ledger: deviceApi.ResourceCounters
-    let tCold0 = getMonoTime()
-    let coldRep = deviceApi.dispatchWithConfig(shader, g.inputs, cfg, ledger)
-    cmp.glColdMs = float64(inNanoseconds(getMonoTime() - tCold0)) / 1_000_000.0'f64
-    cmp.liveGlResources = ledger.liveTotal()
-    doAssert cmp.liveGlResources == 0'i32, "GL resource leak after cold indicator dispatch"
-    if coldRep.issues.len > 0:
-      return Report[MaskComparison](issues: coldRep.issues)
-
-    # Warm GL dispatch (second back-to-back invocation including transfers)
-    let tWarm0 = getMonoTime()
-    let warmRep = deviceApi.dispatchWithConfig(shader, g.inputs, cfg, ledger)
-    cmp.glWarmMs = float64(inNanoseconds(getMonoTime() - tWarm0)) / 1_000_000.0'f64
-    cmp.liveGlResources = ledger.liveTotal()
-    doAssert cmp.liveGlResources == 0'i32, "GL resource leak after warm indicator dispatch"
-    if warmRep.issues.len > 0:
-      return Report[MaskComparison](issues: warmRep.issues)
-
-    let dev = warmRep.value.device
-    cmp.deviceMode = $dev.mode
-    cmp.deviceVendor = dev.vendor
-    cmp.deviceRenderer = dev.renderer
-    cmp.deviceDriver = dev.driver
-    cmp.deviceGlVersion = dev.glVersion
-
-    let cpuJets = cpuRep.value
-    let glJets = warmRep.value.jets
-    var issues: seq[Issue] = @[]
-
-    for k, c in g.candidates:
-      let cv = cpuJets[k].value
-      let gv = glJets[k].value
-      let cInside = cv <= 0.0'f32
-      let gInside = gv <= 0.0'f32
-      if cInside: inc cmp.diskPixelsCpu
-      if gInside: inc cmp.diskPixelsGl
-
-      let delta = abs(float64(cv) - float64(gv))
-      if delta > cmp.maxAbsDelta:
-        cmp.maxAbsDelta = delta
-
-      let minAbs = min(abs(cv), abs(gv))
-      let numTol = 2e-5'f64 + 3e-6'f64 * abs(float64(cv))
-      if minAbs <= edgeTol:
-        inc cmp.ambiguousEdgeSamples
-        if delta > numTol:
-          inc cmp.mismatches
-          if cmp.firstFailX < 0'i32:
-            cmp.firstFailX = c.px
-            cmp.firstFailY = c.py
-            cmp.firstFailLocal = [float32(c.lx), float32(c.ly)]
-            cmp.firstFailCpuVal = cv
-            cmp.firstFailGlVal = gv
-      else:
-        if cInside != gInside or delta > numTol:
-          inc cmp.mismatches
-          if cmp.firstFailX < 0'i32:
-            cmp.firstFailX = c.px
-            cmp.firstFailY = c.py
-            cmp.firstFailLocal = [float32(c.lx), float32(c.ly)]
-            cmp.firstFailCpuVal = cv
-            cmp.firstFailGlVal = gv
-
-    if cmp.mismatches > 0'i32:
-      issues.add(makeIndicatorIssue(
-        "NUM001", "render", "indicator",
-        "CPU vs GL indicator mask mismatch (" & $cmp.mismatches & " pixels outside edgeTol=" &
-          $edgeTol & "): first failing pixel=(" & $cmp.firstFailX & "," & $cmp.firstFailY &
-          ") local=(" & $cmp.firstFailLocal[0] & "," & $cmp.firstFailLocal[1] &
-          ") cpu=" & $cmp.firstFailCpuVal & " gl=" & $cmp.firstFailGlVal &
-          " (device=" & cmp.deviceMode & " / " & cmp.deviceRenderer & ").",
-        "Inspect normalized local coordinates and disk kernel lowering.",
-        frame.tick
-      ))
-
-    Report[MaskComparison](value: cmp, issues: issues)
+  discard preferHardware
+  discard edgeTol
+  return Report[MaskComparison](
+    issues: @[makeIndicatorIssue(
+      "CAP001", "render", "indicator",
+      "CPU vs GL mask comparison is unavailable because the OpenGL renderer was removed.",
+      "Use the CPU indicator (useGl=false).",
+      frame.tick
+    )]
+  )

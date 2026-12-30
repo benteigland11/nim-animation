@@ -395,8 +395,6 @@ proc neighbours*(art: var Sculpture; site: Mount; clear: float32; sunDir = vec3(
       let p = top * (1 - t) + tie * t
       localPoint(p[0], p[1] - 0.18'f32 * length(tie - top) * t * (1 - t), p[2]), 0.011'f32, 24, 5), cable)
 
-func fract01(x: float32): float32 {.inline, raises: [].} = x - floor(x)
-
 # Both glazes expect a cup with its foot at local y = 0 and its rim near 0.076 m,
 # like the stoneware in `interior`.
 
@@ -409,31 +407,39 @@ material pub agedGlaze:
     metal = 0.0
     coat = 0.82
     coatRoughness = 0.05
-  field:
-    let p = local
-    let warp = fbm3(p * 46'f32, 3, seed = 13'u32)
-    let throwing = sin(p[1] * 1150'f32 + warp * 5.5'f32 + arctan2(p[0], p[2]) * 1.0'f32) * (0.55'f32 + 0.45'f32 * valueNoise3(p * 60'f32, seed = 15'u32))
-    let pool = fbm3(p * 30'f32, 3, seed = 59'u32) * 0.5'f32 + 0.5'f32
-  surface:
-    let speck = voronoi3(p * 300'f32, 0.95'f32, seed = 107'u32)
-    let size = 0.10'f32 + 0.34'f32 * fract01(speck.cellId * 37.3'f32)
-    let iron = smoothstep(0.83'f32, 0.90'f32, speck.cellId) * (1'f32 - smoothstep(size * 0.45'f32, size, speck.dist))
-    let craze = voronoi3(p * 250'f32 + vec3(warp, warp, warp) * 0.8'f32, 0.9'f32, seed = 113'u32)
-    let crack = (1'f32 - smoothstep(0.008'f32, 0.028'f32, craze.edgeDist)) * smoothstep(0.35'f32, 0.75'f32, fbm3(p * 55'f32, 2, seed = 117'u32) * 0.5'f32 + 0.5'f32)
-    let foot = 1'f32 - smoothstep(0.003'f32, 0.010'f32, p[1] + 0.0022'f32 * warp)
-    let rim = smoothstep(0.0705'f32, 0.0760'f32, p[1] + 0.0016'f32 * warp)
-    let hands = fbm3(p * 85'f32, 3, seed = 131'u32) * 0.5'f32 + 0.5'f32
-    var c = lerp(vec3(0.62, 0.555, 0.455), vec3(0.80, 0.755, 0.665), pool)
-    c = lerp(c, vec3(0.50, 0.375, 0.245), max(rim * 0.55'f32, 0.13'f32 * smoothstep(0.55'f32, 0.85'f32, hands)))
-    c = lerp(c, vec3(0.38, 0.265, 0.17), foot * 0.85'f32)
-    c = lerp(c, vec3(0.34, 0.25, 0.17), crack * 0.36'f32)
-    c = lerp(c, vec3(0.085, 0.052, 0.030), iron * 0.85'f32)
-    albedo = c
-    roughness = lerp(0.24'f32 + 0.12'f32 * hands, 0.86'f32, foot)
-    coat = lerp(0.84'f32, 0.03'f32, foot)
-    coatRoughness = 0.030'f32 + 0.19'f32 * smoothstep(0.42'f32, 0.80'f32, hands)
-  relief(eps = 0.00035'f32):
-    0.00008'f32 * throwing + 0.00028'f32 * (pool - 0.5'f32)
+  paired:
+    let warp = fbm2(x * 46 + 13.7, y * 46 - 9.2, z * 46 + 5.3)
+    let throwing = sin(y * 1150 + warp * 5.5 + atan2(x, z)) * (0.55 + 0.45 * noise(x * 60 + 7.1, y * 60 + 3.4, z * 60 - 5.9))
+    let pool = fbm2(x * 30 - 11.3, y * 30 + 17.5, z * 30 + 8.9) * 0.5 + 0.5
+    relief = 0.00008 * throwing + 0.00028 * (pool - 0.5)
+    let speckDist = voronoi2((x + z * 0.65) * 300 + 19.3, (y + z * 0.76) * 300 - 14.1, 7.0)
+    let speckId = voronoi2Cell((x + z * 0.65) * 300 + 19.3, (y + z * 0.76) * 300 - 14.1, 7.0)
+    let speckSize = 0.10 + 0.34 * fract(speckId * 37.3)
+    let iron = smoothstep(0.83, 0.90, speckId) * (1.0 - smoothstep(speckSize * 0.45, speckSize, speckDist))
+    let crazeEdge = plates((x + z * 0.65) * 250 + warp * 0.8, (y + z * 0.76) * 250 + warp * 0.8, 11.0)
+    let crack = (1.0 - smoothstep(0.008, 0.032, crazeEdge)) * smoothstep(0.35, 0.75, fbm2(x * 55 + 23.1, y * 55 - 7.3, z * 55 + 15.9) * 0.5 + 0.5)
+    let foot = 1.0 - smoothstep(0.003, 0.010, y + 0.0022 * warp)
+    let rim = smoothstep(0.0705, 0.0760, y + 0.0016 * warp)
+    let hands = fbm2(x * 85 - 29.4, y * 85 + 11.8, z * 85 - 19.2) * 0.5 + 0.5
+    let stainT = max(rim * 0.55, 0.13 * smoothstep(0.55, 0.85, hands))
+    red = mix(0.62, 0.80, pool)
+    green = mix(0.555, 0.755, pool)
+    blue = mix(0.455, 0.665, pool)
+    red = mix(red, 0.50, stainT)
+    green = mix(green, 0.375, stainT)
+    blue = mix(blue, 0.245, stainT)
+    red = mix(red, 0.38, foot * 0.85)
+    green = mix(green, 0.265, foot * 0.85)
+    blue = mix(blue, 0.17, foot * 0.85)
+    red = mix(red, 0.34, crack * 0.36)
+    green = mix(green, 0.25, crack * 0.36)
+    blue = mix(blue, 0.17, crack * 0.36)
+    red = mix(red, 0.085, iron * 0.85)
+    green = mix(green, 0.052, iron * 0.85)
+    blue = mix(blue, 0.030, iron * 0.85)
+    roughness = clamp(mix(0.24 + 0.12 * hands, 0.86, foot), 0.02, 1.0)
+    coat = clamp(mix(0.84, 0.03, foot), 0.0, 1.0)
+    coatRoughness = clamp(0.030 + 0.19 * smoothstep(0.42, 0.80, hands), 0.02, 1.0)
 
 material pub inkGlaze:
   # Deep blue that breaks brown where the glaze runs thin.
@@ -444,21 +450,25 @@ material pub inkGlaze:
     metal = 0.0
     coat = 0.88
     coatRoughness = 0.05
-  field:
-    let p = local
-    let warp = fbm3(p * 44'f32, 3, seed = 171'u32)
-    let throwing = sin(p[1] * 1080'f32 + warp * 5'f32 + arctan2(p[0], p[2]))
-    let run = fbm3(vec3(p[0] * 52'f32, p[1] * 15'f32, p[2] * 52'f32), 4, seed = 173'u32) * 0.5'f32 + 0.5'f32
-  surface:
-    let hands = fbm3(p * 80'f32, 3, seed = 175'u32) * 0.5'f32 + 0.5'f32
-    let fleck = voronoi3(p * 410'f32, 0.95'f32, seed = 177'u32)
-    let bright = smoothstep(0.80'f32, 0.90'f32, fleck.cellId) * (1'f32 - smoothstep(0.10'f32, 0.38'f32, fleck.dist))
-    let thin = max(smoothstep(0.0695'f32, 0.0755'f32, p[1] + 0.0035'f32 * warp), 1'f32 - smoothstep(0.004'f32, 0.013'f32, p[1] + 0.004'f32 * warp))
-    var c = lerp(vec3(0.016, 0.028, 0.068), vec3(0.060, 0.098, 0.185), run * 0.8'f32 + 0.12'f32 * throwing)
-    c = lerp(c, vec3(0.20, 0.27, 0.36), bright * 0.45'f32)
-    c = lerp(c, vec3(0.20, 0.115, 0.06), thin * 0.80'f32)
-    albedo = c
-    roughness = 0.18'f32 + 0.14'f32 * hands + 0.2'f32 * thin
-    coatRoughness = 0.03'f32 + 0.17'f32 * smoothstep(0.45'f32, 0.80'f32, hands)
-  relief(eps = 0.00035'f32):
-    0.00011'f32 * throwing + 0.00022'f32 * (run - 0.5'f32)
+  paired:
+    let warp = fbm2(x * 44 + 31.2, y * 44 - 16.4, z * 44 + 9.8)
+    let throwing = sin(y * 1080 + warp * 5.0 + atan2(x, z))
+    let run = fbm2(x * 52 - 14.7, y * 15 + 22.3, z * 52 - 8.1) * 0.5 + 0.5
+    relief = 0.00011 * throwing + 0.00022 * (run - 0.5)
+    let hands = fbm2(x * 80 + 18.6, y * 80 - 27.3, z * 80 + 12.5) * 0.5 + 0.5
+    let fleckDist = voronoi2((x + z * 0.65) * 410 - 9.1, (y + z * 0.76) * 410 + 13.7, 13.0)
+    let fleckId = voronoi2Cell((x + z * 0.65) * 410 - 9.1, (y + z * 0.76) * 410 + 13.7, 13.0)
+    let bright = smoothstep(0.80, 0.90, fleckId) * (1.0 - smoothstep(0.10, 0.38, fleckDist))
+    let thin = max(smoothstep(0.0695, 0.0755, y + 0.0035 * warp), 1.0 - smoothstep(0.004, 0.013, y + 0.004 * warp))
+    let baseT = run * 0.8 + 0.12 * throwing
+    red = mix(0.016, 0.060, baseT)
+    green = mix(0.028, 0.098, baseT)
+    blue = mix(0.068, 0.185, baseT)
+    red = mix(red, 0.20, bright * 0.45)
+    green = mix(green, 0.27, bright * 0.45)
+    blue = mix(blue, 0.36, bright * 0.45)
+    red = mix(red, 0.20, thin * 0.80)
+    green = mix(green, 0.115, thin * 0.80)
+    blue = mix(blue, 0.06, thin * 0.80)
+    roughness = clamp(0.18 + 0.14 * hands + 0.2 * thin, 0.02, 1.0)
+    coatRoughness = clamp(0.03 + 0.17 * smoothstep(0.45, 0.80, hands), 0.02, 1.0)

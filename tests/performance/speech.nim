@@ -76,7 +76,8 @@ for who in Role:
     maxBlink=max(maxBlink,pose.face[closeL])
     maxBreath=max(maxBreath,pose.breath)
     maxRound=max(maxRound,pose.face[roundLips])
-    maxSpread=max(maxSpread,pose.face[corners])
+    # Articulation splits lateral extension between retraction and smile.
+    maxSpread=max(maxSpread,pose.face[corners]+pose.face[retract])
     reference.add pose
   var order=toSeq(0..<reference.len)
   rng.shuffle(order)

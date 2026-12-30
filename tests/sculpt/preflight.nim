@@ -13,7 +13,12 @@
 ##    camera-below-floor (`CAMERA_BELOW_FLOOR`).
 import std/[json, math, os, osproc, strutils, unittest]
 import ../../src/media/png as pngDec
-import sculpt/[compose, preflight]
+import sculpt/[compose, preflight, surface]
+
+dualSurface preflightBokehSurface:
+  emitRed = 18.0
+  emitGreen = 12.0
+  emitBlue = 5.0
 
 architecturalRoom preflightSalon:
   size = (6.4, 7.2, 4.2)
@@ -454,3 +459,304 @@ suite "Wave 4A Scene Preflight Auditor":
     check pngPayloads[1] != pngPayloads[2]
     check pngPayloads[2] != pngPayloads[3]
     check pngPayloads[0] != pngPayloads[3]
+
+  test "12. Flush vertical resting contact emits RESTING_CONTACT (pfInfo) with 0 interference warnings":
+    # Table top at y = 0.78 (center y = 0.39, height = 0.78 -> minY=0.0, maxY=0.78)
+    let tableMesh = beveledBoxMesh(makeBox([0'f32, 0.39'f32, 0'f32], [1.20'f32, 0.78'f32, 0.80'f32], "table"), 0.004'f32)
+    # Crate height = 0.30 (half = 0.15)
+    let crateMesh = beveledBoxMesh(makeBox([0'f32, 0.15'f32, 0'f32], [0.30'f32, 0.30'f32, 0.30'f32], "crate"), 0.004'f32)
+
+    # 12a. Exact flush contact (crate minY = 0.780 == table maxY = 0.780)
+    var exFlush = composeShot(Tick(0), worldPoint(0.0, 1.3, 3.0), worldPoint(0.0, 0.75, 0.0), fov = degrees(35))
+    applyPhysicalAtmosphere(exFlush.light)
+    exFlush.art.put(root().child("work_table", identity[Local, Local]()), "top", tableMesh, paintSlateBlue())
+    exFlush.art.put(root().child("cargo_box", moveBy(0.0, 0.780'f32, 0.0)), "body", crateMesh, paintMarkIVRed())
+
+    let frFlush = auditExposure(exFlush, frame = 0)
+    check not hasCode(frFlush.issues, "ASSEMBLY_INTERFERENCE")
+    check not hasCode(frFlush.issues, "DRESSED_MESH_CROSSING")
+    check hasCode(frFlush.issues, "RESTING_CONTACT")
+    check findByCode(frFlush.issues, "RESTING_CONTACT").severity == pfInfo
+
+    # 12b. Shallow 2.5 mm vertical settling contact (crate minY = 0.7775, within 4 mm tolerance)
+    var exSettled = composeShot(Tick(0), worldPoint(0.0, 1.3, 3.0), worldPoint(0.0, 0.75, 0.0), fov = degrees(35))
+    applyPhysicalAtmosphere(exSettled.light)
+    exSettled.art.put(root().child("work_table", identity[Local, Local]()), "top", tableMesh, paintSlateBlue())
+    exSettled.art.put(root().child("cargo_box", moveBy(0.0, 0.7775'f32, 0.0)), "body", crateMesh, paintMarkIVRed())
+
+    let frSettled = auditExposure(exSettled, frame = 0)
+    check not hasCode(frSettled.issues, "ASSEMBLY_INTERFERENCE")
+    check not hasCode(frSettled.issues, "DRESSED_MESH_CROSSING")
+    check hasCode(frSettled.issues, "RESTING_CONTACT")
+    check findByCode(frSettled.issues, "RESTING_CONTACT").severity == pfInfo
+
+    # 12c. Deep 25 mm sink into table STILL triggers ASSEMBLY_INTERFERENCE
+    var exDeep = composeShot(Tick(0), worldPoint(0.0, 1.3, 3.0), worldPoint(0.0, 0.75, 0.0), fov = degrees(35))
+    applyPhysicalAtmosphere(exDeep.light)
+    exDeep.art.put(root().child("work_table", identity[Local, Local]()), "top", tableMesh, paintSlateBlue())
+    exDeep.art.put(root().child("cargo_box", moveBy(0.0, 0.755'f32, 0.0)), "body", crateMesh, paintMarkIVRed())
+
+    let frDeep = auditExposure(exDeep, frame = 0)
+    check hasCode(frDeep.issues, "ASSEMBLY_INTERFERENCE")
+
+  test "13. Vehicle & instrument practical lights emit 0 LIGHT_CARD_IN_FRAME warnings":
+    let lampMesh = beveledBoxMesh(makeBox([0'f32, 0.50'f32, 0'f32], [0.22'f32, 0.22'f32, 0.22'f32], "lamp"), 0.004'f32)
+    var glowFin = enamel(vec3(0.4, 0.4, 0.4), metal = 0.0, roughness = 0.4)
+    glowFin.glow = vec3(8.0, 2.0, 1.0)
+
+    var ex = composeShot(Tick(0), worldPoint(0.0, 0.8, 3.5), worldPoint(0.0, 0.5, 0.0), fov = degrees(35))
+    applyPhysicalAtmosphere(ex.light)
+    let practicalNames = [
+      "headlight", "tail_lamp", "filament", "headlamp", "taillight",
+      "strobe", "beacon", "nav_light", "dial", "gauge", "indicator",
+      "panel_led", "bulb", "spark"
+    ]
+    for i, pname in practicalNames:
+      let xOff = (float32(i) - 6.5'f32) * 0.28'f32
+      ex.art.put(root().child("gt_car", moveBy(xOff, 0.0, 0.0)), pname, lampMesh, glowFin)
+
+    let fr = auditExposure(ex, frame = 0)
+    check not hasCode(fr.issues, "LIGHT_CARD_IN_FRAME")
+    check fr.framing.lightCardIntrusions.len == 0
+
+  test "14. auditScene forwards bondedPairs, minGapM, and auto-whitelists rest-bonded neighbors via baselineFrame":
+    let boxMesh = beveledBoxMesh(makeBox([0'f32, 0.30'f32, 0'f32], [0.40'f32, 0.40'f32, 0.40'f32], "panel"), 0.004'f32)
+    var sc = composeScene("baseline_bonded_scene"):
+      look lookIndustrialYard()
+      set:
+        yard size = 14.0
+      layer:
+        # fender_l and door_l overlap at rest on frame 0 and stay bonded throughout
+        ex.art.put(root().child("fender_l", identity[Local, Local]()), "shell", boxMesh, paintMarkIVRed())
+        ex.art.put(root().child("door_l", moveBy(0.15'f32, 0.0, 0.0)), "shell", boxMesh, paintSlateBlue())
+        # hood starts clear at x = 1.2 on frame 0, then slides into door_l by frame 12 (x = 0.25)
+        let tSec = ctx.seconds
+        let hoodX = 1.20'f32 - clamp(tSec / 0.5'f32, 0.0'f32, 1.0'f32) * 0.95'f32
+        ex.art.put(root().child("hood", moveBy(hoodX, 0.0, 0.0)), "shell", boxMesh, paintMarkIVRed())
+      cameras:
+        cut "main", at = secs(0.0), eye = (0.4, 1.1, 3.8), aim = (0.4, 0.35, 0.0), mm = 35, fstop = 4.0
+
+    # Without baselineFrame or bondedPairs, frame 0 flags fender_l <-> door_l
+    let repRaw = auditScene(sc, sampleFrames = [0], fps = 24, checkLook = false)
+    check hasCode(repRaw.issues, "ASSEMBLY_INTERFERENCE") or hasCode(repRaw.issues, "DRESSED_MESH_CROSSING")
+
+    # Explicit bondedPairs forwarded through auditScene silences fender_l <-> door_l on frame 0
+    let repExplicit = auditScene(sc, sampleFrames = [0], fps = 24, checkLook = false,
+                                 bondedPairs = [("fender_l", "door_l")])
+    check not hasCode(repExplicit.issues, "ASSEMBLY_INTERFERENCE")
+    check not hasCode(repExplicit.issues, "DRESSED_MESH_CROSSING")
+
+    # baselineFrame = 0 auto-whitelists fender_l <-> door_l on frame 0 and 12,
+    # while still catching the NEW hood <-> door_l collision on frame 12!
+    let repBase0 = auditScene(sc, sampleFrames = [0], fps = 24, checkLook = false, baselineFrame = 0)
+    check not hasCode(repBase0.issues, "ASSEMBLY_INTERFERENCE")
+    check not hasCode(repBase0.issues, "DRESSED_MESH_CROSSING")
+
+    let repBase012 = auditScene(sc, sampleFrames = [0, 12], fps = 24, checkLook = false, baselineFrame = 0)
+    var sawHoodHit = false
+    var sawFenderDoorHit = false
+    for iss in repBase012.issues:
+      if iss.code in ["ASSEMBLY_INTERFERENCE", "DRESSED_MESH_CROSSING"]:
+        if "hood" in iss.piece:
+          sawHoodHit = true
+        if "fender_l" in iss.piece and "door_l" in iss.piece:
+          sawFenderDoorHit = true
+    check not sawFenderDoorHit
+    check sawHoodHit
+
+  test "15. auditSequenceContinuity passes smooth motion and catches teleport, rotation snap, skating, focus pump (respecting cuts)":
+    let boxMesh = beveledBoxMesh(makeBox([0'f32, 0.20'f32, 0'f32], [0.25'f32, 0.40'f32, 0.25'f32], "part"), 0.004'f32)
+    let bootMesh = beveledBoxMesh(makeBox([0'f32, 0.10'f32, 0'f32], [0.12'f32, 0.20'f32, 0.26'f32], "boot"), 0.004'f32)
+    let tireMesh = beveledBoxMesh(makeBox([0'f32, 0.30'f32, 0'f32], [0.22'f32, 0.60'f32, 0.60'f32], "tire"), 0.004'f32)
+
+    proc makeFrame(f: int, boxX: float32, boxYawDeg: float32, bootX: float32,
+                   chassisX: float32, tireX: float32, tirePitchDeg: float32,
+                   sparkX: float32, focusM: float32): tuple[frame: int, ex: Exposure] =
+      var ex = composeShot(Tick(f * 2000), worldPoint(0.0, 1.2, 4.0), worldPoint(0.0, 0.4, 0.0), fov = degrees(35))
+      ex.light.focus = focusM
+      ex.art.put(root().child("hero", moveBy(boxX, 0.0, 0.0) * yawDeg(boxYawDeg)), "crate", boxMesh, paintMarkIVRed())
+      ex.art.put(root().child("actor", moveBy(bootX, 0.0, 0.0)), "boot_l", bootMesh, paintSlateBlue())
+      ex.art.put(root().child("car", moveBy(chassisX, 0.0, 0.0)), "chassis", boxMesh, paintSlateBlue())
+      ex.art.put(root().child("car", moveBy(tireX, 0.0, 0.0) * pitchDeg(tirePitchDeg)), "tire_fl", tireMesh, paintSlateBlue())
+      ex.art.put(root().child("fx", moveBy(sparkX, 0.5, 0.0)), "spark_01", bootMesh, paintMarkIVRed())
+      (frame: f, ex: ex)
+
+    # 15a. Smooth continuous motion (including fast vehicle chassis, rolling tire, and fast spark) -> 0 issues
+    var smoothSeq: seq[tuple[frame: int, ex: Exposure]]
+    for f in 0 .. 4:
+      let t = float32(f) / 24.0'f32
+      let tireDisp = t * 4.0'f32
+      let rollDeg = radToDeg(tireDisp / 0.30'f32)
+      smoothSeq.add makeFrame(
+        f = f,
+        boxX = t * 2.0'f32,
+        boxYawDeg = float32(f) * 8.0'f32,
+        bootX = 0.0'f32,              # planted boot -> 0 skating
+        chassisX = t * 10.0'f32,      # vehicle chassis -> exempt from skating
+        tireX = tireDisp,             # rolling tire matching spin -> exempt from skating
+        tirePitchDeg = rollDeg,
+        sparkX = float32(f) * 5.0'f32,# dynamic spark -> exempt from teleport
+        focusM = 4.0'f32 + t * 0.2'f32,
+      )
+    let smoothIssues = auditSequenceContinuity(smoothSeq, fps = 24)
+    check smoothIssues.len == 0
+
+    # 15b. Deliberate violations between frame 1 and frame 2:
+    # - hero/crate teleports +4.0 m in 1/24 s (96 m/s > 35 m/s) AND snaps +110 deg (> 45 deg)
+    # - actor/boot_l slides +0.15 m horizontally while grounded at minY = 0 (3.6 m/s > 0.8 m/s)
+    # - car/tire_fl slides +0.15 m horizontally WITHOUT spinning (rotDeg = 0)
+    # - camera focus jumps from 4.0 m (0.25 D) to 1.0 m (1.00 D) -> delta = 0.75 D > 0.35 D
+    let badSeq = @[
+      makeFrame(0, boxX = 0.0, boxYawDeg = 0.0,   bootX = 0.0,  chassisX = 0.0, tireX = 0.0,  tirePitchDeg = 0.0, sparkX = 0.0, focusM = 4.0),
+      makeFrame(1, boxX = 0.1, boxYawDeg = 5.0,   bootX = 0.0,  chassisX = 0.2, tireX = 0.0,  tirePitchDeg = 0.0, sparkX = 3.0, focusM = 4.0),
+      makeFrame(2, boxX = 4.1, boxYawDeg = 115.0, bootX = 0.15, chassisX = 0.4, tireX = 0.15, tirePitchDeg = 0.0, sparkX = 9.0, focusM = 1.0),
+    ]
+    let badIssues = auditSequenceContinuity(badSeq, fps = 24)
+    check hasCode(badIssues, "PIECE_TELEPORT")
+    check findByCode(badIssues, "PIECE_TELEPORT").severity == pfError
+    check hasCode(badIssues, "ROTATION_SNAP")
+    check findByCode(badIssues, "ROTATION_SNAP").severity == pfWarn
+    check hasCode(badIssues, "CONTACT_SKATING")
+    check findByCode(badIssues, "CONTACT_SKATING").severity == pfWarn
+    check hasCode(badIssues, "FOCUS_PUMP")
+    check findByCode(badIssues, "FOCUS_PUMP").severity == pfWarn
+
+    # 15c. Declaring frame 2 as a cutFrame cleanly ignores ALL jumps across 1 -> 2!
+    let cutIssues = auditSequenceContinuity(badSeq, fps = 24, cutFrames = [2])
+    check cutIssues.len == 0
+
+  test "16. auditCameraShutterJump & auditScene multi-cut integration":
+    let boxMesh = beveledBoxMesh(makeBox([0'f32, 0.30'f32, 0'f32], [0.40'f32, 0.40'f32, 0.40'f32], "hero"), 0.004'f32)
+
+    # 16a. Smooth fast tracking camera (20 m/s constant velocity) -> 0 shutter jump issues
+    let smoothShot: Composition = proc(t: Tick): Exposure =
+      let s = float32(int64(t)) / 48000.0'f32
+      result = composeShot(t, worldPoint(s * 20.0'f32, 1.2, 3.0), worldPoint(s * 20.0'f32, 0.3, 0.0), fov = degrees(35))
+      result.art.put(root().child("hero", moveBy(s * 20.0'f32, 0.0, 0.0)), "box", boxMesh, paintMarkIVRed())
+    check auditCameraShutterJump(smoothShot, frames = [0, 12, 24], fps = 24).len == 0
+
+    # 16b. Deliberate intra-shutter camera position jump at frame 12 (tick 24000)
+    let jumpyShot: Composition = proc(t: Tick): Exposure =
+      let eyeX = if int64(t) >= 24000'i64: 1.5'f32 else: 0.0'f32
+      result = composeShot(t, worldPoint(eyeX, 1.2, 3.0), worldPoint(0.0, 0.3, 0.0), fov = degrees(35))
+      result.art.put(root().child("hero", identity[Local, Local]()), "box", boxMesh, paintMarkIVRed())
+    let jumpIssues = auditCameraShutterJump(jumpyShot, frames = [11, 12, 13], fps = 24)
+    check jumpIssues.len == 1
+    check jumpIssues[0].code == "CAMERA_SHUTTER_JUMP"
+    check jumpIssues[0].severity == pfError
+    check jumpIssues[0].frame == 12
+
+    # 16c. auditScene automatically extracts cutFrames from compileEdit so multi-cut scenes
+    # do NOT trigger false continuity alarms on cut boundaries
+    var scCut = composeScene("multi_cut_continuity"):
+      look lookIndustrialYard()
+      set:
+        yard size = 16.0
+      layer:
+        # Teleport happens strictly across the edit cut at t = 1.0 s (frame 24)
+        let xPos = if ctx.seconds >= 1.0'f32: 5.0'f32 else: 0.0'f32
+        ex.art.put(root().child("hero", moveBy(xPos, 0.0, 0.0)), "box", boxMesh, paintMarkIVRed())
+      cameras:
+        cut "wide_a", at = secs(0.0), eye = (0.0, 1.2, 3.4), aim = (0.0, 0.3, 0.0), mm = 35, fstop = 4.0
+        cut "wide_b", at = secs(1.0), eye = (5.0, 1.2, 3.4), aim = (5.0, 0.3, 0.0), mm = 35, fstop = 4.0
+    let repCut = auditScene(scCut, sampleFrames = [23, 24, 25], fps = 24, checkLook = false)
+    check repCut.ok
+    check not hasCode(repCut.issues, "PIECE_TELEPORT")
+    check not hasCode(repCut.issues, "CAMERA_SHUTTER_JUMP")
+
+  test "17. departments/lookdev/metrics.py sequence supports --cut-frames cleanly":
+    let metricsPy = "departments/lookdev/metrics.py"
+    check fileExists(metricsPy)
+    let (helpOut, helpCode) = execCmdEx("python3 " & quoteShell(metricsPy) & " sequence --help")
+    check helpCode == 0
+    check "--cut-frames" in helpOut
+
+    # Create a 6-frame synthetic sequence with a hard shot cut at frame 3 (dark 0..2 -> bright 3..5)
+    let seqDir = "/tmp/preflight_metrics_cut_test"
+    if dirExists(seqDir):
+      removeDir(seqDir)
+    createDir(seqDir)
+    let pyGen = """
+from PIL import Image
+from pathlib import Path
+out = Path('/tmp/preflight_metrics_cut_test')
+for i in range(6):
+    c = (30, 30, 30) if i < 3 else (220, 220, 220)
+    Image.new('RGB', (16, 16), c).save(out / f'frame_{i:04d}.png')
+"""
+    let (_, genCode) = execCmdEx("python3 -c " & quoteShell(pyGen))
+    check genCode == 0
+
+    var frameArgs: seq[string]
+    for i in 0 .. 5:
+      frameArgs.add quoteShell(seqDir / ("frame_" & align($i, 4, '0') & ".png"))
+    let baseCmd = "python3 " & quoteShell(metricsPy) & " sequence " & frameArgs.join(" ")
+
+    # Without --cut-frames, the hard cut causes huge pair RMSE and temporal boil
+    let (rawOut, rawCode) = execCmdEx(baseCmd)
+    check rawCode == 0
+    let jRaw = parseJson(rawOut)
+    check jRaw["pair_rmse_8bit_max"].getFloat > 100.0
+    check jRaw["temporal_boil_8bit_max"].getFloat > 50.0
+
+    # With --cut-frames 3, pairs/triplets crossing frame 3 are excluded -> 0.0 boil & 0.0 RMSE
+    let (cutOut, cutCode) = execCmdEx(baseCmd & " --cut-frames 3")
+    check cutCode == 0
+    let jCut = parseJson(cutOut)
+    check jCut["pair_rmse_8bit_max"].getFloat == 0.0
+    check jCut["temporal_boil_8bit_max"].getFloat == 0.0
+    check jCut["skipped_cut_pairs"].getInt == 1
+    check jCut["skipped_cut_triplets"].getInt == 2
+
+  test "18. NEE_EMITTER_STARVATION warns when bright static bokeh bulbs starve a hero candle flame and stays quiet with air.pointLight + dualSurface bokeh":
+    let bulbMesh = ball(0.06'f32, sides = 8, slices = 6)
+    let flameMesh = ball(0.008'f32, sides = 6, slices = 4)
+    let tableMesh = beveledBoxMesh(makeBox([0'f32, 0.37'f32, 0'f32], [1.0'f32, 0.74'f32, 0.8'f32], "table"), 0.005'f32)
+
+    let heroSite = root().child("hero", identity[Local, Local]())
+    let bgSite = root().child("bg", identity[Local, Local]())
+
+    # 18a. Bad setup: 15 bright static m.glow > 0 distant bokeh bulbs starve a tiny hero candle flame (< 5% share)
+    var badEx = composeShot(Tick(0), worldPoint(0.0, 1.25, 2.2), worldPoint(0.0, 0.85, 0.0), fov = degrees(38))
+    badEx.light = meshLights(4)
+    badEx.art.put(root(), "table", tableMesh, enamel(vec3(0.22, 0.14, 0.09), metal = 0.0, roughness = 0.5))
+    badEx.art.put(
+      heroSite, "candle_flame", flameMesh,
+      enamel(vec3(0.95, 0.65, 0.25), metal = 0.0, roughness = 0.4, glow = vec3(14.0, 8.0, 2.5)),
+      moveBy(0.0, 0.85, 0.0),
+    )
+    for i in 0 ..< 15:
+      let x = -2.1'f32 + float32(i) * 0.30'f32
+      badEx.art.put(
+        bgSite, "bokeh_bulb_" & $i, bulbMesh,
+        enamel(vec3(0.9, 0.7, 0.4), metal = 0.0, roughness = 0.3, glow = vec3(16.0, 11.0, 4.5)),
+        moveBy(x, 1.75, -3.5),
+      )
+
+    let badRep = auditExposure(badEx, frame = 0)
+    check hasCode(badRep.issues, "NEE_EMITTER_STARVATION")
+    let starv = findByCode(badRep.issues, "NEE_EMITTER_STARVATION")
+    check starv.severity == pfWarn
+    check "candle_flame" in starv.piece
+    check "%" in starv.message
+    check "air.pointLight" in starv.hint
+    check "dualSurface" in starv.hint
+
+    # 18b. Good setup: practical fills via air.pointLight + decorative bokeh via dualSurface (m.glow = vec3(0))
+    var goodEx = composeShot(Tick(0), worldPoint(0.0, 1.25, 2.2), worldPoint(0.0, 0.85, 0.0), fov = degrees(38))
+    goodEx.light = meshLights(4)
+    goodEx.art.put(root(), "table", tableMesh, enamel(vec3(0.22, 0.14, 0.09), metal = 0.0, roughness = 0.5))
+    goodEx.art.put(
+      heroSite, "candle_flame", flameMesh,
+      enamel(vec3(0.95, 0.65, 0.25), metal = 0.0, roughness = 0.4, glow = vec3(14.0, 8.0, 2.5)),
+      moveBy(0.0, 0.85, 0.0),
+    )
+    let bokehMat = enamel(vec3(0.02, 0.02, 0.02), metal = 0.0, roughness = 0.25, glow = vec3(0, 0, 0)).withSurface(preflightBokehSurface)
+    for i in 0 ..< 15:
+      let x = -2.1'f32 + float32(i) * 0.30'f32
+      goodEx.art.put(bgSite, "bokeh_bulb_" & $i, bulbMesh, bokehMat, moveBy(x, 1.75, -3.5))
+    goodEx.light.air.pointLight(worldPoint(-1.5, 1.75, -3.0), vec3(1.8, 1.1, 0.45), metres(0.18))
+    goodEx.light.air.pointLight(worldPoint(1.5, 1.75, -3.0), vec3(1.8, 1.1, 0.45), metres(0.18))
+
+    let goodRep = auditExposure(goodEx, frame = 0)
+    check not hasCode(goodRep.issues, "NEE_EMITTER_STARVATION")

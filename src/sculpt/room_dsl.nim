@@ -127,20 +127,21 @@ material pub warmVaultPlaster:
     albedo = vec3(0.62, 0.57, 0.49)
     roughness = 0.88
     metal = 0.0
-  field:
-    let w = world * 1.1'f32
-    let trowel = fbm3(w * 2.2'f32, 3, seed = 41'u32)
-    let stroke = fbm3(vec3(w[0] * 8.5'f32, w[1] * 2.4'f32, w[2] * 8.5'f32), 3, seed = 67'u32)
-    let sand = valueNoise3(world * 175.0'f32, seed = 97'u32)
-  relief(eps = 0.0008'f32):
-    trowel * 0.0038'f32 + stroke * 0.0024'f32 + sand * 0.0018'f32
-  surface:
-    let cr = saturate(varying[1])
-    let m = trowel * 0.5'f32 + 0.5'f32
-    var c = lerp(vec3(0.50, 0.455, 0.385), vec3(0.68, 0.635, 0.545), m)
-    c = c * (0.92'f32 + 0.15'f32 * (sand * 0.5'f32 + 0.5'f32)) * (1.0'f32 - cr * 0.42'f32)
-    albedo = c
-    roughness = clamp(0.84'f32 + cr * 0.12'f32 + sand * 0.10'f32, 0.70'f32, 0.98'f32)
+  paired:
+    let wx = worldX * 1.1
+    let wy = worldY * 1.1
+    let wz = worldZ * 1.1
+    let trowel = fbm2(wx * 2.2 + 11.3, wy * 2.2 - 7.1, wz * 2.2 + 5.9)
+    let stroke = fbm2(wx * 8.5 - 14.2, wy * 2.4 + 9.4, wz * 8.5 - 6.8)
+    let sand = noise(worldX * 175.0 + 19.7, worldY * 175.0 - 13.1, worldZ * 175.0 + 8.3)
+    relief = trowel * 0.0038 + stroke * 0.0024 + sand * 0.0018
+    let cr = saturate(varyingY)
+    let m = trowel * 0.5 + 0.5
+    let mul = (0.92 + 0.15 * (sand * 0.5 + 0.5)) * (1.0 - cr * 0.42)
+    red = mix(0.50, 0.68, m) * mul
+    green = mix(0.455, 0.635, m) * mul
+    blue = mix(0.385, 0.545, m) * mul
+    roughness = clamp(0.84 + cr * 0.12 + sand * 0.10, 0.70, 0.98)
 
 material pub goldenCroissantCrust:
   stationary
@@ -150,24 +151,25 @@ material pub goldenCroissantCrust:
     metal = 0.0
     coat = 0.24
     coatRoughness = 0.22
-  field:
-    let w = world * 95.0'f32
-    let flake = ridged3(w * 1.8'f32, 3, seed = 513'u32)
-    let blister = valueNoise3(w * 4.5'f32, seed = 557'u32)
-    let crumb = valueNoise3(w * 9.0'f32, seed = 599'u32)
-  relief(eps = 0.00035'f32):
-    flake * 0.0026'f32 + blister * 0.0014'f32 + crumb * 0.0007'f32
-  surface:
-    let cr = saturate(varying[1])
-    let ew = saturate(varying[0])
-    let up = saturate(normal[1])
-    let toast = smoothstep(0.18'f32, 0.80'f32, up * 0.62'f32 + flake * 0.42'f32 + ew * 0.25'f32 - cr * 0.55'f32)
-    var c = lerp(vec3(0.64, 0.40, 0.13), vec3(0.24, 0.072, 0.015), toast)
-    c = lerp(c, vec3(0.11, 0.035, 0.008), smoothstep(0.72'f32, 0.96'f32, toast * (0.6'f32 + 0.5'f32 * blister)) * 0.65'f32)
-    c = c * (1.0'f32 - cr * 0.58'f32) * (0.88'f32 + 0.24'f32 * (crumb * 0.5'f32 + 0.5'f32))
-    albedo = c
-    roughness = clamp(0.28'f32 + (1.0'f32 - toast) * 0.42'f32 + cr * 0.36'f32, 0.22'f32, 0.92'f32)
-    coat = clamp(toast * 0.34'f32 * (1.0'f32 - cr * 0.85'f32), 0.02'f32, 0.38'f32)
+  paired:
+    let wx = worldX * 95.0
+    let wy = worldY * 95.0
+    let wz = worldZ * 95.0
+    let flake = ridged2(wx * 1.8 + 13.1, wy * 1.8 - 8.7, wz * 1.8 + 4.9)
+    let blister = noise(wx * 4.5 - 17.3, wy * 4.5 + 11.2, wz * 4.5 - 9.4)
+    let crumb = noise(wx * 9.0 + 23.8, wy * 9.0 - 15.6, wz * 9.0 + 19.2)
+    relief = flake * 0.0026 + blister * 0.0014 + crumb * 0.0007
+    let cr = saturate(varyingY)
+    let ew = saturate(varyingX)
+    let up = saturate(normalY)
+    let toast = smoothstep(0.18, 0.80, up * 0.62 + flake * 0.42 + ew * 0.25 - cr * 0.55)
+    let burn = smoothstep(0.72, 0.96, toast * (0.6 + 0.5 * blister)) * 0.65
+    let mul = (1.0 - cr * 0.58) * (0.88 + 0.24 * (crumb * 0.5 + 0.5))
+    red = mix(mix(0.64, 0.24, toast), 0.11, burn) * mul
+    green = mix(mix(0.40, 0.072, toast), 0.035, burn) * mul
+    blue = mix(mix(0.13, 0.015, toast), 0.008, burn) * mul
+    roughness = clamp(0.28 + (1.0 - toast) * 0.42 + cr * 0.36, 0.22, 0.92)
+    coat = clamp(toast * 0.34 * (1.0 - cr * 0.85), 0.02, 0.38)
 
 material pub cafeLinenCloth:
   stationary
@@ -176,14 +178,14 @@ material pub cafeLinenCloth:
     roughness = 0.92
     metal = 0.0
     sheen = 0.58
-  field:
-    let w = world * 190.0'f32
-    let weave = sin(w[0]) * sin(w[1] + w[2])
-  relief(eps = 0.00045'f32):
-    weave * 0.00038'f32
-  surface:
-    let cr = saturate(varying[1])
-    albedo = vec3(0.68, 0.63, 0.54) * (0.93'f32 + 0.10'f32 * weave) * (1.0'f32 - cr * 0.45'f32)
+  paired:
+    let weave = sin(worldX * 190.0) * sin((worldY + worldZ) * 190.0)
+    relief = weave * 0.00038
+    let cr = saturate(varyingY)
+    let mul = (0.93 + 0.10 * weave) * (1.0 - cr * 0.45)
+    red = 0.68 * mul
+    green = 0.63 * mul
+    blue = 0.54 * mul
 
 material pub drapedWindowLinen:
   stationary
@@ -192,14 +194,15 @@ material pub drapedWindowLinen:
     roughness = 0.94
     metal = 0.0
     sheen = 0.62
-  field:
-    let w = world * 120.0'f32
-    let slub = fbm3(vec3(w[0] * 1.4'f32, w[1] * 0.25'f32, w[2] * 1.4'f32), 2, seed = 733'u32)
-  relief(eps = 0.0008'f32):
-    slub * 0.00085'f32
-  surface:
-    let cr = saturate(varying[1])
-    albedo = lerp(vec3(0.46, 0.41, 0.34), vec3(0.66, 0.60, 0.50), slub * 0.5'f32 + 0.5'f32) * (1.0'f32 - cr * 0.48'f32)
+  paired:
+    let slub = fbm2(worldX * 168.0 + 17.9, worldY * 30.0 - 11.4, worldZ * 168.0 + 6.2)
+    relief = slub * 0.00085
+    let cr = saturate(varyingY)
+    let t = slub * 0.5 + 0.5
+    let mul = 1.0 - cr * 0.48
+    red = mix(0.46, 0.66, t) * mul
+    green = mix(0.41, 0.60, t) * mul
+    blue = mix(0.34, 0.50, t) * mul
 
 material pub clearBistroGlass:
   stationary

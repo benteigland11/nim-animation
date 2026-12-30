@@ -2,7 +2,7 @@
   "meta": {
     "id": "modeling-centroidal-momentum-nim",
     "name": "Centroidal Momentum",
-    "version": "1.0.0",
+    "version": "1.4.0",
     "domain": "modeling",
     "tags": [
       "momentum",
@@ -11,7 +11,7 @@
       "mass"
     ]
   },
-  "description": "Measure the inertia tensor, centre velocity and angular momentum of matched moving masses.",
+  "description": "Measure the inertia tensor, centre velocity and angular momentum of matched moving masses. Audit gravity, pressure, slip and tipping against the active support polygon. Resolve passive rigid contacts on a bank and level runout using a vertex hierarchy, gravity, inertia and friction impulses. Couple two meshes with a torque-limited hinge and resolve contact on both. Track changing shape, vertex velocity and angular momentum before releasing the hinge.",
   "tech_stack": {
     "language": "nim",
     "dependencies": []
@@ -19,7 +19,7 @@
   "custom_notes": "",
   "validation": {
     "engine_version": 3,
-    "validated_at": "2026-12-28T12:48:54.557612+00:00",
+    "validated_at": "2026-12-30T07:19:00.611268+00:00",
     "runtime": "nim 2.2.10"
   }
 }

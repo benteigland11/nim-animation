@@ -1,0 +1,26 @@
+{
+  "meta": {
+    "id": "universal-physical-foley-nim",
+    "name": "Copyright-Free Physical Foley & Organic Sound Synthesizer (Nim)",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "audio",
+      "foley",
+      "synthesis",
+      "physical-modeling",
+      "nim-macros"
+    ]
+  },
+  "description": "100% copyright-free, zero-sample 48 kHz physical foley synthesizer in Nim: compile-time defineModalBody resonator macro plus organic generators for stoneware ceramic clinks and scoots, porcelain set-downs, crystal glass toasts, wooden footsteps, doors, rotary switches, stick-slip chair creaks, cloth rustles, bronze bells, Minnaert bubble-stream liquid pours, rain, thunder, storm wind, room murmur, forged steel impacts, latches, hydraulics, pneumatics, sand skids, and servo sweeps.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": "",
+  "validation": {
+    "engine_version": 3,
+    "validated_at": "2026-12-30T16:39:48.796934+00:00",
+    "runtime": "nim 2.2.10"
+  }
+}

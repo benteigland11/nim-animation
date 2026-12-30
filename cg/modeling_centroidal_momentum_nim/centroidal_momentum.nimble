@@ -1,5 +1,5 @@
 # Package
-version = "0.1.0"
+version = "1.4.0"
 author = "Widget Author"
 description = "Centroidal Momentum"
 license = "MIT"

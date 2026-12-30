@@ -12,6 +12,9 @@ proc emitters(scene: Sculpture): seq[EmitterTriangle] =
   for index, piece in scene.pieces:
     let density = emitterLuminance(piece.finish.glow)
     if density <= 0: continue
+    let from0 = result.len
+    var open: Vec3
+    var skin, volume = 0'f32
     for f in piece.mesh.triangles:
       let p = apply(piece.toWorld, piece.mesh.vertices[f[0]])
       let a = (apply(piece.toWorld, piece.mesh.vertices[f[1]])-p).rawVec3
@@ -24,6 +27,15 @@ proc emitters(scene: Sculpture): seq[EmitterTriangle] =
       result.add EmitterTriangle(p: p.rawVec3, edgeU: a, edgeV: b,
         normal: crossAB*(1'f32/area2), piece: index, endWeight: total, density: density,
         invArea: 2.0/float64(area2))
+      open = open + crossAB
+      skin += area2
+      volume += dot(p.rawVec3 - apply(piece.toWorld, piece.mesh.vertices[piece.mesh.triangles[0][0]]).rawVec3, crossAB)
+    # An unseen lamp is not in the ray structure, so it cannot cover its own far side.
+    # The sides of a closed shape cancel out. Its triangles then shine outward only.
+    if piece.finish.unseen and skin > 0 and length(open) < 1e-3'f32 * skin:
+      for k in from0..<result.len:
+        result[k].shut = true
+        if volume < 0: result[k].normal = result[k].normal * -1'f32
 
 const
   rayStart = 0.00002'f32
@@ -106,6 +118,13 @@ func pdfGgxVndf(ndv, ndh, alpha: float64): float64 {.inline.} =
   let g1v = 2.0 * ndv / (ndv + sqrt(a2 + (1.0 - a2) * ndv * ndv))
   g1v * ggxD(ndh, alpha) / (4.0 * ndv)
 
+func underCoat(coat, ndv, ndl, half: float64): float64 {.inline.} =
+  ## Light that gets in through a clear layer and out again. `half` is the layer's
+  ## reflectance at the half angle, which alone would let wet ground and car paint
+  ## give back more light at a glancing angle than they receive.
+  when defined(sculptPristine): 1.0 - coat * half
+  else: (1.0 - coat * fresnelScalar(0.04, ndv)) * (1.0 - coat * fresnelScalar(0.04, ndl))
+
 func evalBsdf(n, v, l: Vec3, mat: BsdfParams, includeSssDiffuse = false): Vec3 =
   ## Energy-conserving BSDF f(v, l) (base GGX + Lambert + grazing sheen + clearcoat).
   ## When `includeSssDiffuse == false`, the `mat.sss` fraction of diffuse is deferred
@@ -134,7 +153,7 @@ func evalBsdf(n, v, l: Vec3, mat: BsdfParams, includeSssDiffuse = false): Vec3 =
     let ac = mat.coatRoughness * mat.coatRoughness
     let fc = 0.04 + 0.96 * fresFactor
     coatSpec = mat.coat * ggxD(ndh, ac) * ggxVis(ndv, ndl, ac) * fc
-    coatTrans = 1.0 - mat.coat * fc
+    coatTrans = underCoat(mat.coat, ndv, ndl, fc)
 
   var sheenVal = 0.0
   var sheenAtten = 1.0
@@ -155,6 +174,69 @@ func evalBsdf(n, v, l: Vec3, mat: BsdfParams, includeSssDiffuse = false): Vec3 =
     let sheenTint = 0.72 + 0.28 * alb
     let baseVal = kD * alb / PI + dBase * visBase * f + sheenVal * sheenTint * (1.0 - mat.metal)
     result[c] = float32(baseVal * coatTrans + coatSpec)
+
+func evalAndPdfBsdf(n, v, l: Vec3, mat: BsdfParams, lw: LobeWeights,
+                    includeSssDiffuse = false): tuple[bsdf: Vec3, pdf: float64] {.inline.} =
+  ## Fused BSDF + PDF evaluation sharing half-vector, GGX D, and precomputed lobe weights.
+  let ndl = float64(dot(n, l))
+  if ndl <= 0.0: return
+  let ndv = max(float64(dot(n, v)), 1e-5)
+  let hSum = v + l
+  let hLen = length(hSum)
+  if hLen <= 1e-6'f32: return
+  let h = hSum * (1'f32 / hLen)
+  let ndh = max(float64(dot(n, h)), 0.0)
+  let vdh = clamp(float64(dot(v, h)), 0.0, 1.0)
+  let omv = 1.0 - vdh
+  let omv2 = omv * omv
+  let fresFactor = omv2 * omv2 * omv
+
+  let alpha = mat.roughness * mat.roughness
+  let dBase = ggxD(ndh, alpha)
+  let visBase = ggxVis(ndv, ndl, alpha)
+  let diffKeep = if includeSssDiffuse: 1.0 else: 1.0 - mat.sss
+
+  var coatSpec = 0.0
+  var coatTrans = 1.0
+  var dCoat = 0.0
+  var ac = 0.0
+  if mat.coat > 0.0:
+    ac = mat.coatRoughness * mat.coatRoughness
+    let fc = 0.04 + 0.96 * fresFactor
+    dCoat = ggxD(ndh, ac)
+    coatSpec = mat.coat * dCoat * ggxVis(ndv, ndl, ac) * fc
+    coatTrans = underCoat(mat.coat, ndv, ndl, fc)
+
+  var sheenVal = 0.0
+  var sheenAtten = 1.0
+  if mat.sheen > 0.0:
+    let sin2h = max(1.0 - ndh * ndh, 0.001)
+    let dSheen = 4.0 * sin2h / (2.0 * PI)
+    let vSheen = 1.0 / max(4.0 * (ndl + ndv - ndl * ndv), 0.15)
+    sheenVal = 0.30 * mat.sheen * dSheen * vSheen
+    let omnv = clamp(1.0 - ndv, 0.0, 1.0)
+    sheenAtten = 1.0 - 0.25 * mat.sheen * (omnv * omnv * omnv)
+
+  for c in 0..2:
+    let alb = float64(mat.albedo[c])
+    let f0 = mat.dielectricF0 * (1.0 - mat.metal) + alb * mat.metal
+    let f = f0 + (1.0 - f0) * fresFactor
+    let kD = (1.0 - f) * (1.0 - mat.metal) * diffKeep * sheenAtten
+    let sheenTint = 0.72 + 0.28 * alb
+    let baseVal = kD * alb / PI + dBase * visBase * f + sheenVal * sheenTint * (1.0 - mat.metal)
+    result.bsdf[c] = float32(baseVal * coatTrans + coatSpec)
+
+  var pdf = lw.pDiff * (ndl / PI)
+  if ndv > 1e-7 and ndh > 1e-7:
+    if lw.pSpec > 0.0:
+      let a2 = alpha * alpha
+      let g1v = 2.0 * ndv / (ndv + sqrt(a2 + (1.0 - a2) * ndv * ndv))
+      pdf += lw.pSpec * (g1v * dBase / (4.0 * ndv))
+    if lw.pCoat > 0.0:
+      let ac2 = ac * ac
+      let g1c = 2.0 * ndv / (ndv + sqrt(ac2 + (1.0 - ac2) * ndv * ndv))
+      pdf += lw.pCoat * (g1c * dCoat / (4.0 * ndv))
+  result.pdf = pdf
 
 func pdfBsdf(n, v, l: Vec3, mat: BsdfParams): float64 =
   let ndl = float64(dot(n, l))
@@ -361,6 +443,7 @@ proc sampleOneEmitter(w: ptr Work, light: EmitterTriangle, pSelect: float64,
   let isHair = not exitLambertOnly and isHairHit(h, mat)
   let ndl = dot(n, dir)
   if not isHair and (ndl <= 0 or dot(h.geomNormal, dir) <= 0): return
+  if light.shut and dot(light.normal, dir) >= 0: return
   let cosine = abs(dot(light.normal, dir)) # two-sided emission
   if cosine <= 0: return
   let tolerance = max(rayStart, dist*0.00001'f32)
@@ -368,12 +451,81 @@ proc sampleOneEmitter(w: ptr Work, light: EmitterTriangle, pSelect: float64,
   let traceDist = if isHair: max(rayStart, dist - rayStart * 12'f32) else: dist
   var near = rayStart
   var weight = 1'f32
+  let lightMat = w.scene.pieces[light.piece].finish
+  let constEmitter = lightMat.shader == nil and lightMat.pigment == nil and lightMat.dermis == nil
+  if lightMat.unseen:
+    weight = lightMat.reaches(h.piece)
+    if weight == 0: return
+  if constEmitter and (lightMat.unseen or opaqueShadowPiece(lightMat)) and traceDist - tolerance > near:
+    if w.world.occluded(rayOrigin, dir, near, traceDist - tolerance, mask = 1'u32): return
+    if w.world.hasTransGeom:
+      let limit = if w.sky.maxLayers == 0: 12 else: w.sky.maxLayers
+      let segFar = traceDist - tolerance
+      var tNear = near
+      for layer in 0..<limit:
+        let sh = w.world.traceShadow(rayOrigin, dir, tNear, segFar, mask = 2'u32)
+        if sh.piece < 0: break
+        case w.shadowKinds[][sh.piece]
+        of skOpaque:
+          return
+        of skRefract:
+          weight *= w.shadowTrans[][sh.piece]
+          if weight < 1e-4'f32: return
+          tNear = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+          if tNear >= segFar: break
+        of skConstTrans:
+          weight *= w.shadowTrans[][sh.piece]
+          if weight <= 1e-5'f32: return
+          tNear = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+          if tNear >= segFar: break
+        of skDynamic:
+          let hit = w.world.trace(rayOrigin, dir, tNear, segFar, mask = 2'u32)
+          if hit.piece < 0: break
+          let response = w.response(hit, dir, sat(-dot(hit.normal, dir)), skipRelief = true)
+          if response.refract > 0'f32 and response.opacity >= 1'f32:
+            let r0 = (response.ior - 1'f32) / (response.ior + 1'f32)
+            weight *= response.refract * (1'f32 - r0 * r0)
+            if weight < 1e-4'f32: return
+          elif response.opacity >= 1'f32:
+            return
+          else:
+            weight *= 1'f32 - response.opacity
+            if weight <= 1e-5'f32: return
+          tNear = hit.dist + max(rayStart, hit.dist * 1e-6'f32)
+          if tNear >= segFar: break
+    let pLight = pSelect * light.invArea * float64(d2) / float64(cosine)
+    var bsdf: Vec3
+    var pBsdf: float64
+    if exitLambertOnly:
+      bsdf = white(float32(1.0 / PI))
+      pBsdf = float64(ndl) / PI
+    elif isHair:
+      bsdf = evalHairBsdf(h.tangent, view, dir, mat)
+      pBsdf = if useMis: pdfHairBsdf(h.tangent, view, dir, mat) else: 0.0
+    elif useMis:
+      let ep = evalAndPdfBsdf(n, view, dir, mat, lobeWeights(n, view, mat))
+      bsdf = ep.bsdf
+      pBsdf = ep.pdf
+    else:
+      bsdf = evalBsdf(n, view, dir, mat)
+      pBsdf = 0.0
+    let misW = if useMis and not lightMat.unseen: misPower2(pLight, pBsdf) else: 1.0
+    let cosFactor = if isHair: 1'f32 else: ndl
+    let scale = float32(misW / pLight) * weight * cosFactor
+    return had(bsdf, lightMat.glow) * scale
   let limit = if w.sky.maxLayers == 0: 12 else: w.sky.maxLayers
   for layer in 0..<limit:
-    let hit = w.world.trace(rayOrigin, dir, near, traceDist+tolerance)
-    if hit.piece < 0: return
-    let response = w.response(hit, dir, sat(-dot(hit.normal, dir)))
-    if hit.piece == light.piece and abs(hit.dist-traceDist) <= tolerance:
+    let sh = w.world.traceShadow(rayOrigin, dir, near, traceDist+tolerance)
+    if sh.piece < 0: return
+    if sh.piece == light.piece and abs(sh.dist-traceDist) <= tolerance:
+      let (emColor, emOpacity) =
+        if constEmitter:
+          (lightMat.glow, 1'f32 - lightMat.transmission)
+        else:
+          let hit = w.world.trace(rayOrigin, dir, near, traceDist+tolerance)
+          if hit.piece != light.piece: return
+          let response = w.response(hit, dir, sat(-dot(hit.normal, dir)), skipRelief = true)
+          (response.emission, response.opacity)
       let pLight = pSelect * light.invArea * float64(d2) / float64(cosine)
       let bsdf =
         if exitLambertOnly:
@@ -388,21 +540,37 @@ proc sampleOneEmitter(w: ptr Work, light: EmitterTriangle, pSelect: float64,
         else: pdfBsdf(n, view, dir, mat)
       let misW = if useMis: misPower2(pLight, pBsdf) else: 1.0
       let cosFactor = if isHair: 1'f32 else: ndl
-      let scale = float32(misW / pLight) * weight * response.opacity * cosFactor
-      return had(bsdf, response.emission) * scale
-    if response.refract > 0'f32 and response.opacity >= 1'f32:
-      # Transparent dielectric (e.g. cornea/glass) transmits direct shadow light to interior iris.
-      let r0 = (response.ior - 1'f32) / (response.ior + 1'f32)
-      let trans = response.refract * (1'f32 - r0 * r0)
-      weight *= trans
+      let scale = float32(misW / pLight) * weight * emOpacity * cosFactor
+      return had(bsdf, emColor) * scale
+    case w.shadowKinds[][sh.piece]
+    of skOpaque:
+      return
+    of skRefract:
+      weight *= w.shadowTrans[][sh.piece]
       if weight < 1e-4'f32: return
-      near = hit.dist + max(rayStart, hit.dist * 1e-6'f32)
+      near = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
       if near >= traceDist + tolerance: return
-      continue
-    if response.opacity >= 1: return
-    weight *= 1-response.opacity
-    near = hit.dist+max(rayStart, hit.dist*1e-6'f32)
-    if near >= traceDist+tolerance: return
+    of skConstTrans:
+      weight *= w.shadowTrans[][sh.piece]
+      if weight <= 1e-5'f32: return
+      near = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+      if near >= traceDist + tolerance: return
+    of skDynamic:
+      let hit = w.world.trace(rayOrigin, dir, near, traceDist+tolerance)
+      if hit.piece < 0: return
+      let response = w.response(hit, dir, sat(-dot(hit.normal, dir)), skipRelief = true)
+      if response.refract > 0'f32 and response.opacity >= 1'f32:
+        let r0 = (response.ior - 1'f32) / (response.ior + 1'f32)
+        let trans = response.refract * (1'f32 - r0 * r0)
+        weight *= trans
+        if weight < 1e-4'f32: return
+        near = hit.dist + max(rayStart, hit.dist * 1e-6'f32)
+        if near >= traceDist + tolerance: return
+        continue
+      if response.opacity >= 1: return
+      weight *= 1-response.opacity
+      near = hit.dist+max(rayStart, hit.dist*1e-6'f32)
+      if near >= traceDist+tolerance: return
 
 proc directSample(w: ptr Work, h: Hit, n, view: Vec3, mat: BsdfParams,
                   useMis, exitLambertOnly: bool, seed: var uint32): Vec3 =
@@ -557,19 +725,33 @@ func sunWeight(n, geom, ray: Vec3, share: float32): float32 {.inline.} =
   else: 0'f32
 
 proc lightVisibility(w:ptr Work,h:Hit,ray:Vec3,limit:float32):float32 =
-  var visibility = 1'f32
   var near = max(rayStart, max(abs(h.pos[0]),max(abs(h.pos[1]),abs(h.pos[2])))*1e-6'f32)
+  if w.world.occluded(h.pos, ray, near, limit, mask = 1'u32):
+    return 0'f32
+  if not w.world.hasTransGeom:
+    return 1'f32
+  var visibility = 1'f32
   for layer in 0..<(if w.sky.maxLayers == 0: 12 else: w.sky.maxLayers):
-    let cover = w.world.trace(h.pos,ray,near,limit)
-    if cover.piece < 0:return visibility
-    let other = w.response(cover,ray,sat(-dot(cover.normal,ray)))
-    if other.refract > 0'f32 and other.opacity >= 1'f32:
-      let r0 = (other.ior - 1'f32) / (other.ior + 1'f32)
-      visibility *= other.refract * (1'f32 - r0 * r0)
-    else:
-      visibility *= 1-other.opacity
-    if visibility <= 1e-5: return
-    near = cover.dist+max(rayStart,cover.dist*1e-6'f32)
+    let sh = w.world.traceShadow(h.pos, ray, near, limit, mask = 2'u32)
+    if sh.piece < 0: return visibility
+    case w.shadowKinds[][sh.piece]
+    of skOpaque:
+      return 0'f32
+    of skRefract, skConstTrans:
+      visibility *= w.shadowTrans[][sh.piece]
+      if visibility <= 1e-5'f32: return 0'f32
+      near = sh.dist + max(rayStart, sh.dist * 1e-6'f32)
+    of skDynamic:
+      let cover = w.world.trace(h.pos, ray, near, limit, mask = 2'u32)
+      if cover.piece < 0: return visibility
+      let other = w.response(cover, ray, sat(-dot(cover.normal, ray)), skipRelief = true)
+      if other.refract > 0'f32 and other.opacity >= 1'f32:
+        let r0 = (other.ior - 1'f32) / (other.ior + 1'f32)
+        visibility *= other.refract * (1'f32 - r0 * r0)
+      else:
+        visibility *= 1-other.opacity
+      if visibility <= 1e-5'f32: return 0'f32
+      near = cover.dist+max(rayStart,cover.dist*1e-6'f32)
 
 proc directSun(w: ptr Work, h: Hit, n, view: Vec3, mat: BsdfParams,
                seed: var uint32, diffuseExit = false): Vec3 =
@@ -609,6 +791,8 @@ proc catchlightAt(w:ptr Work,h:Hit,view:Vec3,s:SurfaceResponse):Vec3 =
   if dot(h.geomNormal,ray)<=0 or dot(n,ray)<=0:return
   let strength=cornealWeight(n,view,ray,d2,lamp.radius,s.roughness,s.cornealF0)
   lamp.intensity*(strength*w.lightVisibility(h,ray,distance))
+
+const mirrorLike = 0.25  ## Reflections up to this roughness show the haze in front of what they reflect.
 
 proc escaped(w: ptr Work, origin, dir, throughput: Vec3, throughGlass = false): Vec3 =
   # The sun already has its own direct estimator at non-delta surfaces.
@@ -716,12 +900,16 @@ proc transport(w: ptr Work, primary: Hit, direction: Vec3,
       for layer in 0..<limit:
         h = w.world.trace(origin, dir, near, 1e30'f32)
         if h.piece < 0: return result+w.escaped(origin,dir,throughput,true)
-        surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+        surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = pathRough > 0.25)
         if surface.opacity == 1 or rand(seed) < surface.opacity:
           found = true
           break
         near = h.dist + max(rayStart, h.dist * 1e-6'f32)
       if not found: break
+      if w.sky.openAir.hazy and pathRough <= mirrorLike:
+        let v = w.sky.openAir.veil(w.sky.environment, Point[World](origin), dir, h.dist, 0, w.scene.tick)
+        result = result + had(throughput, v.air)
+        throughput = had(throughput, v.clear)
       inc depth
       continue
 
@@ -780,7 +968,7 @@ proc transport(w: ptr Work, primary: Hit, direction: Vec3,
       for layer in 0..<limit:
         h = w.world.trace(origin, dir, near, 1e30'f32)
         if h.piece < 0: return result+w.escaped(origin,dir,throughput)
-        surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+        surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = pathRough > 0.25)
         if surface.opacity == 1 or rand(seed) < surface.opacity:
           found = true
           break
@@ -841,7 +1029,7 @@ proc transport(w: ptr Work, primary: Hit, direction: Vec3,
       for layer in 0..<limit:
         h = w.world.trace(origin, dir, near, 1e30'f32)
         if h.piece < 0: return result+w.escaped(origin,dir,throughput)
-        surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+        surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = true)
         if surface.opacity == 1 or rand(seed) < surface.opacity:
           found = true
           break
@@ -870,13 +1058,12 @@ proc transport(w: ptr Work, primary: Hit, direction: Vec3,
 
     let ndl = dot(n, nextDir)
     if ndl <= 1e-6'f32 or dot(h.geomNormal, nextDir) <= 1e-6'f32: break
-    let pdf = pdfBsdf(n, view, nextDir, mat)
-    if pdf <= 1e-9: break
-    let bsdf = evalBsdf(n, view, nextDir, mat)
-    let stepWeight = bsdf * float32(float64(ndl) / pdf)
+    let ep = evalAndPdfBsdf(n, view, nextDir, mat, lw)
+    if ep.pdf <= 1e-9: break
+    let stepWeight = ep.bsdf * float32(float64(ndl) / ep.pdf)
     throughput = had(throughput, stepWeight)
     if max(throughput[0], max(throughput[1], throughput[2])) < 1e-6'f32: break
-    prevPdf = pdf
+    prevPdf = ep.pdf
     dir = nextDir
 
     let origin = h.pos
@@ -886,10 +1073,15 @@ proc transport(w: ptr Work, primary: Hit, direction: Vec3,
     for layer in 0..<limit:
       h = w.world.trace(origin, dir, near, 1e30'f32)
       if h.piece < 0: return result+w.escaped(origin,dir,throughput)
-      surface = w.response(h, dir, sat(-dot(h.normal, dir)))
+      surface = w.response(h, dir, sat(-dot(h.normal, dir)), skipRelief = pathRough > 0.25)
       if surface.opacity == 1 or rand(seed) < surface.opacity:
         found = true
         break
       near = h.dist+max(rayStart, h.dist*1e-6'f32)
     if not found: break
+    if w.sky.openAir.hazy and pathRough <= mirrorLike:
+      # Far hills are as pale in a wet floor or a window as they are in the open.
+      let v = w.sky.openAir.veil(w.sky.environment, Point[World](origin), dir, h.dist, 0, w.scene.tick)
+      result = result + had(throughput, v.air)
+      throughput = had(throughput, v.clear)
     inc depth

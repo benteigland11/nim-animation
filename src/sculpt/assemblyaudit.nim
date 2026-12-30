@@ -130,3 +130,30 @@ proc scanAssemblies*(r:MotionRegistry,art:Sculpture):AssemblyScan =
         let y=if a.group<b.group:j else:i
         result.contacts.add SurfaceContact(groups:key,first:r.ids[x],second:r.ids[y],
           point:vec3(gap.pointA[0].float32,gap.pointA[1].float32,gap.pointA[2].float32))
+
+proc requireRigidStock*(rest,current:Piece) =
+  ## A stable mesh alone cannot detect scaling in a parent mount. Compare
+  ## the metric of the three transformed local axes, including shear, and
+  ## keep the handedness of any mirror present at assembly time.
+  template fail(reason:string) =
+    raise newException(ValueError,string(rest.id) & ": " & reason)
+  if rest.id.string!=current.id.string:fail("part identity changed")
+  # A concealed part must be uncovered mechanically. Allow changes of
+  # lighting and emission, but never fade the stock in or out of existence.
+  if rest.finish.unseen!=current.finish.unseen or
+      rest.finish.transmission!=current.finish.transmission:
+    fail("stock visibility changed")
+  if rest.mesh!=current.mesh and
+      (rest.mesh.vertices!=current.mesh.vertices or rest.mesh.triangles!=current.mesh.triangles):
+    fail("stock mesh changed")
+  let a=rest.toWorld.cols
+  let b=current.toWorld.cols
+  template col(m:untyped,i:int):Vec3=vec3(m[i][0],m[i][1],m[i][2])
+  for i in 0..2:
+    for j in i..2:
+      let u=col(a,i)
+      let v=col(a,j)
+      let delta=dot(col(b,i),col(b,j))-dot(u,v)
+      if not (abs(delta)<=0.00002'f32*length(u)*length(v)):fail("stock stretched or sheared")
+  template det(m:untyped):float32=dot(cross(col(m,0),col(m,1)),col(m,2))
+  if not (det(a)*det(b)>0):fail("stock reflected or collapsed")

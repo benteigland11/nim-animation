@@ -2,7 +2,7 @@
 import std/math
 import sculpt/cinema
 import sculpt/meter
-import ../../examples/outskirts/[light,window]
+import ../../examples/outskirts/[light,office]
 when defined(checkOidn):
   import sculpt/denoise
 

@@ -102,7 +102,7 @@ proc testImmutabilityAndCoreGlCap(plan: Plan) =
   let inspIssues = inspApi.inspect(frame, cpuRep.value)
   doAssert inspIssues.len == 0, "Q inspect rejected composited frame: " & $inspIssues
 
-  when not defined(animWithGl):
+  block:
     # Core build MUST return CAP001 for useGl=true — never silently fall back to CPU!
     let glCapRep = helperCheck(frame, base, plan, true)
     doAssert glCapRep.issues.len == 1
@@ -312,78 +312,16 @@ proc testOffscreenAndEdgeOn(plan: Plan) =
   echo "OFFSCREEN / BACK-FACING / EDGE-ON OK: 0 dispatched pixels, output bitwise identical to base"
 
 when defined(animWithGl):
-  proc testCpuVsGlComparison(plan: Plan, preferHw: bool) =
-    const keyframes = [41'i64, 42'i64, 46'i64, 59'i64, 114'i64, 189'i64, 190'i64]
-    var totalAmbiguous = 0'i32
-    var worstDelta = 0.0'f64
-
-    for fIdx in keyframes:
-      let frame = mustSample(plan, fIdx)
-      let base = mustDraw(frame, 640, 360)
-
-      let cmpRep = indApi.compareCpuVsGlMask(frame, base, plan, preferHardware = preferHw)
-      doAssert cmpRep.issues.len == 0, "CPU vs GL mismatch at frame " & $fIdx & ": " & $cmpRep.issues
-      let c = cmpRep.value
-      doAssert c.candidateCount > 0'i32
-      doAssert c.mismatches == 0'i32
-      doAssert c.liveGlResources == 0'i32
-      totalAmbiguous += c.ambiguousEdgeSamples
-      if c.maxAbsDelta > worstDelta:
-        worstDelta = c.maxAbsDelta
-
-      # Also verify full GL compositeDetailed + Q inspection passes cleanly.
-      let glRep = indApi.compositeDetailed(
-        frame, base, plan,
-        defaultIndicatorOptions(useGl = true, preferHardware = preferHw)
-      )
-      doAssert glRep.issues.len == 0, "GL composite failed at frame " & $fIdx & ": " & $glRep.issues
-      doAssert glRep.value.metrics.liveGlResources == 0'i32
-      let qIssues = inspApi.inspect(frame, glRep.value.image)
-      doAssert qIssues.len == 0, "Q inspect failed on GL composited frame " & $fIdx & ": " & $qIssues
-
-      if fIdx == 114:
-        echo "GL 640x360 f114 (mode=", c.deviceMode, ", renderer='", c.deviceRenderer, "'): ",
-             "candidates=", c.candidateCount, " diskCpu=", c.diskPixelsCpu,
-             " diskGl=", c.diskPixelsGl, " ambiguousEdge=", c.ambiguousEdgeSamples,
-             " maxAbsDelta=", c.maxAbsDelta,
-             " cpuMs=", formatFloat(c.cpuMs, ffDecimal, 3),
-             " glColdMs=", formatFloat(c.glColdMs, ffDecimal, 3),
-             " glWarmMs=", formatFloat(c.glWarmMs, ffDecimal, 3),
-             " liveGL=", c.liveGlResources
-
-    # High-resolution 1280x720 CPU vs GL comparison at frame 114.
-    let f114 = mustSample(plan, 114)
-    let base720 = mustDraw(f114, 1280, 720)
-    let cmp720Rep = indApi.compareCpuVsGlMask(f114, base720, plan, preferHardware = preferHw)
-    doAssert cmp720Rep.issues.len == 0, "720p CPU vs GL failed: " & $cmp720Rep.issues
-    let c720 = cmp720Rep.value
-    doAssert c720.mismatches == 0'i32 and c720.liveGlResources == 0'i32
-    echo "GL 1280x720 f114 (mode=", c720.deviceMode, "): candidates=", c720.candidateCount,
-         " diskCpu=", c720.diskPixelsCpu, " diskGl=", c720.diskPixelsGl,
-         " ambiguousEdge=", c720.ambiguousEdgeSamples, " maxAbsDelta=", c720.maxAbsDelta,
-         " cpuMs=", formatFloat(c720.cpuMs, ffDecimal, 3),
-         " glColdMs=", formatFloat(c720.glColdMs, ffDecimal, 3),
-         " glWarmMs=", formatFloat(c720.glWarmMs, ffDecimal, 3),
-         " liveGL=", c720.liveGlResources
-
-    # Verify GL offscreen returns 0 dispatched pixels with 0 leaks.
-    var offFrame = mustSample(plan, 114)
-    for i in 0 ..< offFrame.instances.len:
-      if string(offFrame.instances[i].id) == "head":
-        offFrame.instances[i].toWorld =
-          mathApi.translation[Local, World](mathApi.worldDirection(50.0'f32, 50.0'f32, 0.0'f32))
-    let offBase = mustDraw(offFrame, 640, 360)
-    let offGl = indApi.compositeDetailed(
-      offFrame, offBase, plan,
-      defaultIndicatorOptions(useGl = true, preferHardware = preferHw)
+  proc testRemovedGlIndicator(plan: Plan) =
+    let frame = mustSample(plan, 114)
+    let base = mustDraw(frame, 640, 360)
+    let glRep = indApi.compositeDetailed(
+      frame, base, plan, defaultIndicatorOptions(useGl = true)
     )
-    doAssert offGl.issues.len == 0
-    doAssert offGl.value.metrics.dispatchedPixels == 0'i32
-    doAssert offGl.value.metrics.liveGlResources == 0'i32
-    doAssert imagesBitEqual(offBase, offGl.value.image)
-
-    echo "GL KEYFRAME SUITE OK: 7 baseline 640x360 frames + 1280x720 + offscreen; totalAmbiguousEdge=",
-         totalAmbiguous, " worstDelta=", worstDelta
+    doAssert glRep.issues.len == 1 and glRep.issues[0].code == "CAP001", "expected CAP001 after OpenGL removal"
+    let cmpRep = indApi.compareCpuVsGlMask(frame, base, plan)
+    doAssert cmpRep.issues.len == 1 and cmpRep.issues[0].code == "CAP001", "expected CAP001 after OpenGL removal"
+    echo "FULL PROFILE: GL indicator requests rejected with CAP001 because the OpenGL renderer was removed"
 
 proc main() =
   let basePlan = mustResolve(authorApi.buildShot())
@@ -394,10 +332,8 @@ proc main() =
   testOffscreenAndEdgeOn(basePlan)
 
   when defined(animWithGl):
-    let preferHw = getEnv("LIBGL_ALWAYS_SOFTWARE", "") != "1"
-    testCpuVsGlComparison(basePlan, preferHw)
-    echo "PASS indicator tests [FULL GL, preferHardware=", preferHw,
-         ", LIBGL_ALWAYS_SOFTWARE='", getEnv("LIBGL_ALWAYS_SOFTWARE", ""), "']"
+    testRemovedGlIndicator(basePlan)
+    echo "PASS indicator tests [FULL, OpenGL renderer removed, CPU indicator kept]"
   else:
     echo "PASS indicator tests [CORE CPU-ONLY]"
 
