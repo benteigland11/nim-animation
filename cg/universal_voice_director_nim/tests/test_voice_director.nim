@@ -24,6 +24,7 @@ castVoice Analyst:
   cadence = "crisp everyday rhythm"
   anchorText = "The signal repeats every four intervals without variation."
   backend = tbQwenVoiceDesign
+  grokSpeaker = "ara"
   pan = 0.25
   proximity = 0.80
   seed = 202
@@ -127,6 +128,11 @@ suite "voice_director_lib":
     check parsed["beats"][1]["moodAnchor"].getStr() == "firm"
     check parsed["beats"][1]["overlapMs"].getInt() == 60
     check parsed["beats"][0]["contentHash"].getStr().len == 16
+    check parsed["actors"][0]["backend"].getStr() == "qwen_voice_design"
+    check parsed["actors"][0]["grokSpeaker"].getStr() == "ara"
+    check parsed["actors"][1]["backend"].getStr() == "qwen_clone_anchored"
+    check $tbGrokTts == "grok_tts"
+    check $tbGeminiTts == "gemini_tts"
 
   test "parseAlignedScene and speechEnergyAt interpolate 50Hz RMS envelope":
     let sampleAligned = """

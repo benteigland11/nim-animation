@@ -10,6 +10,8 @@ and executes open-source local neural TTS on GPU with:
        - `qwen_custom`: Qwen3-TTS-12Hz-1.7B-CustomVoice speaker + `instruct` acting prompt.
      Supports `ttsText` vs `displayText` pronunciation overrides (`{read|red}`), `[split ms]`
      breath-group synthesis, and `xVectorOnly` cadence freedom.
+     Frontier lines default to Gemini (`gemini_tts` / `gemini-api`). Pass `--provider grok`
+     or set an actor to `grok_tts` to render with Grok TTS (`XAI_API_KEY`).
   3. Stage-3 Surgical Word-Aligned Pacing & Micro-Dynamics:
        - Uses `faster_whisper` word timestamps to apply Nim-programmed `[pause ms]`, `[breath ms]`,
          formant-preserved `rubberband` local `[rate r]` / `[slow]` / `[fast]` clause tempo curves,
@@ -26,6 +28,16 @@ from typing import Any
 DEPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(DEPT_DIR))
 from doctor import ensure_librosa_compat, check_transformers_version  # noqa: E402
+from grok_tts import (  # noqa: E402
+    GrokTtsError,
+    apply_grok_direction,
+    load_local_env,
+    load_voice_map,
+    pick_grok_voice,
+    resolve_backend,
+    resolve_run_provider,
+    synthesize as grok_synthesize,
+)
 
 ensure_librosa_compat()
 
@@ -651,6 +663,31 @@ class NeuralVoiceEngine:
             data = np.mean(data, axis=1)
         return np.asarray(data, dtype=np.float64), int(sr)
 
+    def render_grok_tts(self, text: str, voice: str, language: str = "en",
+                        speed: float | None = None, tmp_dir: Path | None = None,
+                        tag: str = "grok") -> tuple[np.ndarray, int]:
+        """Call Grok TTS (`POST https://api.x.ai/v1/tts`) and decode the returned audio."""
+        audio = grok_synthesize(text, voice, language=language, speed=speed)
+        work = tmp_dir or Path.cwd()
+        raw_p = work / f"_grok_{tag}.bin"
+        wav_p = work / f"_grok_{tag}.wav"
+        raw_p.write_bytes(audio)
+        try:
+            try:
+                data, sr = sf.read(raw_p)
+            except Exception:
+                subprocess.run([
+                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_p),
+                    "-ac", "1", "-ar", str(TARGET_SR), str(wav_p),
+                ], check=True)
+                data, sr = sf.read(wav_p)
+        finally:
+            raw_p.unlink(missing_ok=True)
+            wav_p.unlink(missing_ok=True)
+        if data.ndim > 1:
+            data = np.mean(data, axis=1)
+        return np.asarray(data, dtype=np.float64), int(sr)
+
     def align_and_verify(self, wav_path: Path, target_text: str,
                          expected_words: list[dict[str, str]] | None = None) -> dict[str, Any]:
         w = self.get_whisper()
@@ -734,7 +771,10 @@ def build_casting_anchors(engine: NeuralVoiceEngine, manifest: dict[str, Any], c
 
 
 def render_manifest(manifest_path: Path, out_dir: Path, device: str = "cuda:0",
-                    force: bool = False, skip_align: bool = False) -> Path:
+                    force: bool = False, skip_align: bool = False,
+                    provider: str | None = None, voice_map: dict[str, str] | None = None) -> Path:
+    load_local_env()
+    run_provider = resolve_run_provider(provider)
     cfg = json.loads((DEPT_DIR / "workstation.json").read_text())
     manifest = json.loads(manifest_path.read_text())
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -752,14 +792,19 @@ def render_manifest(manifest_path: Path, out_dir: Path, device: str = "cuda:0",
     actors_by_id = {a["id"]: a for a in manifest["actors"]}
     engine = NeuralVoiceEngine(cfg, device=device)
 
-    print(f"=== Voice Department Render: {manifest['sceneName']} ({len(manifest['beats'])} beats) ===", flush=True)
+    print(
+        f"=== Voice Department Render: {manifest['sceneName']} "
+        f"({len(manifest['beats'])} beats, provider={run_provider}) ===",
+        flush=True,
+    )
     actor_anchors = build_casting_anchors(engine, manifest, cache_dir, force=force)
 
     aligned_beats = []
     for idx, beat in enumerate(manifest["beats"]):
         aid = beat["actorId"]
         actor = actors_by_id[aid]
-        backend = beat.get("backendOverride") or actor.get("backend", "qwen_clone_anchored")
+        declared_backend = beat.get("backendOverride") or actor.get("backend", "qwen_clone_anchored")
+        backend = resolve_backend(str(declared_backend), run_provider)
         display_text = beat["text"]
         prompt = beat["compiledPrompt"]
         mood_key = beat.get("moodAnchor", "base")
@@ -783,10 +828,14 @@ def render_manifest(manifest_path: Path, out_dir: Path, device: str = "cuda:0",
         anchor_ref = str(actor_anchors.get(aid, {}).get(mood_key, actor_anchors.get(aid, {}).get("base", ("", "")))[0])
         style_dir = beat.get("style", "") or ""
         gem_text = beat.get("geminiText") or beat.get("ttsText") or display_text
+        grok_voice = pick_grok_voice(actor, voice_map) if backend == "grok_tts" else ""
+        grok_text = apply_grok_direction(
+            gem_text, whisper=bool(beat.get("whisper", False)), pace=pace,
+        ) if backend == "grok_tts" else ""
         h = sha_key({
-            "v": 4,
+            "v": 5,
             "actor": aid, "backend": backend, "displayText": display_text, "segments": segments,
-            "gemText": gem_text, "style": style_dir,
+            "gemText": gem_text, "style": style_dir, "grokText": grok_text, "grokVoice": grok_voice,
             "prompt": prompt, "mood": mood_key, "seed": seed, "pace": pace, "xvec": xvec_only,
             "speaker": actor.get("customSpeaker", ""), "anchor": anchor_ref,
         })
@@ -799,25 +848,40 @@ def render_manifest(manifest_path: Path, out_dir: Path, device: str = "cuda:0",
             aligned_beats.append(info)
             continue
 
-        # Fast-path for frontier `gemini_tts`: send full single-turn verbatim `geminiText` with native
-        # `<sigh>`/`<chuckle>`/`<breath>`/`<short pause>`/`<long pause>` + `--style` (ZERO rubberband DSP!)
-        if backend == "gemini_tts":
-            voice_id = actor.get("customSpeaker") or "Kore"
-            lang_code = "en-US" if lang.lower() in ("english", "en", "en-us") else lang
+        # Fast-path for frontier TTS: Gemini keeps native `<sigh>` tags + `--style`.
+        # Grok uses `[sigh]` / `[pause]` tags from the same directed `geminiText`.
+        if backend in ("gemini_tts", "grok_tts"):
             actor_gender = str(actor.get("gender", "")).lower().strip()
             actor_reg = str(actor.get("register", "")).strip()
-            has_laugh = ("<laugh>" in gem_text.lower()) or ("[laugh]" in display_text.lower())
-            print(f"  [GEMINI] #{idx:02d} {aid:6s} [v={voice_id} | style='{style_dir[:42]}']: {gem_text[:68]}", flush=True)
+            has_laugh = (
+                ("<laugh>" in gem_text.lower())
+                or ("[laugh]" in display_text.lower())
+                or ("[laugh]" in grok_text.lower())
+            )
+            if backend == "gemini_tts":
+                voice_id = actor.get("customSpeaker") or "Kore"
+                lang_code = "en-US" if lang.lower() in ("english", "en", "en-us") else lang
+                print(f"  [GEMINI] #{idx:02d} {aid:6s} [v={voice_id} | style='{style_dir[:42]}']: {gem_text[:68]}", flush=True)
+            else:
+                voice_id = grok_voice
+                lang_code = lang
+                print(f"  [GROK] #{idx:02d} {aid:6s} [v={voice_id}]: {grok_text[:68]}", flush=True)
             all_expected_words: list[dict[str, str]] = []
             for seg in segments:
                 all_expected_words.extend(seg.get("expectedWords") or [])
             best_y, best_qa, best_score = None, None, -1e9
             cur_style = style_dir
             for attempt in range(3):
-                raw, sr = engine.render_gemini_tts(
-                    text=gem_text, voice=voice_id, style=cur_style, language=lang_code,
-                    tmp_dir=tmp_dir, tag=f"{idx}_{attempt}",
-                )
+                if backend == "gemini_tts":
+                    raw, sr = engine.render_gemini_tts(
+                        text=gem_text, voice=voice_id, style=cur_style, language=lang_code,
+                        tmp_dir=tmp_dir, tag=f"{idx}_{attempt}",
+                    )
+                else:
+                    raw, sr = engine.render_grok_tts(
+                        text=grok_text, voice=voice_id, language=lang_code, speed=pace,
+                        tmp_dir=tmp_dir, tag=f"{idx}_{attempt}",
+                    )
                 y48 = clean_speech_clip(resample_audio(raw, sr, TARGET_SR), TARGET_SR, lead_ms=35.0, trail_ms=70.0)
                 sf.write(wav_path, y48, TARGET_SR, subtype="PCM_16")
                 if skip_align or not all_expected_words:
@@ -833,7 +897,7 @@ def render_manifest(manifest_path: Path, out_dir: Path, device: str = "cuda:0",
                     best_score, best_y, best_qa = eff_score, y48.copy(), qa
                 if qa["matchScore"] >= 0.88 and reg_ok:
                     break
-                if not reg_ok and actor_gender:
+                if backend == "gemini_tts" and not reg_ok and actor_gender:
                     hint = f"{actor_reg} {actor_gender} voice".strip()
                     if hint.lower() not in cur_style.lower():
                         cur_style = f"{hint}, {cur_style}".strip(", ")
@@ -987,8 +1051,29 @@ def main():
     ap.add_argument("--device", default="cuda:0", help="PyTorch GPU device (default cuda:0)")
     ap.add_argument("--force", action="store_true", help="Ignore line/anchor cache and re-render")
     ap.add_argument("--skip-align", action="store_true", help="Skip faster_whisper alignment")
+    ap.add_argument(
+        "--provider",
+        choices=("auto", "gemini", "grok"),
+        default=None,
+        help="Frontier TTS provider for this run. Default auto honors each actor/line backend "
+             "(Gemini unless the manifest says grok_tts). grok remaps gemini_tts lines to Grok.",
+    )
+    ap.add_argument(
+        "--voice-map",
+        type=Path,
+        default=None,
+        help="JSON object mapping actor id or Gemini customSpeaker to a Grok voice_id",
+    )
     args = ap.parse_args()
-    render_manifest(args.manifest, args.out, device=args.device, force=args.force, skip_align=args.skip_align)
+    try:
+        render_manifest(
+            args.manifest, args.out, device=args.device, force=args.force,
+            skip_align=args.skip_align, provider=args.provider,
+            voice_map=load_voice_map(args.voice_map),
+        )
+    except GrokTtsError as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        raise SystemExit(2) from err
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ type
     tbQwenCustom = "qwen_custom"
     tbF5Clone = "f5_clone"
     tbGeminiTts = "gemini_tts"
+    tbGrokTts = "grok_tts"
 
   VoiceRegister* = enum
     vrBass = "deep bass"
@@ -90,6 +91,7 @@ type
     language*: string
     backend*: TtsBackend
     customSpeaker*: string
+    grokSpeaker*: string
     refAudioPath*: string
     anchorText*: string
     moodAnchors*: seq[MoodAnchor]
@@ -619,6 +621,7 @@ func toManifestJson*(scene: DialogueScene): string =
       "language": if a.language.len > 0: a.language else: "English",
       "backend": $a.backend,
       "customSpeaker": a.customSpeaker,
+      "grokSpeaker": a.grokSpeaker,
       "refAudioPath": a.refAudioPath,
       "castingPrompt": buildCastingPrompt(a),
       "anchorText": a.anchorText,
@@ -925,8 +928,8 @@ macro dialogueScene*(sceneIdent: untyped, body: untyped): untyped =
           beatVal.ttsText = parsedRun.ttsText
           beatVal.geminiText = parsedRun.geminiText
           beatVal.segments = parsedRun.segments
-          doAssert beatVal.displayText.len > 0 or `actorSym`.backend == tbGeminiTts,
-            "Line " & $`lineNo` & " has no words. Only tbGeminiTts performs a sigh or laugh alone"
+          doAssert beatVal.displayText.len > 0 or `actorSym`.backend in {tbGeminiTts, tbGrokTts},
+            "Line " & $`lineNo` & " has no words. Only tbGeminiTts or tbGrokTts performs a sigh or laugh alone"
           doAssert validateBeat(beatVal),
             "Invalid dialogue beat at line " & $`lineNo` & " for actor " & beatVal.actorId
           beatVal
