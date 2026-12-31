@@ -2,9 +2,17 @@
 ## Uses the C ABI at https://www.openimagedenoise.org/documentation.html
 import std/[algorithm, dynlib, locks, os, strutils]
 import ./director
+when defined(macosx):
+  import ./maclibs
 
 const
-  OidnLibNames = ["libOpenImageDenoise.so.2", "libOpenImageDenoise.so"]
+  OidnLibNames = when defined(macosx): ["libOpenImageDenoise.2.dylib", "libOpenImageDenoise.dylib"]
+                 else: ["libOpenImageDenoise.so.2", "libOpenImageDenoise.so"]
+  ## OIDN's own numbers for the kind of card, and for memory it can share with the renderer.
+  ## A Mac has one memory, which both processors see.
+  cardKind = when defined(macosx): 5 else: 4       # Metal, HIP
+  cardStorage = when defined(macosx): 1 else: 2    # host, device
+  cardModule = when defined(macosx): "libOpenImageDenoise_device_metal" else: "libOpenImageDenoise_device_hip.so"
   RepoBuildDir = currentSourcePath().parentDir().parentDir().parentDir() / "build"
 
 type
@@ -70,7 +78,7 @@ proc dirHasHipModule(dir: string): bool =
     return false
   for kind, entry in walkDir(dir):
     if kind in {pcFile, pcLinkToFile}:
-      if extractFilename(entry).startsWith("libOpenImageDenoise_device_hip.so"):
+      if extractFilename(entry).startsWith(cardModule):
         return true
   false
 
@@ -156,6 +164,11 @@ proc oidnLibraryCandidates*(
       let p = libDir / name
       if fileExists(p):
         pushUnique(p)
+
+  when defined(macosx):
+    for folder in macLibraryFolders():
+      for name in OidnLibNames:
+        if fileExists(folder / name): pushUnique(folder / name)
 
   # 3. Standard system paths via dlopen search.
   for name in OidnLibNames:
@@ -417,7 +430,6 @@ when not defined(sculptProduction):
     if state.width==w and state.height==h:return
     state.clearFilter()
     const float3=3
-    const deviceStorage=2
     state.filter=oidnNewFilter(state.device,"RT")
     if state.filter==nil:
       check(state.device)
@@ -425,7 +437,7 @@ when not defined(sculptProduction):
     for i,key in ["color","albedo","normal","output"]:
       let stride=if shared or i==0:sizeof(Vec4) else:sizeof(Vec3)
       let bytes=if shared:sharedImageBytes(w,h) else:w*h*stride
-      let b=oidnNewBufferWithStorage(state.device,csize_t(bytes),deviceStorage)
+      let b=oidnNewBufferWithStorage(state.device,csize_t(bytes),cardStorage)
       if b==nil:
         check(state.device)
         raise newException(IOError,"Cannot allocate HIP image")
@@ -448,11 +460,10 @@ when not defined(sculptProduction):
   proc openHip(model:string):ref HipState =
     ## Match the physical card by model. OIDN and EGL indices differ. Keep
     ## this closure for the take to reuse the network and device allocations.
-    const hip=4
     var state:ref HipState
     new state
     for id in 0.cint..<oidnGetNumPhysicalDevices():
-      if oidnGetPhysicalDeviceInt(id,"type")==hip and $oidnGetPhysicalDeviceString(id,"name")==model:
+      if oidnGetPhysicalDeviceInt(id,"type")==cardKind and $oidnGetPhysicalDeviceString(id,"name")==model:
         state.device=oidnNewDeviceByID(id)
         break
     if state.device==nil:

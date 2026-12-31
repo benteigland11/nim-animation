@@ -6,7 +6,11 @@
 import std/[tables, sets, math, importutils]
 import ./api, ./trace
 
-const lib = "libembree4.so.4"
+when defined(macosx):
+  from ./maclibs import macLibrary
+  template lib:string=macLibrary("libembree4.4.dylib")  # Asked for as the program loads, before any variable is set.
+else:
+  const lib = "libembree4.so.4"
 {.push dynlib: lib, importc, cdecl, gcsafe.}
 proc rtcNewDevice(config: cstring): pointer
 proc rtcNewScene(device: pointer): pointer

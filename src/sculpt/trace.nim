@@ -2,7 +2,11 @@
 import std/[sets, tables, math, locks]
 import ./api
 
-const lib = "libembree4.so.4"
+when defined(macosx):
+  from ./maclibs import macLibrary
+  template lib:string=macLibrary("libembree4.4.dylib")  # Asked for as the program loads, before any variable is set.
+else:
+  const lib = "libembree4.so.4"
 type
   Ray {.byref.} = object
     origin: Vec3

@@ -23,6 +23,10 @@ Treat Nim like Lisp: **keep moving up the layers of abstraction instead of manua
 - **Skills:** [write-scene](.agents/skills/write-scene/SKILL.md) (story & pacing), [compose-scene](.agents/skills/compose-scene/SKILL.md) (staging & render), [sculpt-craft](.agents/skills/sculpt-craft/SKILL.md) (modeling, cast & physics), [lookdev-and-audio](.agents/skills/lookdev-and-audio/SKILL.md) (light, sound & QA), [grow-the-language](.agents/skills/grow-the-language/SKILL.md) (Nim metaprogramming & DSLs).
 - **Departments:** [lookdev](departments/lookdev/DEPARTMENT.md), [sound-design](departments/sound-design/DEPARTMENT.md), [voice](departments/voice/DEPARTMENT.md), [music](departments/music/DEPARTMENT.md).
 
+## Keep it fast
+- **Hunt for speed in every job, rendering and compiling alike.** Time what you run. When a step takes longer than its work deserves, find the waste and fix it in the engine or the tools, so every later job gains. Never pay for speed with picture quality, and prove the result is unchanged.
+- Slow compile: `./sculpt build` and [Keep builds fast](examples/sculpt/AUTHORING.md#keep-builds-fast).
+
 ## Check your work
 - Use the built-in checks before rendering, and run the tests for what you touched.
 - Review the rendered result yourself, including the start, the key moments and the end.

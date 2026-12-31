@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Look up a shot technique, scaffold/inspect/sheet scenes, or run linked tests."""
+from __future__ import annotations  # The Mac's own Python is 3.9.
 import argparse
 from contextlib import contextmanager
 import json
@@ -20,8 +21,14 @@ PIPELINES_GUIDE = ROOT / "docs/PIPELINES.md"
 # Optional project catalog, kept with private film sets.
 FILM_GUIDE = ROOT / "world/CATALOG.md"
 sys.dont_write_bytecode = True
+# On a Mac, tools/setup_mac.sh keeps Pillow and NumPy here for the Python that ran it.
+MAC_PYTHON = ROOT / f"build/mac/python{sys.version_info[0]}.{sys.version_info[1]}"
+if MAC_PYTHON.is_dir():
+    os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(MAC_PYTHON), os.environ.get("PYTHONPATH")]))
 sys.path.insert(0, str(ROOT / "cg/universal_bm25_rank_python/src"))
+sys.path.insert(1, str(ROOT / "tools"))
 from bm25_rank import Bm25Index, DEFAULT_STOPWORDS
+import sculpt_build
 
 # Public symbols in an include belong to the enclosing module.
 INCLUDES = {"strideposture": "procession", "dynamicwalk": "recovery", "departure": "procession", "humanwall": "tailoring", "legcloth": "procession", "bodysurface": "procession", "gpu_finish": "gpu_trace", "gpu_refit": "gpu_trace", "gpu_ray": "gpu_trace", "dual_surface": "surface", "diction": "speech", "hairlocks": "coiffure", "hairdrape": "casting", "checkpoint_io": "dynamics", "transport": "studio", "spectral_transport": "studio"}
@@ -232,6 +239,7 @@ BRIEF_SECTIONS = {
         "  4. Diff/Sheet: ./sculpt sheet --compare before.png after.png --out diff.png   |   ./sculpt sheet frames/ --out sheet.png --audit audit.json",
         "  5. Studio:     ./sculpt turntable asset.nim [--rigs overcast,rake,night] [--meter]  |  ./sculpt comp aov_dir/ --out graded.png  |  ./sculpt dailies --wipe v1.mp4 v2.mp4 --out wipe.mp4",
         "  6. Deliver:    ./sculpt deliver frames/ --out master.mp4 [--audio mix.wav] [--mobile mobile.mp4] [--check-motion] [--json]",
+        "  Slow compile:  ./sculpt build film.nim -o build/film [nim flags] keeps its cache and skips a build with nothing changed; --quick for looks",
         "  7. Audio/Test: ./sculpt audio-check mix.wav [--json]   |   ./sculpt test <topic_or_file>   |   ./sculpt find <query>   |   ./sculpt examples",
     ],
 }
@@ -714,16 +722,23 @@ def resolve_test_file(target):
     return None
 
 
+def build_quick(source):
+    """The one build that inspect, scout and turntable share, so the second of them compiles nothing."""
+    return sculpt_build.build(source, ["-d:release", "--threads:on"], quick=True)
+
+
 def run_nim_test(label, test_path, flags=None, check_oidn=False):
     with quota_safe_tempdir(prefix="sculpt-test-") as tmp:
-        command = ["nim", "c", "-r", "--hints:off", "-d:release", "--path:src", "--path:.",
-                   f"--nimcache:{tmp}/cache", f"-o:{tmp}/verify"]
-        if check_oidn:
-            command.append("-d:checkOidn")
         print(f"Testing {label} with {test_path}", flush=True)
         for flag in (flags or [None]):
-            subprocess.run(command + ([flag] if flag else []) + [test_path],
-                           cwd=ROOT, env=dict(os.environ, TMPDIR=tmp), check=True)
+            defines = ["-d:checkOidn"] * check_oidn + [flag] * bool(flag)
+            built = sculpt_build.build(test_path if Path(test_path).is_absolute() else ROOT / test_path,
+                                       ["-d:release", *defines])
+            if built.output:
+                print(built.output, flush=True)
+            if not built.ok:
+                raise subprocess.CalledProcessError(1, ["nim", "c", *defines, test_path])
+            subprocess.run([str(built.binary)], cwd=ROOT, env=dict(os.environ, TMPDIR=tmp), check=True)
 
 
 def test(topic):
@@ -1198,13 +1213,15 @@ def cmd_inspect(scene_str, frames="0,24", audio_path=None, as_json=False):
             raise FileNotFoundError(f"Scene file not found: {scene_str}")
     scene_path = scene_path.resolve()
 
-    cache_dir = quota_safe_cache_dir("sculpt_inspect_cache")
-    check_cmd = [
-        "nim", "check", "--hints:off", "--path:src", "--path:.",
-        f"--nimcache:{cache_dir}", str(scene_path),
-    ]
-    check_proc = subprocess.run(check_cmd, cwd=ROOT, capture_output=True, text=True)
-    compile_ok = check_proc.returncode == 0
+    source_text = scene_path.read_text(encoding="utf-8")
+    supports_inspect = ("--inspect" in source_text) or ("auditScene" in source_text) or ("runSceneCli" in source_text)
+    if supports_inspect:  # Building it checks it.
+        built = build_quick(scene_path)
+        compile_ok, compile_said = built.ok, built.output
+    else:
+        check_proc = subprocess.run(["nim", "check", "--hints:off", "--path:src", "--path:.", str(scene_path)],
+                                    cwd=ROOT, capture_output=True, text=True)
+        compile_ok, compile_said = check_proc.returncode == 0, check_proc.stderr or check_proc.stdout
 
     report = {
         "scene": str(scene_path),
@@ -1215,41 +1232,27 @@ def cmd_inspect(scene_str, frames="0,24", audio_path=None, as_json=False):
         "ok": compile_ok,
     }
     if not compile_ok:
-        report["compileStderr"] = (check_proc.stderr or check_proc.stdout).strip()
-
-    source_text = scene_path.read_text(encoding="utf-8")
-    supports_inspect = ("--inspect" in source_text) or ("auditScene" in source_text) or ("runSceneCli" in source_text)
+        report["compileStderr"] = compile_said.strip()
 
     if compile_ok and supports_inspect:
         with quota_safe_tempdir(prefix="sculpt-inspect-") as tmp:
-            bin_path = Path(tmp) / "inspect_bin"
-            compile_cmd = [
-                "nim", "c", "--hints:off", "-d:release", "--path:src", "--path:.",
-                f"--nimcache:{cache_dir}", f"-o:{bin_path}", str(scene_path),
-            ]
-            cproc = subprocess.run(compile_cmd, cwd=ROOT, capture_output=True, text=True,
-                                   env=dict(os.environ, TMPDIR=tmp))
-            if cproc.returncode != 0:
-                report["ok"] = False
-                report["inspectError"] = (cproc.stderr or cproc.stdout).strip()
+            rproc = subprocess.run(
+                [str(built.binary), "--inspect", f"--frames={frames}"],
+                cwd=ROOT, capture_output=True, text=True,
+                env=dict(os.environ, TMPDIR=tmp),
+            )
+            parsed = extract_json_payload(rproc.stdout)
+            if parsed is not None:
+                report["audit"] = parsed
+                audit_ok = parsed.get("ok")
+                if audit_ok is None:
+                    audit_ok = str(parsed.get("status", "PASS")).upper() != "FAIL"
+                report["ok"] = report["ok"] and bool(audit_ok) and (rproc.returncode == 0)
             else:
-                rproc = subprocess.run(
-                    [str(bin_path), "--inspect", f"--frames={frames}"],
-                    cwd=ROOT, capture_output=True, text=True,
-                    env=dict(os.environ, TMPDIR=tmp),
-                )
-                parsed = extract_json_payload(rproc.stdout)
-                if parsed is not None:
-                    report["audit"] = parsed
-                    audit_ok = parsed.get("ok")
-                    if audit_ok is None:
-                        audit_ok = str(parsed.get("status", "PASS")).upper() != "FAIL"
-                    report["ok"] = report["ok"] and bool(audit_ok) and (rproc.returncode == 0)
-                else:
-                    report["auditRaw"] = rproc.stdout.strip()
-                    if rproc.returncode != 0:
-                        report["ok"] = False
-                        report["inspectError"] = rproc.stderr.strip() or f"Exit code {rproc.returncode}"
+                report["auditRaw"] = rproc.stdout.strip()
+                if rproc.returncode != 0:
+                    report["ok"] = False
+                    report["inspectError"] = rproc.stderr.strip() or f"Exit code {rproc.returncode}"
 
     if audio_path:
         audio_ok, audio_results = run_audio_validator(audio_path)
@@ -1407,19 +1410,12 @@ def cmd_scout(scene_str, frames="0,24,48", width=608, spp=2, light_sweep=False,
         out_dir = (ROOT / "build" / f"{scene_path.stem}{suffix}").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    cache_dir = quota_safe_cache_dir("sculpt_scout_cache")
     scout_payload = None
     with quota_safe_tempdir(prefix="sculpt-scout-") as tmp:
-        bin_path = Path(tmp) / "scout_bin"
-        compile_cmd = [
-            "nim", "c", "--hints:off", "-d:release", "--threads:on",
-            "--path:src", "--path:.",
-            f"--nimcache:{cache_dir}", f"-o:{bin_path}", str(scene_path),
-        ]
-        cproc = subprocess.run(compile_cmd, cwd=ROOT, capture_output=True, text=True,
-                               env=dict(os.environ, TMPDIR=tmp))
-        if cproc.returncode != 0:
-            err_text = (cproc.stderr or cproc.stdout).strip()
+        built = build_quick(scene_path)
+        bin_path = built.binary
+        if not built.ok:
+            err_text = built.output.strip()
             if as_json:
                 print(json.dumps({"ok": False, "scene": str(scene_path), "compileError": err_text}, indent=2))
             else:
@@ -1579,19 +1575,12 @@ def cmd_turntable(asset_str, rigs="overcast,rake,night", angles="0,90,180,270",
         out_dir = (ROOT / "build" / f"{asset_path.stem}_turntable").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    cache_dir = quota_safe_cache_dir("sculpt_turntable_cache")
     tt_payload = None
     with quota_safe_tempdir(prefix="sculpt-turntable-") as tmp:
-        bin_path = Path(tmp) / "turntable_bin"
-        compile_cmd = [
-            "nim", "c", "--hints:off", "-d:release", "--threads:on",
-            "--path:src", "--path:.",
-            f"--nimcache:{cache_dir}", f"-o:{bin_path}", str(asset_path),
-        ]
-        cproc = subprocess.run(compile_cmd, cwd=ROOT, capture_output=True, text=True,
-                               env=dict(os.environ, TMPDIR=tmp))
-        if cproc.returncode != 0:
-            err_text = (cproc.stderr or cproc.stdout).strip()
+        built = build_quick(asset_path)
+        bin_path = built.binary
+        if not built.ok:
+            err_text = built.output.strip()
             if as_json:
                 print(json.dumps({"ok": False, "asset": str(asset_path), "compileError": err_text}, indent=2))
             else:
@@ -1859,6 +1848,12 @@ def cmd_story(plan_str, out=None, against=None, as_json=False):
     return 1 if any(n["severity"] == "problem" for n in plan["notes"]) else 0
 
 
+def cmd_build():
+    """Everything after `build` belongs to the tool, which has its own --help."""
+    sys.argv = sys.argv[1:]
+    return sculpt_build.main()
+
+
 def display(item, expanded):
     names = ", ".join(item["definitions"])
     first = next(iter(item["definitions"].values()))[0]
@@ -2026,11 +2021,16 @@ def build_parser():
     p_deliver.add_argument("--clean-frames", action="store_true",
                            help="Remove source frame files after encode & verification pass")
     p_deliver.add_argument("--json", action="store_true")
+
+    commands.add_parser("build", add_help=False,
+                        help="Compile a film or scene, keeping the cache and skipping a build with nothing changed")
     return cli, p_sheet
 
 
 def main():
     cli, p_sheet = build_parser()
+    if sys.argv[1:2] == ["build"]:
+        return cmd_build()
     args = cli.parse_args()
     if not args.command:
         cli.print_help()

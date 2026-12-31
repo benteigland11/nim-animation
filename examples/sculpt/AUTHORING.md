@@ -45,6 +45,23 @@ nim c -d:release --path:src -o:/tmp/review /tmp/myshot.nim
 /tmp/pick /tmp/revision/0022 480 270
 ```
 
+## Keep builds fast
+
+Nim reads the whole engine again on one core for every build, about 7 seconds for a scene, even when nothing changed. A fresh `--nimcache` folder also sends every module through the C compiler.
+
+| What you are doing | Use | After an edit to the scene |
+| --- | --- | --- |
+| Checking and looking | `./sculpt inspect`, `scout`, `turntable` | About 2 seconds. They share one incremental build, so the second of them compiles nothing |
+| Building a film | `./sculpt build film.nim -o build/film -d:sculptDevelopment -d:animWithGl` | An ordinary build with a kept cache. With nothing changed it takes 0.1 seconds |
+| Running a linked test | `./sculpt test <topic>` | The same. The test itself always runs |
+
+- **The incremental compiler** is Nim's own `nim ic`, which is experimental. It cannot build the GPU tracer, so films do not use it. If it breaks on good code, the ordinary compiler takes over for an hour. A Mac always uses the ordinary one, about 8 seconds after an edit on an M1, because Apple's C compiler rejects what `nim ic` writes.
+- **Find slow modules.** Time `nim check` on a file that only imports the one you suspect. Import the narrow module, not one that pulls in the cast or the audits.
+- **What did not help:** a Nim compiler rebuilt for the processor (9% faster), and one cache shared by all the tests in `check.sh`.
+- **Files that C includes.** Nim does not see changes to them. Put a hash of them in the flags of `{.compile.}`, as [gpu_trace.nim](../../src/sculpt/gpu_trace.nim) does.
+
+The caches are in `build/nimcache`. Delete that folder at any time. [test_sculpt_build.py](../../tests/sculpt/test_sculpt_build.py) checks that a build never hands back an old program.
+
 ## Block and perform a scene
 
 For a multi-camera scene with persistent objects, start with [Vale’s office](../office/README.md), `./sculpt show staging` and `./sculpt show stage-cast`. Write blocking, gaze, prop ownership and cuts together in `directScene`. Rehearse changes with `./sculpt test staging` before binding the cast. The office example follows one cup between two performers, including a cut away to a moving vehicle. Use `reading` to attach actor dialogue and `contact` to lock a pickup to a recorded word.
@@ -166,6 +183,8 @@ Call `movie.renderGpuFinal(dir, first, past, device)` for the cinematic 2×
 sensor, temporal sampling, HIP denoising and overlapping scene preparation.
 A native preset keeps its resolution. Use the production CPU preset for sign-off.
 The GPU paths share the same material approximations. Check a matching production frame before signing off on skin, hair or lighting.
+
+On an Apple Silicon Mac the same call and flags use Metal. See [Render on a Mac](#render-on-a-mac).
 
 | What you need to see | Café runner | Engine call for an edit | Channel |
 | --- | --- | --- | --- |
@@ -519,6 +538,18 @@ Tracing runs in bounded bands using absolute pixel coordinates and the same per-
 The tracer and HIP denoiser share colour, albedo, normal and filtered images. Motion reprojection, clipping, detail recovery, glow and grading run on the card. The CPU still composes the scene, poses actors, evaluates legacy vertex shaders, matches piece transforms, and receives the finished image, depth and IDs. A requested `.lin` also transfers the stabilized linear result before film. Resident material approximations still apply.
 
 Use elapsed frame time to compare modes. `gpuExecMs` measures tracing alone. `hipMs` and `finishMs` describe the integrated filter and finishing passes. `historyReused` indicates a continuous stream. Each pixel still has to pass visibility and colour checks. Allow for the initial tree build, network and shader setup.
+
+### Render on a Mac
+
+Run `tools/setup_mac.sh` once. It checks each download and keeps everything in `build/mac`. Then build with the usual `-d:sculptDevelopment -d:animWithGl`. Leave off `-d:sculptRayQuery`, `-d:sculptGlOnly` and `-d:sculptGpuDeform`, which choose between Linux paths.
+
+- **Which GPU.** A Mac has one, so a film that names a Radeon uses the Mac's instead. The denoiser runs on it too, where Linux uses HIP.
+- **First run.** Each shader is translated to Metal once and kept in `~/Library/Caches/nim-animation/metal`.
+- **The picture.** Noise is drawn from the same numbers, so frames match Linux closely but not byte for byte. Finish a film on the machine that started it.
+- **Speed.** An M1 takes about 15 seconds for a 1680 × 720 frame of *Switchback* at 12 samples. `SCULPT_METAL_LOG=1` prints the time of each GPU job.
+- **Checking a change.** Run [gpu_film.nim](../../tests/sculpt/gpu_film.nim) on both machines with a folder to keep the frames, then compare the folders with [gpu_film_same.py](../../tests/sculpt/gpu_film_same.py).
+
+Tested on an M1 with macOS 26.
 
 ### Cache stationary set materials
 

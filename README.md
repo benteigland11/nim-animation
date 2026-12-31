@@ -24,6 +24,8 @@ Every frame here was built and rendered by this engine. The geometry, motion, ma
 
 You need Linux, [Nim 2.4.4](https://nim-lang.org/install.html), Python 3.10 or newer, Embree 4 and FFmpeg with libx264. Some features also use Cairo, Open Image Denoise 2 or a Vulkan or OpenGL GPU. Search and browsing need only Python.
 
+**On a Mac with Apple Silicon**, install Nim, FFmpeg and cmake, then run `tools/setup_mac.sh`. It puts the other libraries in `build/mac`, and renders use the Mac's own GPU through Metal. The rest of this page works the same way. Linux is still where the films are made: an M1 draws the same picture, but takes several times as long as a desktop graphics card. [What differs on a Mac](examples/sculpt/AUTHORING.md#render-on-a-mac).
+
 **Want transforming robots or breaking walls?** Those also need [nim-physics](https://github.com/benteigland11/nim-physics), which works out how heavy parts swing, fall and collide. Everything else runs without it. [Set it up](physics/README.md) before trying the `transformer` or `destruction` starters.
 
 ```sh
@@ -73,6 +75,8 @@ This is the sheet for [Chipped](examples/chipped/README.md), a 22-second film ab
 ## Work with an agent
 
 The project is designed for coding agents as well as people. [AGENTS.md](AGENTS.md) sets the working habits, and `./sculpt examples` ([docs/EXAMPLES.md](docs/EXAMPLES.md)) indexes flagship worked shots. Five focused skills under `.agents/skills` point straight to live APIs and references: [write-scene](.agents/skills/write-scene/SKILL.md) (story & pacing), [compose-scene](.agents/skills/compose-scene/SKILL.md) (staging & render), [sculpt-craft](.agents/skills/sculpt-craft/SKILL.md) (geometry, cast, physics & VFX), [lookdev-and-audio](.agents/skills/lookdev-and-audio/SKILL.md) (light, metering, sound, voice & music), and [grow-the-language](.agents/skills/grow-the-language/SKILL.md) (climbing abstraction layers with Nim metaprogramming & DSLs). Specialist workstation workflows live in [lookdev](departments/lookdev/DEPARTMENT.md), [sound-design](departments/sound-design/DEPARTMENT.md), [voice](departments/voice/DEPARTMENT.md), and [music](departments/music/DEPARTMENT.md). `find`, `list`, `show` and `inspect` accept `--json`.
+
+**Have your agent hunt for speed as it works**, in rendering and in compiling. Films are made by looking, changing and looking again, so every second saved comes back hundreds of times. [AGENTS.md](AGENTS.md#keep-it-fast) asks for this in every job: time each step, fix the waste in the engine, and prove the picture is unchanged. `./sculpt build` [skips compiling what has not changed](examples/sculpt/AUTHORING.md#keep-builds-fast).
 
 ## Find your way around
 
