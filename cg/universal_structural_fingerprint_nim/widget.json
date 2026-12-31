@@ -1,0 +1,22 @@
+{
+  "meta": {
+    "id": "universal-structural-fingerprint-nim",
+    "name": "Structural Fingerprint",
+    "version": "1.0.0",
+    "domain": "universal",
+    "tags": [
+      "hash",
+      "fingerprint",
+      "change-detection",
+      "cache-key",
+      "macro",
+      "compile-time"
+    ]
+  },
+  "description": "Fingerprint the contents of any Nim value by walking its type at compile time. New fields are covered automatically, and a field that cannot be compared, such as a callback, stops the build.",
+  "tech_stack": {
+    "language": "nim",
+    "dependencies": []
+  },
+  "custom_notes": ""
+}

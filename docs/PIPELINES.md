@@ -89,7 +89,8 @@ Use for rigid-body impacts, wall fractures, heavy combat choreography, and coupl
 4. **Coupled 48 kHz foley & QA:** Drive dry foley atoms or fracture impacts from the baked contact ticks (`departments/sound-design`), then pass `./sculpt audio-check <mix.wav>`.
    For [Underdog](../examples/underdog/README.md#sound-design), run `bash examples/underdog/rescore.sh build/underdog-film evidence/underdog` to remix a finished cut from its own cues. This copies the picture stream, verifies its hash and checks audio duration. Use `examples/rematch/voices.nim` with `--action examples/underdog/foley` to drive the two machines from joint speed and free flight. Mix panel travel and impacts separately. The older `--split` mode exposes Rematch stems.
 5. **Linear AOV compositing:** Balance volumetric dust optical depth, sparks/emission glow, and vector motion blur via `./sculpt comp <aov_dir> --out <graded.png> --meter`.
-6. **Delivery:** Encode and verify frame uniqueness and synced audio via `./sculpt deliver <frames_dir> --out <master.mp4> --audio <mix.wav> --check-motion`.
+6. **Iterate without rendering it all again:** Give each version its own folder beside the last (`build/film1`, `build/film2`) and render with [frames.py](../examples/rematch/frames.py). Shots that would come out the same are linked from the last version, see `./sculpt show changed-shots`. Settle blocking and cameras on `board` previews and `scout` stills first, since those cost seconds.
+7. **Delivery:** Encode and verify frame uniqueness and synced audio via `./sculpt deliver <frames_dir> --out <master.mp4> --audio <mix.wav> --check-motion`.
 
 ---
 

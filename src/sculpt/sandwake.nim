@@ -231,11 +231,10 @@ func dustGlsl*(w:DustWake,haze=0.004'f32,ceiling=0'f32,air=AirLight()):string =
   result="#define SCULPT_CAMERA_AIR\nconst vec3 dustWind=vec3(" & xyz(w.wind) & ");\n" &
     "const float dustHaze=" & n(haze) & ";\nconst vec4 jets[]=vec4[](\n"
   for i,c in w.cues:
-    if i>0:result.add ",\n"
-    result.add "vec4(" & xyz(c.point) & "," & n(c.start) & "),vec4(" & xyz(c.velocity) & "," & n(c.duration) &
-      "),vec4(" & n(c.radius) & "," & n(c.lift) & "," & n(c.density) & "," & n(float32(ord(c.packetCount>0))) & ")"
-  result.add """
-);
+    # Each cue on its own line, with the seconds it is in the air. See `timed` in sameshot.
+    result.add (if i>0:"," else:"") & "vec4(" & xyz(c.point) & "," & n(c.start) & "),vec4(" & xyz(c.velocity) & "," & n(c.duration) &
+      "),vec4(" & n(c.radius) & "," & n(c.lift) & "," & n(c.density) & "," & n(float32(ord(c.packetCount>0))) & ") //@ " & n(c.start) & " " & n(c.start+c.duration) & "\n"
+  result.add """);
 vec3 cameraHaze(vec3 ray,float reach,vec3 color) {
   float back=max(0.,dot(ray,sunDirOneMinusCos.xyz));
   float farTau=dustHaze*max(0.,min(reach,480.)-13.)*exp(-max(0.,ray.y)*9.);

@@ -3,6 +3,7 @@
 import std/[os,strutils,times,monotimes,json]
 import ./effects, ./denoise, ./casting
 when defined(sculptGpuDeform):import ./strand_pose
+when defined(sculptDevelopment) and defined(animWithGl):import ./sameshot
 import ../clock/api as clock
 export effects
 
@@ -33,6 +34,8 @@ type FinalRender* = object
   when defined(sculptDevelopment) and defined(animWithGl):
     device:string
     adaptive,uncertainty:bool
+    printer:proc():Printer {.closure.}  # Not the printer itself, so that settings can be a `const`.
+  earlier:seq[string]
   overlayName:string
   overlayFn:LinearOverlay
   postLinear*:PostLinear
@@ -81,6 +84,15 @@ func withOverlay*(preset:FinalRender,name:string,overlay:LinearOverlay):FinalRen
   result.capture=preset.settings.overlaid(overlay)
   result.overlayName=name
   result.overlayFn=overlay
+
+func reusing*(preset:FinalRender,films:openArray[string]):FinalRender =
+  ## Folders of frames from earlier versions of this film, newest first. Before a shot is
+  ## rendered its scenes are posed and compared with theirs, see `sameshot`. When nothing
+  ## in it has changed, its finished frames are linked here and it is not rendered again.
+  ## GPU pipeline only. A shot that cannot be compared is always rendered.
+  result=preset
+  for f in films:
+    if f.len>0:result.earlier.add f
 
 func withPostLinear*(preset:FinalRender,fn:PostLinear,name=""):FinalRender =
   ## Run linear-light post-processing (e.g. `CompGrade` or colour balance) on every
@@ -140,9 +152,72 @@ proc complete(path:string,cfg:Take):bool =
 proc shutterPlan(preset:FinalRender,cfg:Take,frame:int):Take =
   if preset.probe==nil:cfg else:cfg.adaptShutter(frame,preset.probe,preset.perSlice,preset.maxSlices)
 
+proc openingFrame(movie:Edit,frame:int,cfg:Take):int =
+  ## The first frame of the shot this one is in. The cue may fall between frames,
+  ## including at fractional rates.
+  let cut=movie.cameraAt(frameTick(frame,cfg)).tick
+  var hi=frame
+  while result<hi:
+    let mid=result+(hi-result) div 2
+    if int64(frameTick(mid,cfg))<int64(cut):result=mid+1
+    else:hi=mid
+
 when defined(sculptDevelopment) and defined(animWithGl):
+  proc laidOver(preset:FinalRender):seq[LinearOverlay] =
+    ## Everything drawn on a finished picture, as it will be drawn.
+    if preset.overlayFn!=nil:result.add preset.overlayFn
+    if preset.postLinear!=nil:
+      let post=preset.postLinear
+      result.add(proc(img:var Image,frame:int,open,close:Tick)=post(img))
+
+  proc reuse(movie:Edit,cfg:Take,preset:FinalRender,base:uint64,dir:string,pending:seq[int]):seq[int] =
+    ## Link every shot that would come out as it did in an earlier film. Returns the rest.
+    var albums:seq[Album]
+    for folder in preset.earlier:
+      if folder!=dir:albums.add album(folder,base)
+    var next=0
+    while next<pending.len:
+      let lo=movie.openingFrame(pending[next],cfg)
+      var last=next
+      while last+1<pending.len and movie.openingFrame(pending[last+1],cfg)==lo:inc last
+      let run=pending[next..last]
+      next=last+1
+      let start=getMonoTime()
+      var left:seq[Album]
+      for a in albums:
+        var whole=a.holds(lo,run[^1]+1)
+        for f in run:whole=whole and complete(a.folder/align($f,4,'0') & ".ppm",cfg)
+        if whole:left.add a
+      if left.len==0:
+        result.add run
+        continue
+      let compose=movie.compositionAt(frameTick(lo,cfg))
+      var prints:seq[(int,Print)]
+      for f in likeliest(lo,run[^1]+1):
+        let plan=preset.shutterPlan(cfg,f)
+        for _,_,t in exposureTicks(f,plan):
+          prints.add (f,preset.printer().print(compose(t),f,plan,preset.laidOver))
+          break
+        for i in countdown(left.high,0):
+          let changed=left[i].changes(f,prints[^1][1])
+          if changed!={}:
+            echo "Frame ",f," is not as in ",left[i].folder,": ",changed
+            left.delete i
+        if left.len==0:break
+      let spent=(getMonoTime()-start).inMilliseconds
+      if left.len==0:
+        result.add run
+        continue
+      for f in run:
+        let name=align($f,4,'0') & ".ppm"
+        try:createHardlink(left[0].folder/name,dir/name)
+        except OSError:copyFile(left[0].folder/name,dir/name)
+      dir.start(lo,base)
+      for (f,p) in prints:dir.write(lo,f,p)
+      echo "Frames ",run[0]," to ",run[^1]," are unchanged. Taken from ",left[0].folder,", compared in ",spent," ms"
+
   proc renderOverlapped(movie:Edit,cfg:Take,preset:FinalRender,history:Stabilizer,lo:int,
-                        missing:openArray[int],dir:string) =
+                        missing:openArray[int],dir:string,base:uint64) =
     # The caller already partitioned by cut. One pending image, one prepared
     # pose. All Nim references, shot callbacks and the GL context stay local.
     # expose composes the later slices of a frame while it traces the earlier ones.
@@ -158,6 +233,15 @@ when defined(sculptDevelopment) and defined(animWithGl):
     var failed:ref CatchableError
     var previous:RenderedFrame
     var unpublished = -1
+    var noted=lo-1
+    let drawn=preset.laidOver
+    if preset.printer!=nil:dir.start(lo,base)
+    proc note(f:int,plan:Take,scene:Exposure) =
+      # While the card is busy. What a later version compares itself with.
+      if noted>=f:return
+      noted=f
+      if preset.printer!=nil:dir.write(lo,f,preset.printer().print(scene,f,plan,drawn))
+    var current=lo
     proc publish() =
       if unpublished<0:return
       let index=unpublished
@@ -165,7 +249,10 @@ when defined(sculptDevelopment) and defined(animWithGl):
       previous.writeFrame(dir/align($index,4,'0'))
       previous=default(RenderedFrame)
     proc acquire(t:Tick):Exposure =
-      if not ready:return compose(t)
+      if not ready:
+        result=compose(t)
+        note(current,plan,result)
+        return
       ready=false
       result=move(staged)
     proc advance() =
@@ -176,6 +263,7 @@ when defined(sculptDevelopment) and defined(animWithGl):
           planned=nextFrame
           for _,_,t in exposureTicks(nextFrame,nextPlan):
             staged=compose(t)
+            note(nextFrame,nextPlan,staged)
             break
           ready=true
         except CatchableError as err:
@@ -188,6 +276,7 @@ when defined(sculptDevelopment) and defined(animWithGl):
       for f in lo..finalFrame:
         let start=getMonoTime()
         nextFrame=f+1
+        current=f
         plan=if planned==f:nextPlan else:preset.shutterPlan(cfg,f)
         var picture=acquire.expose(f,plan,history=history,cutTick=cue.tick,duringTrace=advance,displayOnly=true,upcoming=coming)
         publish() # Also supports a capture that falls back to synchronous execution.
@@ -258,6 +347,15 @@ proc renderFinal*(movie:Edit,dir:string,first,past:int,preset=finalRender(),
     if not resume and fileExists(path):
       raise newException(ValueError,"Frame exists. Use a new directory or resume the same take")
     if not complete(path,cfg):pending.add f
+  var base=0'u64
+  when defined(sculptDevelopment) and defined(animWithGl):
+    if preset.printer!=nil:
+      # Which card traced a frame does not count. The shots of one film already share cards.
+      let fixed=copy(spec)
+      for name in ["renderer","tracer"]:
+        if name in fixed:fixed.delete name
+      base=fingerprint((preset.printer().base,$fixed))
+      if preset.earlier.len>0:pending=movie.reuse(cfg,preset,base,dir,pending)
   let history=stabilizer()
   var next=0
   while next<pending.len:
@@ -266,13 +364,7 @@ proc renderFinal*(movie:Edit,dir:string,first,past:int,preset=finalRender(),
     var last=next
     while last+1<pending.len and int64(movie.cameraAt(frameTick(pending[last+1],cfg)).tick)==int64(cut):
       inc last
-    # The cue may fall between frames, including at fractional rates.
-    var lo=0
-    var hi=firstMissing
-    while lo<hi:
-      let mid=lo+(hi-lo) div 2
-      if int64(frameTick(mid,cfg))<int64(cut):lo=mid+1
-      else:hi=mid
+    let lo=movie.openingFrame(firstMissing,cfg)
     history.reset()
     trimProcessHeap()
     if lo<firstMissing:echo "Replaying frames ",lo," to ",firstMissing-1," for history"
@@ -285,7 +377,7 @@ proc renderFinal*(movie:Edit,dir:string,first,past:int,preset=finalRender(),
         postFn(img))
     when defined(sculptDevelopment) and defined(animWithGl):
       if cfg.overlapsFrames and lo<pending[last]:
-        movie.renderOverlapped(runCfg,preset,history,lo,pending.toOpenArray(next,last),dir)
+        movie.renderOverlapped(runCfg,preset,history,lo,pending.toOpenArray(next,last),dir,base)
         next=last+1
         continue
     for f in lo..pending[last]:
@@ -345,6 +437,9 @@ proc renderGpuJobs(jobs:openArray[GpuJob],device:string,preset:FinalRender,
         echo "GPU timing ",pass.timing
         result=move(pass.image)
       gpu=gpu.withPipeline(gpuTransportId("gpuPipeline",gpu.device),process,overlap=overlap)
+      if overlap:
+        let taker=printer(fingerprint((adaptive,uncertainty)),extraMaterialGlsl,shaderBindings)
+        gpu.printer=proc():Printer=taker
       when defined(sculptGpuDeform):
         withStrandCapture:renderJobs()
       else:renderJobs()
@@ -388,6 +483,27 @@ proc renderGpuFinal*(movie:Edit,dir:string,first,past:int,device:string,
   renderGpuJobs([(movie,dir,first,past)],device,preset,resume,extraMaterialGlsl,
                 shaderBindings,hip,resident,pipeline,hero or adaptive or uncertainty,
                 overlap,adaptive or uncertainty,uncertainty)
+
+when defined(sculptDevelopment) and defined(animWithGl):
+  proc printFrames*(movie:Edit,frames:openArray[int],preset:FinalRender,extraMaterialGlsl="",
+                    shaderBindings:seq[typeof(Finish().shader)] = @[],pieces=false) =
+    ## The print of each frame and nothing else. No card. Compare the output of two versions
+    ## of a film to see which frames differ, and in what. `pieces` lists each piece as well.
+    let gpu=preset.nativeDelivery(preset.settings.samples)
+    let taker=printer(0,extraMaterialGlsl,shaderBindings)
+    echo "renderer and film shader ",toHex(taker.base)
+    for f in frames:
+      let plan=gpu.shutterPlan(gpu.settings,f)
+      for _,nominal,t in exposureTicks(f,plan):
+        let scene=movie.compositionAt(nominal)(t)
+        let start=getMonoTime()
+        let p=taker.print(scene,f,plan,gpu.laidOver)
+        var row=align($f,4,'0')
+        for a in Aspect:row.add " " & $a & " " & toHex(p[a])
+        echo row,"   ",(getMonoTime()-start).inMicroseconds.float/1000," ms"
+        if pieces:
+          for q in taker.pieces(scene):echo "  ",align($f,4,'0')," ",toHex(q.print)," ",q.id
+        break
 
 proc renderGpuFrames*(movie:Edit,dirs:openArray[string],frames:openArray[int],device:string,
                       preset:FinalRender,extraMaterialGlsl="",

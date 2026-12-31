@@ -87,8 +87,10 @@ proc extent(m:Mesh):tuple[middle:Vec3,size:float32] =
   ((lo+hi)*0.5,length(hi-lo))
 
 type Plates* = object
-  ## Sizes of a machine's pieces, measured once. They do not change with the pose.
-  seen:Table[string,tuple[middle:Vec3,size:float32]]
+  ## Sizes of a machine's pieces before any pose, measured again only when a piece gets a
+  ## new shape. Nothing here may depend on which moment was asked for first: a frame has to
+  ## come out the same alone as in the middle of a film.
+  seen:Table[string,tuple[like:tuple[n:int,a,b,c:Vec3],middle:Vec3,size:float32]]
 
 proc rattle*(a:var Sculpture,first:int,j:Jank,plates:var Plates,t:float32,loose=1'f32,travel=0.011'f32) =
   ## Shake the machine dressed into `a.pieces[first..^1]` at t seconds of its take.
@@ -101,12 +103,17 @@ proc rattle*(a:var Sculpture,first:int,j:Jank,plates:var Plates,t:float32,loose=
     let id=a.pieces[i].id.string
     if id notin j.build.wears or a.pieces[i].mesh.vertices.len==0:continue
     let to=a.pieces[i].toWorld
-    if id notin plates.seen:
-      var e=a.pieces[i].mesh.extent
-      let c=to.cols
-      e.size*=pow(abs(dot(vec3(c[0][0],c[0][1],c[0][2]),cross(vec3(c[1][0],c[1][1],c[1][2]),vec3(c[2][0],c[2][1],c[2][2])))),1/3'f32)
-      plates.seen[id]=e
-    let (middle,size)=plates.seen[id]
+    let n=a.pieces[i].mesh.vertices.len
+    template corner(k:int):Vec3=a.pieces[i].mesh.vertices[k].rawVec3
+    let like=(n,corner(0),corner(n div 2),corner(n-1))
+    if id notin plates.seen or plates.seen[id].like!=like:
+      let e=a.pieces[i].mesh.extent
+      plates.seen[id]=(like,e.middle,e.size)
+    let c=to.cols
+    let scale=pow(abs(dot(vec3(c[0][0],c[0][1],c[0][2]),cross(vec3(c[1][0],c[1][1],c[1][2]),vec3(c[2][0],c[2][1],c[2][2])))),1/3'f32)
+    let middle=plates.seen[id].middle
+    # Rounded past what turning it does to the last digits, so a plate never changes size.
+    let size=plates.seen[id].size*(round(scale*4096)/4096)
     if size>j.height*0.2 or size<j.height*0.006:continue
     let seed=id.hashed
     let l=j.build.wears[id]

@@ -381,13 +381,20 @@ of "slices":
     var n:seq[int]
     for i in r.first.frame..<r.past.frame:n.add cfg.adaptShutter(i,probe,3,fullSlices).slices
     echo &"{$r.angle:10} {n.sum/n.len:5.1f} mean  {n}"
+of "prints":
+  # What a later version compares itself with, for every so many frames. Needs no card. PIECES=1 names what differs.
+  var frames:seq[int]
+  for i in countup(paramStr(5).parseInt,paramStr(6).parseInt-1,paramStr(7).parseInt):frames.add i
+  make().printFrames(frames,settings(fullWide,16,fullHigh,2).followMotion(probe,3,fullSlices).withOverlay(overlayId,trails),
+    extraMaterialGlsl=shader,shaderBindings=bindings,pieces=getEnv("PIECES").len>0)
 of "film","draft":
   let first=paramStr(5).parseInt
   let past=paramStr(6).parseInt
   if first<0 or first>=past or past>timeline.actionEnd.frame:quit "Shot range outside edit"
   let final=paramStr(4)!="draft"
   let quality=if final:settings(fullWide,16,fullHigh,2).followMotion(probe,3,fullSlices).withOverlay(overlayId,trails) else:settings(350,4,150,1).withOverlay(overlayId,trails)
-  make().renderGpuFinal(dir/paramStr(4),first,past,device,quality,extraMaterialGlsl=shader,
+  # EARLIER lists frame folders of older versions. Their unchanged shots are not rendered again.
+  make().renderGpuFinal(dir/paramStr(4),first,past,device,quality.reusing(getEnv("EARLIER").split(PathSep)),extraMaterialGlsl=shader,
     shaderBindings=bindings,pipeline=true)
 of "scout":
   let edit=make()
@@ -395,4 +402,4 @@ of "scout":
     let f=paramStr(i).parseInt
     @[edit.compositionAt(timeline.actionTick(f))].renderGpuSurvey(dir/"scout"/align($f,4,'0'),f,device,
       settings(if getEnv("BIG")=="":350 else:840,(if getEnv("BIG")=="":4 else:16),if getEnv("BIG")=="":150 else:360,1).withOverlay(overlayId,trails),extraMaterialGlsl=shader,shaderBindings=bindings)
-else:quit "Expected preflight, floor, draft, film or scout"
+else:quit "Expected preflight, floor, prints, draft, film or scout"

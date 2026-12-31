@@ -19,6 +19,7 @@ type
     curveMotion*: seq[Slice[int]]  ## Inclusive spans from the last pinned vertex to the free tip.
     curveSegments*: seq[int32]  ## Start vertex index of each linear curve segment (v, v+1).
     vouched:pointer  # This very mesh, once `keep` has checked it. A copy of it is not vouched for.
+    sheet:uint64  # The unbroken surface it is part of, see `sheetOf`. A copy is not.
   Curve* = proc(t: float32): Point[Local] {.closure.}
   Surface* = proc(u, v: float32): Point[Local] {.closure.}
   Warp* = proc(p: Point[Local], u, v: float32): Point[Local] {.closure.}
@@ -122,17 +123,25 @@ proc validate*(mesh: Mesh) =
       if seg < 0 or seg.int + 1 >= nc:
         raise newException(ValueError, "Curve segment index out of range at " & $i)
 
-proc keep*(mesh:Mesh):Mesh {.discardable.} =
+proc keep*(mesh:Mesh,sheet=0'u64):Mesh {.discardable.} =
   ## Check a mesh once and promise never to change it again. A film draws the same car or
   ## the same broken road thousands of times, and a kept mesh is not looked through each
   ## time. Copies are ordinary meshes. To change a kept one, copy it: `Mesh()[]=old[]`.
+  ## Give several the same `sheet` when together with whatever else is drawn there they make
+  ## one surface, and nobody can see where one ends: how it is cut then does not count as a
+  ## change of picture.
   mesh.validate()
   mesh.vouched=cast[pointer](mesh)
+  mesh.sheet=sheet
   mesh
 
 func kept*(mesh:Mesh):bool =
   ## Whether `keep` has checked this very mesh.
   mesh!=nil and mesh.vouched==cast[pointer](mesh)
+
+func sheetOf*(mesh:Mesh):uint64 =
+  ## The seamless surface a kept mesh is a part of, or 0.
+  if mesh.kept:mesh.sheet else:0
 
 proc addFace(m: Mesh, a, b, c: int) =
   let n = cross(m.vertices[b]-m.vertices[a], m.vertices[c]-m.vertices[a]).rawVec3

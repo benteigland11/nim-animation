@@ -7,6 +7,7 @@ import std/[algorithm,math,sequtils,strutils,tables]
 import ./[compose,surface]
 import ./[brawl,ragdoll,rows]
 import ../../cg/modeling_pavement_break_nim/src/pavement_break_lib as pavementLib
+from ../../cg/universal_structural_fingerprint_nim/src/structural_fingerprint_lib import fingerprint
 export pavementLib.Pavement,pavementLib.stamp,pavementLib.drag,pavementLib.heightAt
 
 type
@@ -604,6 +605,7 @@ proc emit*(a:var Sculpture,works:RoadWorks,t:float32,stock:RoadStock,thick=0.13'
       l.held=NaN # Until it is really there.
       others.add (n,still)
     else:ways[n]=3
+  let whole=fingerprint((works.road.lo,works.road.hi,thick))
   let drawn=works.drawAll(flying & others,thick)
   defer:
     for d in drawn:
@@ -621,6 +623,8 @@ proc emit*(a:var Sculpture,works:RoadWorks,t:float32,stock:RoadStock,thick=0.13'
       l.held=others[at-flying.len].t
       for q in m:
         if q.triangles.len>0:q.keep
+    # A plate nothing has moved yet is flat street from edge to edge. Its joints cannot be seen.
+    if m[0].triangles.len>0:m[0].keep(whole)
     a.put(site,m,stock,"." & $n)
     inc at
   let live=newParts()
