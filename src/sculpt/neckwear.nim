@@ -1,6 +1,6 @@
 ## Secondary drape in the parent frame. Key the fitted collar and shirt on
 ## the film clock, then integrate the hanging fabric on the dynamics clock.
-import ./dynamics
+import ./dynamics, ./clayclothes
 from ./api import ease
 
 type
@@ -20,6 +20,7 @@ type
     sim:Simulation
     panels:array[NeckPiece,Fabric]
     cloth:NeckwearCloth
+    hung*:bool ## For clay: the tie stays where it is cut, see `asCut`.
 
 const
   pieceCols* = [rightPoint:6,leftPoint:6,tieBlade:4]
@@ -42,7 +43,12 @@ const pressedLinen* = neckwearCloth()
 
 proc prepareNeckwear*(cloth=pressedLinen):NeckwearRig =
   if cloth.pointMass==0:raise newException(ValueError,"Expected a neckwear profile")
-  NeckwearRig(keys:SupportKeys(),cloth:cloth)
+  NeckwearRig(keys:SupportKeys(),cloth:cloth,hung:movementOnly)
+
+proc asCut*():NeckwearFrame =
+  ## A tie and shirt points that have not moved from their pattern.
+  result=NeckwearFrame()
+  for p in NeckPiece:result.offset[p]=newSeq[Vec3]((pieceCols[p]+1)*(pieceRows[p]+1))
 
 func position(keys:SupportKeys,p:NeckPiece,i:int,t:Tick):Point[Local] =
   let tick=max(0'i64,int64(t))

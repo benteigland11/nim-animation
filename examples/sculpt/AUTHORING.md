@@ -56,9 +56,9 @@ This compiles with the fast compiler and draws the real shapes in grey through t
 
 On a 24-thread desktop, changing *Underdog* and watching its 6.4-second fifth shot again takes about 7 seconds: 2 to compile, 5 to load and draw. The whole 34-second film takes 15. A change that needs a new simulation adds the time that takes.
 
-People in fitted clothes are the slow case. Their clothes are simulated at every start, about 50 seconds for the one in `--template character`, and clay waits for it like every other preview. Work out several timings before you run it, or block the walk with a plain stand-in.
+People take no longer. Changing the walk in `--template character` and watching all 108 frames again takes about 8 seconds, where it used to take 75. Clay leaves out cloth and muscle simulation, face lamps, focus and surface wear, so clothes hang on the posed body without folds. Judge how cloth moves in a playblast or a draft, which still simulate it.
 
-If a film is slow to start, run `gdb` or `perf` on it and look for work that is done one piece at a time. [spread](../../src/sculpt/spread.nim) does independent pieces side by side, and [quickread](../../src/sculpt/quickread.nim) keeps a packed copy of big takes. Together with a faster outline search they took *Underdog* from 17.7 seconds to 2.5 before its first frame, with every frame the same.
+If a film is slow to start, run `gdb` or `perf` on it and look for work that is done one piece at a time, or that the preview never shows. [spread](../../src/sculpt/spread.nim) does independent pieces side by side, and [quickread](../../src/sculpt/quickread.nim) keeps a packed copy of big takes. Together with a faster outline search they took *Underdog* from 17.7 seconds to 2.5 before its first frame, with every frame the same.
 
 ## Keep builds fast
 

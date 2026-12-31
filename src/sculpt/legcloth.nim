@@ -202,14 +202,17 @@ proc sewTrousers*(actor:BodyTake,legs:LegTake,track:StrideTrack,last:Tick,
     cut.normals.add rest.normals[k]
     cut.uv.add rest.uv[k]
   var frames:seq[seq[Point[Local]]]
-  for n in 0..int64(last) div clothTicks:
+  proc fitted(n:int):seq[Point[Local]] =
     let t=Tick(n*clothTicks)
     let beat=track(t)
     plan.requireLegLimits(beat.gait)
     let body=lowerBody(beat,actor.torsoSection(t),legs.sampleLegs(t))
-    var sample=newSeq[Point[Local]](coarse.ids.len)
-    for i,k in coarse.ids:sample[i]=body.surface.vertices[k]
-    frames.add move(sample)
+    for k in coarse.ids:result.add body.surface.vertices[k]
+  let count=int(int64(last) div clothTicks)+1
+  # Copies of the process are only safe before a graphics card is opened.
+  if movementOnly:frames=spread(count,fitted)
+  else:
+    for n in 0..<count:frames.add fitted(n)
   var system:System
   let fraction=coarse.faces.len.float32/legGrids[LegLength.full].faces.len.float32
   let cloth=system.fabric(cut,pattern.mass*fraction,pattern.stretch,pattern.bend)

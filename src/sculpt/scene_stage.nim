@@ -18,7 +18,7 @@
 ##       ex.art.put(root(), "cube", blockMesh(), enamel(vec3(0.3, 0.3, 0.3)))
 ##   let rf = st.renderStageFrame(0, take(width = 320, samples = 4, workers = 4, height = 180))
 import std/[algorithm, macros, math, os, strutils, tables]
-import ./[api, forms, studio, cinema, director, effects, environment,
+import ./[api, clayclothes, forms, studio, cinema, director, effects, environment,
           volumes, caustics, entropy, optical_print, foley, rigid,
           room_dsl, spatial_grammar, prop_affordance, realism, facelight]
 from ./story import Story, lightAt, relight, beatAt, start, amount
@@ -748,7 +748,8 @@ proc buildShotComposition(stage: SceneStage, shot: StageShot, past = Tick(0)): C
   let authored = stage.authoredComposition(shot)
   result = proc(t: Tick): Exposure =
     result = authored(t)
-    if not savedStage.pristine:
+    # Clay shows no surfaces, lamps or focus, and each is found by posing the whole cast all along the shot.
+    if not savedStage.pristine and not movementOnly:
       let steady = savedStage.steadyPieces(savedShot, authored, past)
       result.art.liven(steady, savedStage.keepPlain)
       savedStage.lightCast(savedShot, authored, steady, past, t, result)

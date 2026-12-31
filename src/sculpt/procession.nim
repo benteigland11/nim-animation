@@ -3,6 +3,8 @@
 ## before mounting them below the fitted torso.
 import std/math
 import ./dynamics
+from ./clayclothes import movementOnly
+from ./spread import spread
 from ../../cg/modeling_mesh_clearance_nim/src/mesh_clearance_lib import meshClearance
 import ../../cg/modeling_mesh_section_nim/src/mesh_section_lib
 from ./fingerdrive import followDigits, fingerPlan

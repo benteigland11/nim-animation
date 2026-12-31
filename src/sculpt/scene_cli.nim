@@ -25,7 +25,7 @@
 ##     runSceneCli(sc, defaultFrames = [0, 24], defaultOutDir = "build/salon")
 
 import std/[cpuinfo, json, math, monotimes, os, strutils, times]
-import ./[compose, preflight, studio_pipeline, aov_comp, clay]
+import ./[compose, preflight, studio_pipeline, aov_comp, clay, clayclothes]
 from std/osproc import execCmdEx, quoteShell
 import ./denoise as oidn
 when defined(sculptDevelopment) and defined(animWithGl):
@@ -451,6 +451,7 @@ proc runSceneCli*(
     let high = if cliArgs.hasHeight: cliArgs.height else: evenAspectHeight(wide)
     let t0 = getMonoTime()
     let path = effOutDir / "clay.mp4"
+    movementOnly = true
     sc.compileEdit().renderClay(path, first, past, wide, high, effFps)
     result = %*{"mode": "clay", "video": path, "start": first, "end": past, "width": wide, "height": high,
       "fps": effFps, "elapsedMs": float64((getMonoTime() - t0).inNanoseconds) / 1_000_000.0}

@@ -1,7 +1,7 @@
 ## The fitting surface comes from the actor's subdivided, posed throat.
 ## Skin and both cloth layers share angular stations from the centre front.
 import std/math
-import ./subtext, ./dynamics
+import ./subtext, ./dynamics, ./clayclothes
 
 const
   neckCols* = 40
@@ -106,7 +106,8 @@ proc prepareCollars*(role:Performer,acting:ActingTrack,seat:NeckTrack,duration:T
   if not (easeMm in 0'f32..5'f32):raise newException(ValueError,"Expected 0..5 mm of collar ease")
   const stride=2000
   var keys:seq[seq[Point[Local]]]
-  for i in 0..(int64(duration)+stride-1) div stride:
+  let film=if movementOnly:1'i64 else:(int64(duration)+stride-1) div stride
+  for i in 0..film:
     let t=Tick(min(int64(duration),i*stride))
     keys.add role.throatSections(acting(t),seat(t))
   func atSkin(t:Tick,k:int):Point[Local] =
@@ -114,13 +115,27 @@ proc prepareCollars*(role:Performer,acting:ActingTrack,seat:NeckTrack,duration:T
     let i=min(int(at div stride),keys.high-1)
     let u=float32(at-i*stride)/float32(min(int64(stride),int64(duration)-i*stride))
     lerp(keys[i][k],keys[i+1][k],u)
+  let each=movementOnly
+  var (lastAt,last)=(-1'i64,newSeq[Point[Local]]())
   func skin(t:Tick):seq[Point[Local]] =
+    if each:
+      # Clay asks for a few frames, so measure those instead of the whole
+      # film, and once for the shirt, the jacket and the throat together.
+      let at=clamp(int64(t),0'i64,int64(duration))
+      {.cast(noSideEffect).}:
+        if at!=lastAt:
+          last=role.throatSections(acting(Tick(at)),seat(Tick(at)))
+          lastAt=at
+        return last
     for k in 0..<keys[0].len:result.add atSkin(t,k)
   func seam(k:int,delta:Vec3):PathFn =
     result=func(t:Tick):Point[Local]=Point[Local](atSkin(t,k).rawVec3+delta)
   let width=if stand:neckCols+1 else:rollCols
   func outside(t:Tick):seq[Point[Local]] =
-    for i in 0..<width*(rollRows+1):result.add atSkin(t,shirtIndex(i,stand))
+    let whole=if each:skin(t) else: @[]
+    for i in 0..<width*(rollRows+1):
+      let k=shirtIndex(i,stand)
+      result.add(if each:whole[k] else:atSkin(t,k))
   var model:System
   result=CollarRig(skin:skin,stand:stand)
   template cutBand(outer:static bool,cols,rows:int,track:untyped,

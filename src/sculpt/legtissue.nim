@@ -1,7 +1,7 @@
 ## Three elastic volumes per leg in the +Z cast frame. A fixed-rate
 ## bake makes cuts, out-of-order shutter samples and control renders identical.
 import std/math
-import ./stride
+import ./stride, ./clayclothes
 import ../../cg/modeling_tetra_elasticity_nim/src/tetra_elasticity_lib
 export stride
 
@@ -295,6 +295,7 @@ proc bakeLegs*(track:LegTrack,first,last:Tick,material=naturalLegs,
       regions[i][zone]=makeRegion(zone,current.legs[i],material,i==1)
       frame.pads[i][zone].stats=LegStats(minRatio:1,maxRatio:1,totalRatio:1)
   result.frames.add frame
+  if movementOnly:return # One resting sample stands for the whole take.
   var time=int64(first)
   while time<int64(last):
     time+=step
@@ -323,6 +324,7 @@ template legPerformance*(track:LegTrack,first,last:static[Tick],
 func sampleLegs*(take:LegTake,t:Tick):LegSample =
   if take==nil or int64(t)<int64(take.first) or int64(t)>int64(take.last):
     raise newException(ValueError,"Outside leg performance")
+  if take.frames.len==1:return take.frames[0]
   let elapsed=int64(t)-int64(take.first)
   let n=int(elapsed div step)
   let f=(elapsed mod step).float32/step.float32

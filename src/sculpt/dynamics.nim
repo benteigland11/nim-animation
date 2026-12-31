@@ -4,7 +4,7 @@
 import std/[math, tables, options]
 import ../cache/store as storage
 import ../cache/sha256 as digest
-import ./forms
+import ./forms, ./clayclothes
 import ../../cg/modeling_inertial_response_nim/src/inertial_response_lib
 from ../../cg/modeling_mesh_clearance_nim/src/mesh_clearance_lib import nearestWeights, closePairs
 import ../../cg/modeling_hinge_drive_nim/src/hinge_drive_lib
@@ -122,6 +122,9 @@ type
     work: ReplayStats
     disk: CacheStore
     identity: string
+    hung: bool            # Clay: cloth on the posed body, nothing integrated.
+    lift: seq[float32]    # Its distance from the body, as cut.
+    pins: seq[int]        # Sewn points. The unseen ends of tethers stay out.
   Sheet* = object
     first: int
     cols*, rows*: int  ## cell counts, not vertex counts
@@ -946,6 +949,31 @@ func panelLengths(model:System,supports:seq[Support]):seq[float32] =
       let extra=clamp(link.length-d,0'f32,d*0.18'f32)*reserve
       result[i]=max(1e-6'f32,d+extra)
 
+proc hang(sim: Simulation) =
+  ## Only when a body carries every free particle. A flag or a loose tie has
+  ## nothing to hang from, so it is still simulated.
+  if sim.model.shells.len == 0: return
+  var carried = newSeq[bool](sim.model.nodes.len)
+  for shell in sim.model.shells:
+    for i in shell.first..<shell.first+shell.count: carried[i] = true
+  for i, node in sim.model.nodes:
+    if node.motor > 0 or (node.invMass > 0 and node.spring == 0 and node.base == nil and not carried[i]): return
+  sim.hung = true
+  for link in sim.model.links:
+    if link.kind != tether: (carried[link.a] = true; carried[link.b] = true)
+  for i, node in sim.model.nodes:
+    if node.invMass == 0 and carried[i]: sim.pins.add i
+  for c in sim.model.supports(Tick(max(0'i64,sim.origin)),Tick(max(0'i64,sim.origin))):
+    sim.lift.add clamp(dot(sim.model.nodes[c.id].start.rawVec3-c.origin,c.normal),c.gap,max(c.gap,c.limit))
+
+proc hungAt(sim: Simulation, at: Tick): ParticleFrame =
+  result = sim.saved[0]
+  result.time = at
+  for i in sim.pins: result.positions[i] = sim.model.nodes[i].target(at)
+  for k, c in sim.model.supports(at,at):
+    if sim.model.nodes[c.id].invMass > 0:
+      result.positions[c.id] = Point[Local](c.origin+c.normal*sim.lift[k])
+
 proc simulate*(system: System, cfg = settings(), start = Tick(0)): Simulation =
   ## Freeze a copy of the topology. Each playback cursor has its own cache.
   if system.nodes.len == 0 or cfg.stepTicks notin 1..48000 or cfg.iterations notin 1..256 or
@@ -976,6 +1004,7 @@ proc simulate*(system: System, cfg = settings(), start = Tick(0)): Simulation =
     if closePairs(rest,result.panels,1e-9).len>0:
       raise newException(ValueError,"Cloth starts with intersecting faces")
   result.saved.add result.cursor
+  if movementOnly: result.hang()
 
 proc advance(sim: Simulation, state: ParticleFrame, log:ptr FaceLog=nil): ParticleFrame =
   let cfg = sim.cfg
@@ -1220,6 +1249,7 @@ proc rewind*(sim: Simulation) =
 proc sample*(sim: Simulation, at: Tick): ParticleFrame =
   ## Earlier ticks hold the initial pose, allowing a centered shutter at frame zero.
   ## Fractional samples never feed back into the fixed-step trajectory.
+  if sim.hung: return sim.hungAt(at)
   let t = int64(at)
   if t <= sim.origin:
     result = sim.saved[0]
@@ -1423,5 +1453,6 @@ proc meshAt*(fabric: Fabric, frame: ParticleFrame): Mesh =
     inc i)
 
 proc report*(sim: Simulation, name: string, frame: ParticleFrame): SimulationReport =
-  SimulationReport(name: name, solver: SolverVersion, stepTicks: sim.cfg.stepTicks,
-    iterations: sim.cfg.iterations, metrics: sim.diagnose(frame))
+  result = SimulationReport(name: name, solver: SolverVersion, stepTicks: sim.cfg.stepTicks,
+    iterations: sim.cfg.iterations)
+  if not sim.hung: result.metrics = sim.diagnose(frame)

@@ -2595,6 +2595,10 @@ func neckwearGuide(g:Fit,collar:Pose):NeckwearGuide =
 proc sampleDrape*(rig:DrapeRig,t:Tick):DrapeFrame =
   let at=Tick(max(0'i64,int64(t)))
   if rig.accessories==nil:return rig.sampleBase(at)
+  if rig.accessories.hung:
+    result=rig.sampleBase(at)
+    result.neckwear=asCut()
+    return
   var current:DrapeFrame
   proc support(key:Tick):NeckwearGuide =
     let pose=rig.pose(key)
