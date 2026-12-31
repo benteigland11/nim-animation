@@ -1,7 +1,7 @@
 ## Bounded single-scattering medium. Grid nodes store source per metre and
 ## extinction per metre. Build once per shutter slice, then share read-only.
 import std/math
-import ./api, ./trace
+import ./api, ./trace, ./rows
 import ../mesh/pbr as pbr
 
 type
@@ -184,9 +184,13 @@ proc sliced(work: proc(j: ptr SliceJob) {.thread, nimcall.}, job: SliceJob, slic
     jobs[k].past = slices*(k+1) div hands
   if hands == 1: work(addr jobs[0])
   else:
-    var pool = newSeq[Thread[ptr SliceJob]](hands)
-    for k in 0..<hands: createThread(pool[k],work,addr jobs[k])
-    joinThreads(pool)
+    # The standing crew: threads hired for each bake never give their scratch memory back.
+    let each = addr jobs[0]
+    acrossRows(hands, proc(first,past: int) {.gcsafe, raises: [ValueError].} =
+      for k in first..<past:
+        try: work(cast[ptr SliceJob](cast[uint](each)+uint(k*sizeof(SliceJob))))
+        except Exception as e: raise newException(ValueError,"Dust bake: " & e.msg)
+    , least = 1)
   for j in jobs:
     if j.fault != 0: return j.fault
 

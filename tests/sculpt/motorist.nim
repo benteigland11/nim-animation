@@ -45,5 +45,11 @@ var idle=parked
 let quiet=road.bake(dir/"quiet")
 idle.settle([(quiet,0'f32,1e6'f32)])
 doAssert idle.standing(0.5) and idle.still.len==1 and idle.still[0].at.translationPart==parked.rests.translationPart
+
+# Something takes hold of a parked car and walks off with it.
+var held=stands("held",Body.van,3,10,0)
+held.carried(2,3,proc(t:float32):Pose=moveBy(0,0,(t-2)*4)*parked.rests)
+doAssert held.at(1).translationPart==held.at(0).translationPart
+doAssert abs(held.at(2.5).translationPart[2]-parked.rests.translationPart[2]-2)<1e-3
 removeDir(dir)
 echo "motorist ok"

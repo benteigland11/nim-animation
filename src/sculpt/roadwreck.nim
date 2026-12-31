@@ -501,13 +501,19 @@ type
 
 const vertexBytes=sizeof(Point[Local])+sizeof(Normal[Local])+sizeof(array[2,float32])
 
+# Made on one thread and let go on another. Nim's own allocator holds on to such blocks, which
+# cost a film 16 MB a pass.
+proc takeRoom(bytes:csize_t):pointer {.importc:"malloc",header:"<stdlib.h>".}
+proc giveBack(p:pointer) {.importc:"free",header:"<stdlib.h>".}
+
 proc pack(m:RoadParts):Drawn =
   var bytes=0
   for k,q in m:
     result.sizes[k]=[q.vertices.len,q.triangles.len]
     bytes+=q.vertices.len*vertexBytes+q.triangles.len*sizeof(array[3,int32])
   if bytes==0:return
-  result.room=allocShared(bytes)
+  result.room=takeRoom(bytes.csize_t)
+  if result.room==nil:raise newException(OutOfMemDefect,"No room for a road lump")
   var at=cast[uint](result.room)
   template lay(values:untyped)=
     if values.len>0:
@@ -573,7 +579,7 @@ proc drawAll(works:RoadWorks,chores:openArray[Chore],thick:float32):seq[Drawn] =
     ,least=1)
   except ValueError:
     for d in result:
-      if d.room!=nil:deallocShared(d.room)
+      if d.room!=nil:giveBack(d.room)
     raise
 
 proc emit*(a:var Sculpture,works:RoadWorks,t:float32,stock:RoadStock,thick=0.13'f32,name="road") =
@@ -607,7 +613,7 @@ proc emit*(a:var Sculpture,works:RoadWorks,t:float32,stock:RoadStock,thick=0.13'
   let drawn=works.drawAll(flying & others,thick)
   defer:
     for d in drawn:
-      if d.room!=nil:deallocShared(d.room)
+      if d.room!=nil:giveBack(d.room)
   var at=flying.len
   for n,l in works.lumps.mpairs:
     if ways[n]==0:continue

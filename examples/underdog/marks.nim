@@ -2,7 +2,7 @@
 ## claws, a run, a slide under his fist, the claws that swing it round, another run, a roll
 ## over its own shoulders, the leg it takes off, and the slide it opens up in at the end.
 ## Film and sound both read this.
-import std/[math,sequtils]
+import std/[math,sequtils,strutils]
 import sculpt/[compose,brawl,roadwreck,wreckage,motorist]
 import ./takes
 
@@ -39,12 +39,29 @@ proc marks*(m:Bout,hits:var seq[Flash],loads:var seq[RoadLoad]) =
   for f in m.cuts[0].take.gouged:
     if f.start>slam and f.start<slam+0.5 and f.radius<0.6 and f.depth>0.12:
       loads.add stamp(f.at[0],f.at[1],f.start,1.55,0.30,heave=0.13,hop=0.7,chunks=70,throwing=7)
+  when busy:
+    # It has the van by the roof. Its claws plough round after it, steel squeals under its
+    # hands, and the last of it is the shove that sends the van off.
+    let (caught,gone)=(m.catches,m.swing.letGo)
+    for s in RigSide:
+      loads.add skidded(m.claw(s),caught+0.10'f32,gone+0.15'f32,depth=0.12,pieces=9)
+      hits.add scraped(m.claw(s),caught+0.02'f32,gone+0.25'f32,"gt.claw",energy=3.4e4)
+      for (t,energy) in [(caught,2.6e5'f32),(caught+0.07'f32,9.0e4'f32),(gone,1.5e5'f32)]:
+        hits.add Flash(t:t,at:m.palmAt(s,t),normal:vec3(0,0.8,-0.6),slip:(m.centre(true,t+0.02)-m.centre(true,t-0.02))*12.5'f32,energy:energy,speed:11,a:"gt.fore",b:"van")
+      var t=caught+0.14'f32
+      while t<gone-0.05: # As hard as it is pulling.
+        hits.add Flash(t:t,at:m.palmAt(s,t),normal:vec3(0,0.8,-0.6),slip:(m.centre(true,t+0.02)-m.centre(true,t-0.02))*7.5'f32,energy:9.0e3'f32+min(3.0e4'f32,m.swing.pull(t)*0.6'f32),speed:6,a:"gt.fore",b:"van")
+        t+=0.075
   # Every corner it rolls over comes down with all of its weight.
   for q in m.roll.slaps:
     let hard=min(1.2'f32,q.speed/4)
     loads.add stamp(q.at[0],q.at[2],q.t,1.1,0.10+0.09*hard,heave=0.06,hop=0.4,chunks=int(26*hard),throwing=3+2*hard)
-    hits.add Flash(t:q.t,at:q.at+vec3(0,0.05,0),normal:vec3(0,1,0),slip:m.roll.velocity*2,
+    hits.add Flash(t:q.t,at:q.at+vec3(0,0.05,0),normal:vec3(0,1,0),slip:(when busy:(m.centre(true,q.t+0.02)-m.centre(true,q.t-0.02))*12.5'f32 else:m.roll.velocity*2),
       energy:tonnes[1]*q.speed*q.speed*0.25'f32,speed:q.speed,a:"gt.body",b:"ground")
+  # It lands on four tyres, not on its edges: the road cracks and does not cave in.
+  for q in m.dives.slaps:
+    loads.add stamp(q.at[0],q.at[2],q.t,1.2,0.05,heave=0.04,hop=0.4,chunks=22,throwing=4)
+    hits.add Flash(t:q.t,at:q.at+vec3(0,0.05,0),normal:vec3(0,1,0),slip:m.dives.velocity,energy:tonnes[1]*q.speed*q.speed*0.12'f32,speed:q.speed,a:"gt.body",b:"ground")
   # A knee tearing out of its socket.
   if m.torn<m.past(m.cuts.high):
     let knee=m.pose(false,m.torn).thigh[starboard].point(m.crew.bw.bones.knee[starboard])
@@ -58,7 +75,8 @@ proc marks*(m:Bout,hits:var seq[Flash],loads:var seq[RoadLoad]) =
     for q in m.street.cars:
       if q.name notin [f.a,f.b]:continue
       if q.standing(f.t):return true
-      if "ground" in [f.a,f.b] and m.carAt(q,f.t).aim(vec3(0,1,0))[1]>0.9:return true
+      let under=f.a=="ground" or f.b=="ground" or f.a.startsWith("pavement") or f.b.startsWith("pavement")
+      if under and m.carAt(q,f.t).aim(vec3(0,1,0))[1]>0.9:return true
   hits.keepItIf(not it.fidget)
   # The crashes he causes, in takes of their own. Two cars in one crash share its take, and
   # what the van is hit by there is a stand-in, whose own landing the fight already has.

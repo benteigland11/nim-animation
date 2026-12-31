@@ -52,6 +52,15 @@ proc wakes(w:var DustWake) =
           w.release dustCue(tyre.at+vec3(0,0.12,0),q.speed(t)*0.25'f32+vec3(0.2,0.3,0),timeline.screenSeconds(t),1.5,0.8,0.7,min(0.8'f32,tyre.scrub*0.07))
         inc n
         t+=0.07
+    # Its claws throw up the road as it swings on the van, and the van goes sideways on its tyres.
+    let van=m.street.cars[m.street.named("van")]
+    for i in 0..15:
+      let t=lerp(m.catches+0.03'f32,m.swing.letGo+0.25'f32,i.float32/15)
+      let at=m.pose(true,t).foot[RigSide(i mod 2)].point(m.crew.gt.bones.ankle[RigSide(i mod 2)])
+      let way=(m.centre(true,t+0.05)-m.centre(true,t-0.05))*2.4'f32
+      w.release dustCue(vec3(at[0],0.15,at[2]),vec3(way[0]+0.3,0.2,way[2]),timeline.screenSeconds(t),2.0,1.2,1.0,0.75)
+      let tyre=m.carAt(van,t).point(vec3((if i mod 2==0:0.87'f32 else: -0.87),-0.95,(if i mod 4<2:1.8'f32 else: -1.8)))
+      w.release dustCue(vec3(tyre[0],0.12,tyre[2]),van.speed(t)*0.25'f32+vec3(0.2,0.3,0),timeline.screenSeconds(t),1.6,0.9,0.8,0.6)
   # Grit off every corner it rolls over.
   for q in m.roll.slaps:
     w.release dustCue(q.at+vec3(0,0.15,0),m.roll.velocity*0.8'f32+vec3(0,0.6,0),timeline.screenSeconds(q.t),2.0,1.2,1.1,min(1.2'f32,0.35+q.speed*0.18))

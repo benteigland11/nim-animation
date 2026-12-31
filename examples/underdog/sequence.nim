@@ -5,21 +5,38 @@ import sculpt/actionscore
 export actionscore
 
 type FightView* = enum over,opens,beneath,ride,thrown,last,leaves
-const
-  fight* = actionScore(24):
+when defined(busy):
+  const fight* = actionScore(24):
     shot over:
       beat late,74
     shot opens:
       beat open,45
     shot beneath:
-      beat dodge,(when defined(busy):126 else:108) # In traffic he throws a cab at it, and we stay for that.
+      beat dodge,113 # He throws a cab at it. We stay until that is past us.
     shot ride:
-      beat climb,(when defined(busy):93 else:111)
+      beat climb,106 # From the push of its jump, so the whole leap is in one picture.
     shot thrown:
       beat tumble,93
-      beat trip,(when defined(busy):75 else:76) # In traffic it is round and at him sooner.
+      beat trip,61 # It is round and at him sooner.
+    shot last:
+      beat stand,180 # Out from under him, and up on its feet beside us.
+    shot leaves:
+      beat gone,155
+else:
+  const fight* = actionScore(24):
+    shot over:
+      beat late,74
+    shot opens:
+      beat open,45
+    shot beneath:
+      beat dodge,108
+    shot ride:
+      beat climb,111
+    shot thrown:
+      beat tumble,93
+      beat trip,76
     shot last:
       beat stand,166
     shot leaves:
       beat gone,155
-  timeline* = fight.plan
+const timeline* = fight.plan

@@ -46,6 +46,11 @@ proc newGridlock*(m:Bout):Gridlock =
     for i,c in m.cuts:
       if c.take.has(q.name):owe(c.take,c.start,c.start,m.past(i),2500,0.035)
     for w in q.wrecks:owe(w.take,w.start,w.start,w.past,100,0.050)
+    if who=="van": # Eighteen tonnes hung off the back edge of its roof, and then shoved it.
+      let size=q.body.outside
+      for x in [0.72'f32,-0.08]:
+        bill.dents.add Dent(first:m.catches,last:m.catches+0.5'f32,at:vec3(x,size[1],-size[2]/2+0.2),push:vec3(0,-0.34,-0.12),radius:0.62)
+      bill.dents.add Dent(first:m.swing.letGo-0.08'f32,last:m.swing.letGo+0.04'f32,at:vec3(0.3,1.75,-size[2]/2),push:vec3(0,-0.05,0.42),radius:1.0)
     for d in bill.dents:
       let hard=length(d.push)
       if hard>0.10 and abs(d.push[2])>abs(d.push[1])*1.2:
@@ -116,7 +121,7 @@ proc drawTraffic*(a:var Sculpture,g:Gridlock,m:Bout,t:float32,road:Pavement) =
     let first=a.pieces.len
     let far=away>34 and s.dents.len==0
     a.put(root().child(q.name,at),g.models[q.body][ord(far)][k mod 3],(if q.body==Body.taxi:yellow else:coats[q.paint]),s,t,uint32(k+1))
-    if q.moves or s.dents.len>0:
+    if q.moves or s.dents.len>0 or length(m.carAt(q,t).translationPart-q.rests.translationPart)>0.01:
       let mine="/" & q.name & "/"
       a.keepAbove(first,road,t,(proc(id:string):Bearer=(if id.startsWith(mine):Bearer(part:"car") else:Bearer())),give=0.02)
     for i,l in bill.lost:

@@ -67,7 +67,12 @@ suite "pavement break":
     for p in rough.plates:
       check p.area > 0
       sum += p.area
-    check abs(sum - 12 * 14) < 0.3
+      # The border is straight, so a surface with a matching hole in it meets the sheet.
+      for v in p.outline:
+        for k in 0..1:
+          check p.centre[k] + v[k] > rough.lo[k] - 0.003
+          check p.centre[k] + v[k] < rough.hi[k] + 0.003
+    check abs(sum - 12 * 14) < 0.01
     # How much bigger the big ones by the hole are than the small ones.
     func spread(road: Pavement): float32 =
       var sizes: seq[float32]

@@ -1,4 +1,4 @@
-import std/[algorithm,math,sequtils,strutils]
+import std/[algorithm,math,os,sequtils,strutils]
 import sculpt/[compose,roadwreck,wreckage,brawl]
 
 let bones=Skeleton(waist:vec3(0,3.9,0),neck:vec3(0,6.7,0),toe:1,knuckle:0.4,
@@ -146,3 +146,15 @@ block works: # What is kept, and made on many cores, is the road a plain `emit` 
       doAssert p.mesh.vertices==again.pieces[i].mesh.vertices and p.mesh.triangles==again.pieces[i].mesh.triangles
       if p.mesh==again.pieces[i].mesh and p.mesh.kept:inc reused
   doAssert reused>0,"what lies still is made once"
+  # A film draws it thousands of times, so nothing may be left behind.
+  if fileExists("/proc/self/statm"):
+    proc held():int=readFile("/proc/self/statm").splitWhitespace[1].parseInt*4096
+    proc passes(n:int)=
+      for k in 0..<n:
+        var a:Sculpture
+        a.emit(kept,1.0'f32+(k mod 9).float32/20,stock)
+    passes(40)
+    let before=held()
+    passes(200)
+    echo "240 passes keep ",(held()-before) div 1000," kB more"
+    doAssert held()-before<20_000_000

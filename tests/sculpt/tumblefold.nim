@@ -78,4 +78,26 @@ proc hops(lift:float32):float32 =
 let (free,held)=(hops(1e6),hops(1))
 echo "clears the road by ",free,", held to ",held
 doAssert held<=free+1e-4 and held<0.12
+
+# A panel swings half a metre under its feet. All of it goes up with the panel, gently, and
+# is back where it was afterwards.
+proc dips(t:float32):float32= -0.5'f32*smoothstep(1.2,1.4,t)*(1-smoothstep(1.6,1.8,t))
+let up=dips.rides(1,2)
+var last0=0'f32
+for i in 0..240:
+  let t=0.9'f32+i.float32*0.005'f32
+  doAssert dips(t)+up.at(t)> -0.005 and up.at(t)>=0,$t
+  doAssert abs(up.at(t)-last0)<0.03
+  last0=up.at(t)
+doAssert up.at(0.99)==0 and up.at(2.01)==0 and up.at(1.5)>0.49
+# Told to, it comes down as well, and stays down until its window shuts.
+let settled=(proc(t:float32):float32=0.06'f32).rides(1,2,down=true)
+doAssert abs(settled.at(1.5)+0.06)<1e-4 and abs(settled.at(1.999)+0.06)<1e-3 and settled.at(1)==0
+doAssert Ride().at(3)==0
+doAssertRaises(ValueError):discard dips.rides(2,1)
+
+# An outline is only roughly the shape. What is drawn is put on the road afterwards.
+var rough=tracked(0,@[0'f32,0.5,1],@[moveBy(0,0,0),moveBy(0,0,0),moveBy(0,0,0)],@[],vec3(0,0,0),0)
+rough.grounded(proc(t:float32):float32= -0.2'f32)
+doAssert abs(rough.at(rough.stop).translationPart[1]-0.2)<1e-3
 echo "tumblefold ok"

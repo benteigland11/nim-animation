@@ -4,10 +4,11 @@
 ## Each beat is planned from where the last one really left both machines.
 ## World metres, +Z up the avenue, the sun low in -Z.
 import std/[math,os,sequtils,strutils]
-import sculpt/[compose,brawl,ragdoll,tumblefold,roadcar,mocap,jank,fightcam]
+import sculpt/[compose,brawl,ragdoll,tumblefold,swinground,roadcar,mocap,jank,fightcam]
+from sculpt/wreckage import flashes
 import ../rematch/fighters
 import ./traffic
-export fighters,ragdoll,tumblefold,roadcar,traffic
+export fighters,ragdoll,tumblefold,swinground,roadcar,traffic
 
 const
   arena* = [[-12.4'f32,-38],[12.4'f32,100]]  ## Asphalt that can break.
@@ -43,7 +44,9 @@ const
   struck* = 2.77'f32    ## When his fists really reach the road.
 
   staring* = 5.8'f32    ## From being a car no more to having seen enough of him.
-  refold* = 1.6'f32     ## Folding up to go. Nobody is chasing it, and we get to watch.
+  refold* = when defined(busy):1.9'f32 else:1.6'f32 ## Folding up to go. Nobody is chasing it, and we get to watch.
+  springing* = 0.55'f32   ## In traffic it goes down and springs in the first of that,
+  sailing* = 1.15'f32    ## is in the air for so long, and has the rest to come down on its nose.
 
 type
   Cast* = object
@@ -64,13 +67,18 @@ type
     leapTo:Vec3        ## Where in the road it would be when it reaches his back.
     down:Fighter       ## How it stands over him at the end.
     caught*,over*,charge*,trip*:float32 ## His hands on it, its flight, his run, his fall.
+    swing*:Swing       ## Round the back of the van by its hands, folding as it goes.
+    holds:proc(t:float32):Carry {.closure.} ## Its limbs while it does, in the frame that turns.
     fold*,away*,folded*,strike2*,torn*,clear*,still*:float32 ## A car again from folded to clear. It stands by still.
     rest2:Vec3         ## Where it ends.
     launch*:DrivenCar  ## Off its wheels' landing and into his leg, on its own tyres.
     leave*,left*:float32 ## It has seen enough: it starts to fold, and is a car.
     lunge*:Planted     ## How far its body drops forward over its back wheels as it folds to go.
+    dives*:Tumble      ## In traffic it jumps, folds in the air as it did off the van, and lands a car.
+    tucks:array[2,Carry] ## Its limbs as it left the road, and balled up, in the frame that flies.
     exit*:DrivenCar    ## Round in its own smoke and away up the avenue.
     slider:Fighter     ## Under the fist, and round on its claws. Stands at the origin.
+    rested:seq[Ride]   ## Where all of it rides up on a panel that swings lower than its feet.
     face2:float32      ## Its last heading.
     was2:Pose          ## The frame it was lying in when it began to fold.
     out2*:Vec3         ## Its speed when it comes out behind him.
@@ -89,7 +97,12 @@ let ploughing=getEnv("PLOUGH",(when busy:"0.8" else:"0.9")).parseFloat.float32 #
 let staying=getEnv("LIFT",(when busy:"1.5" else:"1e6")).parseFloat.float32 ## The most it leaves the road with as it rolls over a corner.
 let stilts=getEnv("GIVE",(when busy:"0.06" else:"0.012")).parseFloat.float32 ## The share of it, doors and limbs, that is too thin to hold it up off the road.
 let glancing=getEnv("GLANCE",(when busy:"-0.9" else:"0")).parseFloat.float32 ## Metres to the east of the middle of his shin that it aims for.
+let vaulting=getEnv("VAULT","0.45,3.0,1,0.75,0").numbers ## It reaches for the van this long after the throw, starts to swing when its hands are so many metres off it, with one hand or both, so far to the near side of the roof.
+let swinging=getEnv("SWING","0.95,2.3,6,0.9,1.0").numbers ## It hangs on so long, at arm's length so many metres, shoves off so fast, and shuts in so long.
 let scrubbing=getEnv("SCRUB","0.8").parseFloat.float32 ## And how well it holds a van that is knocked sideways on its tyres.
+let crouched=getEnv("CROUCH","-0.4,-0.35,-0.4").numbers ## Its hips, down from standing, in metres.
+let outBy=getEnv("OUT","-3,-36").numbers ## The gap it leaves by, past the cab on its roof.
+let wayBack=getEnv("BACK","0.4,30,1.95").numbers ## Down the street it steers for this x and z first, and after so long for his leg.
 proc castOf*(bw,gt:RigidTake):Cast =
   let big=bw.heavy
   let car=gt.quick
@@ -125,8 +138,8 @@ proc tone(t,tension,stance:float32):Tone=Tone(t:t,tension:tension,stance:stance)
 const beyond = 130'f32 ## How far up the avenue gives way once it has been thrown there.
 proc road(p:var FightPlan,far=60'f32)=p.street([-30'f32,-60],[30'f32,(when busy:beyond else:far)])
 
-proc parked(p:var FightPlan,s:Street,after:RagdollTake=nil,upto=0'f32) =
-  when busy:p.park(s,after,upto,[-56'f32,beyond-4],26,settled=true) else:p.park(s,after,upto)
+proc parked(p:var FightPlan,s:Street,after:RagdollTake=nil,upto=0'f32,but:openArray[string]=[]) =
+  when busy:p.park(s,after,upto,[-56'f32,beyond-4],26,settled=true,but=but) else:p.park(s,after,upto)
   # The arcade on the west corners.
   for z in [-28'f32,28]:p.prop("wall" & $int(z),vec3(-30,12,z),vec3(27.5,24,25))
   when busy:
@@ -306,6 +319,7 @@ proc running(m:Bout,t:float32):Carry =
     let own=result
     result=then((proc(q:float32):Carry=own),(proc(q:float32):Carry=settled),crest+0.12,contact-crest-0.14)(t)
 
+const catching=0.16'f32 ## From reaching for the van to having it.
 const opening=1.35'f32 ## Seconds the last change takes.
 type Folded=tuple[beat,scale,live:float32]
 func folding(way:float32):Folded =
@@ -329,6 +343,10 @@ proc tucking(lying,ball:Carry,way:float32):Carry =
   then((proc(q:float32):Carry=lying),(proc(q:float32):Carry=ball),0,0.24)(way)
 
 proc backWheels(m:Bout,t:float32):seq[Vec3]
+proc dived(m:var Bout,go,heading:float32):Tumble
+proc pose*(m:Bout,gt:bool,t:float32):Carry
+proc drive*(m:Bout,t:float32):Drive
+proc carAt*(m:Bout,q:Motorist,t:float32):Pose
 proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
   ## `keep` reads the takes the pictures were made from and simulates nothing.
   ## `until` stops early while a beat is being worked out.
@@ -572,49 +590,165 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
     if until<20: # Only this far, to look at.
       result.cuts.add Cut(take:look,start:t0)
       return
-    let b=look.spot(c.bw,stalk,0)
+    when not busy:
+      let b=look.spot(c.bw,stalk,0)
+    var before=look     # The take it goes into the change from,
+    var since=0'f32     # when that began,
+    var loose=fold      # and when it is on its own.
+    var closed=fold
+    when busy:
+      block:
+        # The van is going its way. It throws both hands out for the back of the roof, and the
+        # ten metres a second it has over the van swing it round the corner of it.
+        since=over+vaulting[0]
+        let van=result.street.named("van")
+        let there=result.street.cars[van].at(t0+since)
+        var p=ragdollPlan(vaulting[1]+1.6'f32)
+        p.road(beyond)
+        p.enlist(c.bw,(proc(t:float32):Carry=bw(t+since)),[tone(0,1,1)],after=look,since=since,grip=1.0,reflex=Reflexes(slack:0.05,floor:0.5,recover:0.35))
+        let whole=over+0.95'f32-since # About when its hands get there.
+        let q=(proc():Fighter =
+          var f=c.gt.fresh(0,0,0,-0.5,0.3,0.2)
+          f.travel(mark(0,0,-0.5,0,rest),mark(whole,0,-0.4,0,rest),mark(whole+0.35,0,-1.9,0,rest))
+          f.turn=line(mark(0,0,0,0,rest),mark(whole+0.1,0,0,0,rest),mark(whole+0.4,30,0,0,rest))
+          f.chest=line(mark(0,-10,0,0,rest),mark(whole,20,0,0,rest),mark(whole+0.4,60,0,0,rest))
+          f.head=line(mark(0,-20,0,0,rest),mark(whole+0.1,-10,0,0,rest),mark(whole+0.4,30,0,0,rest))
+          for s in RigSide:f.guard[s]=line(mark(0,0.2,0.6,1.4,rest),mark(whole-0.1,0.1,1.2,2.4,rest),mark(whole+0.4,0,0.8,2.2,rest))
+          f)()
+        p.enlist(c.gt,q.wants,[tone(0,0.3,0),tone(0.12,1.1,0)],after=look,since=since,reflex=Reflexes(slack:0.05,floor:0.7,recover:0.2))
+        p.parked(result.street,look,t0+since,but=["van"])
+        p.enters(result.street.cars[van],there,result.street.cars[van].speed(t0+since),grip=0.12) # Rolling, until it is dragged off its line.
+        let size=result.street.cars[van].body.outside
+        proc edge(k:RigSide):Vec3=vec3(vaulting[3]-(if k==port:0'f32 else:0.9),size[1]-1.02'f32,-size[2]/2+0.25) ## The back edge of the roof.
+        let hands0=if vaulting[2]>1: @[port,starboard] else: @[port]
+        for k in hands0:
+          p.grab(c.gt,k,0.04,9,"van",there.point(k.edge),1.0,14,hold=4.0e6)
+        let vault=p.bake(dir/"vault",keep=keep)
+        # When both hands have it.
+        proc gap(t:float32):float32 =
+          for k in hands0:
+            let palm=vault.rideAt(c.gt.id(if k==port:foreL else:foreR),t).point(c.gt.palm(k))
+            let at=vault.bodyAt("van",t).point(k.edge)
+            result=max(result,length(palm-at))
+        var shut=0'f32
+        while shut<vault.seconds-0.1 and shut.gap>vaulting[1]:shut+=1'f32/120
+        echo "  it reaches the van at ",t0+since+shut,", ",shut.gap," m off"
+        closed=since+shut
+        loose=closed
+        before=vault
+        result.street.cars[van].given(vault,t0+since)
+      let fold=loose
+      let stalk=max(stalk,loose+0.05'f32)
+      let b=before.spot(c.bw,stalk-since,0)
     # Down and folding. The solver gives up its body here, with all the speed it had.
-    result.was2=look.carryAt(c.gt,fold).pelvis
+    result.was2=before.carryAt(c.gt,loose-since).pelvis
     const h=1'f32/60
-    let whirl=spinBetween(look.carryAt(c.gt,fold-h).pelvis,result.was2,h)
-    let gone=look.speedAt(c.gt,fold)
-    result.lying=look.carryAt(c.gt,fold).moved(result.was2.invert)
+    let whirl=spinBetween(before.carryAt(c.gt,loose-since-h).pelvis,result.was2,h)
+    let gone=before.speedAt(c.gt,loose-since)
+    result.lying=before.carryAt(c.gt,loose-since).moved(result.was2.invert)
     result.ball=c.curled
     let (lying,ball)=(result.lying,result.ball)
     when busy:
-      # The van is in its way. It weighs a sixth of what hits it, so only the van notices.
+      # Its claws are in the road and its hands are on the van. That whips it round to face
+      # the way it came, and it folds as it goes. The van weighs a sixth of it.
       let van=result.street.named("van")
-      let from0=look.centreAt(c.gt,fold) # What there is of it, not the frame it is hung on.
-      let was=result.street.cars[van].at(t0+fold).translationPart
-      var s=ragdollPlan(6)
-      s.prop(racerId,vec3(from0[0],1.2,from0[2]),vec3(3.2,2.2,4.6),tonnes[1],0,ploughing,velocity=gone)
-      s.enters(result.street.cars[van],result.street.cars[van].at(t0+fold),result.street.cars[van].speed(t0+fold),grip=scrubbing)
-      # Whatever stands at the kerb over there is in for it as well.
-      var near:seq[int]
-      for i,q in result.street.cars:
-        let at=q.rests.translationPart
-        if i!=van and q.name.startsWith("parked") and hypot(at[0]-was[0]+4,at[2]-was[2]-14)<13:
-          near.add i
-          s.enters(q,q.rests)
-      let shove=s.bake(dir/"shove",keep=keep)
-      result.street.cars[van].given(shove,t0+fold)
-      for i in near:
-        let when0=shove.touched(result.street.cars[i].name)
-        if when0<shove.seconds-0.1:
-          echo "  it runs into ",result.street.cars[i].name," at ",t0+fold+when0
-          result.street.cars[i].given(shove.later(when0-0.02),t0+fold+when0-0.02)
-      echo "  the van goes from ",was," to ",result.street.cars[van].rests.translationPart
+      let had=before.bodyAt("van",loose-since)
+      let size=result.street.cars[van].body.outside
+      let held=vec3(vaulting[3],size[1]-1.02'f32,-size[2]/2+0.25)
+      let load=Held(at:had,velocity:result.street.cars[van].speed(t0+loose-0.02),spin:spinBetween(before.bodyAt("van",loose-since-h),had,h)[1],
+        size:size,mass:result.street.cars[van].body.tonnage,grip:held,base:3.6,track:1.74)
+      proc hung(at:array[RigSide,Vec3],way:float32):Carry =
+        ## Low on its claws, leaning back against the pull, with its hands where they hold.
+        var f=c.gt.fresh(0,0,0,-1.35,0.55,0.45)
+        f.turn=one(-8,0,0)
+        f.chest=one(lerp(34'f32,62,way),0,0)
+        f.head=one(-10,0,0)
+        let frame=f.torsoAt(0).pelvis
+        for s in RigSide:
+          let goal=frame.point(at[s])
+          f.reaches[s]= @[Reach(start: -2,hit: -1,hold:9,back:10,open:true,goal:proc(t:float32):Vec3=goal)]
+        f.carryAt(0).moved(frame.invert)
+      proc tucked(way:float32):float32=vaulting[4]*smoothstep(0.42,0.95,way)
+      var outline:array[41,seq[Vec3]]
+      for i in 0..40:
+        var a:Sculpture
+        let way=i.float32/40
+        let d=way.folding
+        let ahead:array[RigSide,Vec3]=[vec3(-0.5,3.2,2.6),vec3(0.5,3.2,2.6)]
+        let arms=hung(ahead,way)
+        a.emit(c.car,arms.tucking(ball,way.tucked),Drive(beat:d.beat,scale:d.scale,live:d.live,car:moveBy(0,0,0)))
+        outline[i]=a.silhouette(give=stilts)
+      result.swing=swingRound(t0+loose,result.was2,gone,whirl,tonnes[1],load,swinging[1],swinging[0],b,
+        (proc(way:float32):seq[Vec3]=outline[int(way*40+0.5)]),grip=swinging[4],catches=catching,shove=swinging[2],closing=swinging[3])
+      proc limbs(swing:Swing,t:float32):Carry =
+        let own=swing.roll.at(t).invert
+        let tow=swing.tow(min(t,swing.letGo))
+        var at:array[RigSide,Vec3]
+        for s in RigSide:at[s]=own.point(tow.point(held-vec3((if s==port:0'f32 else:0.8'f32),0,0)))
+        let arms=hung(at,swing.roll.roundAt(t))
+        let gripped=if t<swing.roll.start+catching:then((proc(q:float32):Carry=lying),(proc(q:float32):Carry=arms),swing.roll.start,catching)(t) else:arms
+        gripped.tucking(ball,swing.roll.roundAt(t).tucked)
+      let loosely=result.swing
+      result.swing.roll.grounded((proc(t:float32):float32 =
+        var a:Sculpture
+        let d=loosely.roll.roundAt(t).folding
+        let at=loosely.roll.at(t)
+        a.emit(c.car,loosely.limbs(t).moved(at),Drive(beat:d.beat,scale:d.scale,live:d.live,car:at))
+        result=9
+        var worst=""
+        for p in a.pieces:
+          for v in p.mesh.vertices:
+            let y=p.toWorld.apply(v).rawVec3[1]
+            if y<result:
+              result=y
+              worst=p.id.string
+        if getEnv("LOWS")!="":echo "    low ",t," ",result," ",worst),since=0.12)
+      let swing=result.swing
+      result.roll=swing.roll
+      result.holds=proc(t:float32):Carry=swing.limbs(t)
+      result.street.cars[van].wrecks[^1].past=t0+loose # What the solver went on to do to it never happened.
+      result.street.cars[van].carried(t0+loose,swing.letGo,proc(t:float32):Pose=swing.tow(t))
+      block:
+        var s=ragdollPlan(6)
+        s.enters(result.street.cars[van],swing.load.at,swing.load.velocity,grip=scrubbing)
+        s.masses[s.massOf("van")].spin=[0'f32,swing.load.spin,0]
+        # Whatever stands at the kerb over there is in for it as well.
+        let was=swing.load.at.translationPart
+        var near:seq[int]
+        for i,q in result.street.cars:
+          let at=q.rests.translationPart
+          if i!=van and q.name.startsWith("parked") and hypot(at[0]-was[0],at[2]-was[2])<24:
+            near.add i
+            s.enters(q,q.rests)
+        for i,q in pavements:s.prop("pavement" & $i,vec3(q[0],0,q[1]),vec3(q[2],0.40,q[3]))
+        let shove=s.bake(dir/"shove",keep=keep)
+        result.street.cars[van].given(shove,swing.letGo)
+        for i in near:
+          let when0=shove.touched(result.street.cars[i].name)
+          if when0<shove.seconds-0.1:
+            echo "  it runs into ",result.street.cars[i].name," at ",swing.letGo+when0
+            result.street.cars[i].given(shove.later(max(0'f32,when0-0.02)),swing.letGo+max(0'f32,when0-0.02))
+        echo "  the van leaves at ",swing.load.velocity," turning ",swing.load.spin,", from ",was," to ",result.street.cars[van].rests.translationPart
+      echo "  it takes the van at ",load.velocity,", itself at ",gone," turning ",whirl
+      if until<21:
+        result.cuts.add Cut(take:look,start:t0)
+        result.cuts.add Cut(take:before,start:t0+since)
+        (result.fold,result.folded,result.caught,result.over)=(t0+loose,result.roll.stop,t0+caught,t0+over)
+        echo "  it is on its wheels at ",result.folded,", leaves at ",result.roll.velocity
+        return
     let cars=result.street.cars
     # What it rolls on, for every way it could land.
-    var outline:array[21,seq[Vec3]]
-    for i in 0..20:
+    when not busy:
+     var outline:array[21,seq[Vec3]]
+     for i in 0..20:
       var a:Sculpture
       let way=i.float32/20
       let d=way.folding
       a.emit(c.car,lying.tucking(ball,way),Drive(beat:d.beat,scale:d.scale,live:d.live,car:moveBy(0,0,0)))
       outline[i]=a.silhouette(give=stilts)
     let was2=result.was2
-    proc rolls(heading:float32):Tumble =
+    when not busy:
+     proc rolls(heading:float32):Tumble =
       ## What the throw gives it, and one light shove of its own at most. Its edges plough
       ## the asphalt, which holds far better than steel sliding on top.
       tumble(t0+fold,was2,gone,whirl,spin(0,heading,0),(proc(way:float32):seq[Vec3]=outline[int(way*20+0.5)]),grip=ploughing,hardest=1.5,lift=staying)
@@ -628,7 +762,11 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
       let g=m.at(m.stop).translationPart
       result.starts(g,heading,m.velocity)
       if abs(angleTo(heading,at-g))<60:
-        result.looks(0,at)
+        when busy: # Outside the one that stopped, then in at his leg.
+          result.looks(0,vec3(wayBack[0],0,wayBack[1]))
+          result.looks(wayBack[2],vec3(wayBack[0],0,wayBack[1]))
+          result.looks(wayBack[2]+0.15'f32,at)
+        else:result.looks(0,at)
         result.drives(0,throttle=1,burn=5)
         result.drives(0.12,throttle=1)
       else:
@@ -648,7 +786,7 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
           for z in [-2.75'f32,2.75]:
             if abs(q.point(vec3(x,0,z))[0])>arena[1][0]-0.3:return false
         for car in cars:
-          let there=if car.legs[^1].start<t0+fold and look.has(car.name):look.bodyAt(car.name,look.seconds) else:car.rests
+          let there=if car.legs[^1].start<t0+fold and before.has(car.name):before.bodyAt(car.name,before.seconds) else:car.rests
           if (when busy:q.overlaps(vec3(2.3,1.3,5.5),there,car.body.hardPart,0.45)
               else:length(q.translationPart-vec3(there.translationPart[0],0,there.translationPart[2]))<4.4):return false
       true
@@ -657,33 +795,38 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
     let trial=dir/("trial" & $getCurrentProcessId()) # Several renders may be choosing at once.
     var heading=0'f32
     var left=false
-    if keep:
-      heading=readDrive(dir/"pick").plan.heading
-      result.roll=rolls(heading)
+    when busy: # It let go already facing him.
+      let nose=result.roll.at(result.roll.stop).aim(vec3(0,0,1))
+      heading=arctan2(nose[0],nose[2])*180/PI.float32
+      discard result.roll.turns(heading,left,about).bake(dir/"pick",keep=keep)
     else:
-      # The landing and the way round that get it to him soonest, without balancing on its head.
-      var best=99'f32
-      for k in 0..35:
-        var m:Tumble
-        try:m=rolls(k.float32*10)
-        except ValueError:continue
-        for l in [true,false]:
-          let d=m.turns(k.float32*10,l,about).bake(trial)
-          let hit=d.reaches(about,longest-0.1)
-          if hit>longest-0.2 or not d.clear(hit):continue
-          let v=length(d.velocity(hit))
-          # Under 12 metres a second his leg stays on. Under twice that nobody believes it came off.
-          let score=m.stop-m.start+hit+0.3'f32*max(0'f32,ramming-v)+1.5'f32*max(0'f32,m.hangs-0.15)
-          if score<best:
-            best=score
-            heading=k.float32*10
-            left=l
-            result.roll=m
-      if best>98:
-        for car in cars:echo "    ",car.name," ",(if car.legs[^1].start<t0+fold and look.has(car.name):look.bodyAt(car.name,look.seconds) else:car.rests).translationPart
-        echo "    it lies about ",was2.translationPart," going ",gone,", he is at ",about
-      if best>98:raise newException(ValueError,"There is no way round for it")
-      discard result.roll.turns(heading,left,about).bake(dir/"pick")
+      if keep:
+        heading=readDrive(dir/"pick").plan.heading
+        result.roll=rolls(heading)
+      else:
+        # The landing and the way round that get it to him soonest, without balancing on its head.
+        var best=99'f32
+        for k in 0..35:
+          var m:Tumble
+          try:m=rolls(k.float32*10)
+          except ValueError:continue
+          for l in [true,false]:
+            let d=m.turns(k.float32*10,l,about).bake(trial)
+            let hit=d.reaches(about,longest-0.1)
+            if hit>longest-0.2 or not d.clear(hit):continue
+            let v=length(d.velocity(hit))
+            # Under 12 metres a second his leg stays on. Under twice that nobody believes it came off.
+            let score=m.stop-m.start+hit+0.3'f32*max(0'f32,ramming-v)+1.5'f32*max(0'f32,m.hangs-0.15)
+            if score<best:
+              best=score
+              heading=k.float32*10
+              left=l
+              result.roll=m
+        if best>98:
+          for car in cars:echo "    ",car.name," ",(if car.legs[^1].start<t0+fold and before.has(car.name):before.bodyAt(car.name,before.seconds) else:car.rests).translationPart
+          echo "    it lies about ",was2.translationPart," going ",gone,", he is at ",about
+        if best>98:raise newException(ValueError,"There is no way round for it")
+        discard result.roll.turns(heading,left,about).bake(dir/"pick")
     let hits=readDrive(dir/"pick").reaches(about,longest-0.1)
     let folded=result.roll.stop-t0
     let meet=folded+hits # About when.
@@ -731,10 +874,11 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
     const wary=Reflexes(slack:0.05,floor:0.5,recover:0.35)
     var p=ragdollPlan(min(until-t0-fold,meet+0.7-fold))
     p.road
-    p.enlist(c.bw,(proc(t:float32):Carry=bw(t+fold)),[tone(0,1,1)],after=look,since=fold,grip=1.0,reflex=wary)
-    p.parked(result.street,look,t0+fold)
+    p.enlist(c.bw,(proc(t:float32):Carry=bw(t+fold)),[tone(0,1,1)],after=before,since=fold-since,grip=1.0,reflex=wary)
+    p.parked(result.street,before,t0+fold)
     let chase=p.bake(dir/"chase",keep=keep)
     result.cuts.add Cut(take:look,start:t0)
+    when busy:result.cuts.add Cut(take:before,start:t0+since)
     result.cuts.add Cut(take:chase,start:t0+fold)
     # Where that shin is when the nose of the car gets there.
     proc shin(t:float32):Vec3 =
@@ -777,9 +921,27 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
     result.trip=t0+given+0.02
     result.strike2=t0+given
     if until<t0+given:return
+    # In traffic he throws his arms out, goes down flat, and heaves himself up on to his hands.
+    # That is all he has left, and it is enough for us to see his face while the other one
+    # stands behind him. Limp, he went over on his head, with his face in the road.
+    # The numbers came out of a search of 48 falls for the one that ends face up and facing us.
+    var stops= @[tone(0,1,1),tone(0.10,1,1),tone(0.20,0.55,0),tone(0.9,0.6,0),tone(1.5,0.25,0),tone(2.2,0.06,0)]
+    let onto=b+into*run(given)
+    when busy:
+      var flat=c.bw.fresh(onto[0],onto[2],yaw,-0.2,0.5,0)
+      flat.turn=one(80,yaw,0)
+      flat.chest=one(-38.36,0,0)
+      flat.head=one(-63.45,0,0)
+      for s in RigSide:flat.guard[s]=one(1.34,1.09,2.0)
+      bw=bw.then(flat.wants,given+0.03'f32,0.3)
+      stops= @[tone(0,1,1),tone(0.10,1,1),tone(0.2,0.44,0.78),tone(1.2,0.44,0.78),tone(2.0,0.96,0),tone(4.0,0.19,0)]
     p=ragdollPlan(min(until-t0-given,15'f32)) # He lies there until it is out of sight.
     p.road
-    p.enlist(c.bw,(proc(t:float32):Carry=bw(t+given)),[tone(0,1,1),tone(0.10,1,1),tone(0.20,0.55,0),tone(0.9,0.6,0),tone(1.5,0.25,0),tone(2.2,0.06,0)],
+    when busy:
+      for s in RigSide:
+        let fist=onto+into*6.71'f32+across*(s.outward*1.25'f32)
+        p.punch(c.bw,s,0.12,1.14,"",vec3(fist[0],0.4,fist[2]),16,1.5e6)
+    p.enlist(c.bw,(proc(t:float32):Carry=bw(t+given)),stops,
       after=chase,since=given-fold,grip=1.0,reflex=Reflexes(slack:0.05,floor:0.4,recover:0.8))
     p.frail(c.bw,shinR,2.0e6)
     p.prop(racerId,vec3(there.translationPart[0],0.68,there.translationPart[2]),vec3(2.1,1.1,5.3),tonnes[1],driven.heading(given-folded),0.12,velocity=vec3(rushing[0],0,rushing[2]))
@@ -803,13 +965,25 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
     var d=c.gt.fresh(halted[0],halted[2],y,-0.8,0.32,0.45)
     let s1=result.still
     let go=s1+staring
-    d.travel(mark(s1-0.4,halted[0],-0.85,halted[2],rest),mark(s1+0.15,halted[0],-0.8,halted[2],rest),mark(s1+0.95,halted[0],-0.06,halted[2],rest),mark(s1+1.6,halted[0],-0.12,halted[2],rest),
-      mark(go-0.25,halted[0],-0.12,halted[2],rest),mark(go+0.4,halted[0],-0.85,halted[2],rest))
+    # How low it is when it opens, and when it folds. Any lower and the panel on its bent leg is in the road.
+    let low=when busy:crouched else: @[-0.85'f32,-0.8,-0.85]
+    d.travel(mark(s1-0.4,halted[0],low[0],halted[2],rest),mark(s1+0.15,halted[0],low[1],halted[2],rest),mark(s1+0.95,halted[0],-0.06,halted[2],rest),mark(s1+1.6,halted[0],-0.12,halted[2],rest),
+      mark(go-0.25,halted[0],-0.12,halted[2],rest),mark(go+0.4,halted[0],low[2],halted[2],rest))
     d.turn=line(mark(s1,8,y,0,rest),mark(s1+0.9,-3,y,3,rest),mark(go-0.25,-3,y,3,rest),mark(go+0.4,8,y,0,rest))
     d.chest=line(mark(s1,16,10,0,rest),mark(s1+0.15,18,10,0,rest),mark(s1+1.0,-5,8,5,rest),mark(s1+1.6,1,8,5,rest),mark(s1+2.2,-4,8,5,rest),mark(s1+3.0,-4,8,5,rest),mark(s1+4.1,5,3,2,rest),mark(s1+5.0,1,3,2,rest),mark(go-0.2,3,3,2,rest),mark(go+0.4,16,10,0,rest))
     d.head=line(mark(s1,-6,0,0,rest),mark(s1+0.7,-10,-6,0,rest),mark(s1+1.3,14,-6,0,rest),mark(s1+3.0,14,-6,0,rest),mark(s1+4.0,19,2,4,rest),mark(go-0.2,19,2,4,rest),mark(go+0.4,-6,0,0,rest))
     d.guard[starboard]=line(mark(s1,0.5,-1.7,1.2,rest),mark(s1+1.0,0.5,-1.9,0.5,rest),mark(go-0.1,0.5,-1.9,0.5,rest),mark(go+0.45,0.5,-1.7,1.2,rest))
     d.guard[port]=one(0.1,-2.4,0.0)
+    when busy:
+      # Down on its haunches with its arms back, and off the road with everything it has.
+      let ahead=spin(0,y,0).aim(vec3(0,0,1))
+      let upto=halted+ahead*0.45'f32
+      d.travel(mark(s1-0.4,halted[0],low[0],halted[2],rest),mark(s1+0.15,halted[0],low[1],halted[2],rest),mark(s1+0.95,halted[0],-0.06,halted[2],rest),mark(s1+1.6,halted[0],-0.12,halted[2],rest),
+        mark(go-0.30,halted[0],-0.12,halted[2],rest),mark(go+0.27,halted[0]-ahead[0]*0.15,-0.75,halted[2]-ahead[2]*0.15,rest),mark(go+springing,upto[0],0.12,upto[2]))
+      d.turn=line(mark(s1,8,y,0,rest),mark(s1+0.9,-3,y,3,rest),mark(go-0.30,-3,y,3,rest),mark(go+0.27,16,y,0,rest),mark(go+springing,22,y,0,rest))
+      d.chest=line(mark(s1,16,10,0,rest),mark(s1+0.15,18,10,0,rest),mark(s1+1.0,-5,8,5,rest),mark(s1+1.6,1,8,5,rest),mark(s1+2.2,-4,8,5,rest),mark(s1+3.0,-4,8,5,rest),mark(s1+4.1,5,3,2,rest),mark(s1+5.0,1,3,2,rest),mark(go-0.25,3,3,2,rest),mark(go+0.27,30,0,0,rest),mark(go+springing,6,0,0,rest))
+      d.guard[starboard]=line(mark(s1,0.5,-1.7,1.2,rest),mark(s1+1.0,0.5,-1.9,0.5,rest),mark(go-0.25,0.5,-1.9,0.5,rest),mark(go+0.27,0.7,-1.6,-1.2,rest),mark(go+springing,0.3,-0.2,2.0,rest))
+      d.guard[port]=line(mark(s1,0.1,-2.4,0,rest),mark(go-0.25,0.1,-2.4,0,rest),mark(go+0.27,0.7,-1.6,-1.2,rest),mark(go+springing,0.3,-0.2,2.0,rest))
     result.down=d
     # It has looked long enough. A car again: backs off him, whips round, and is gone.
     result.leave=go
@@ -819,14 +993,22 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
     off.lock=55
     # Its back wheels come down under it and take the weight. They stay where they are, and
     # the rest of it goes forward over them.
-    let ahead=spin(0,y,0).aim(vec3(0,0,1))
-    var it=result
-    it.exit=result.launch # Any drive will do until it has one: these are the moments before.
-    result.lunge=planted((proc(t:float32):seq[Vec3]=it.backWheels(t)),go,result.left-0.001'f32,ahead,every=1'f32/60)
-    off.starts(result.rest2+ahead*result.lunge.at(result.left),y)
+    when busy:
+      result.dives=result.dived(go,y)
+      let comes=result.dives.at(result.left)
+      off.starts(vec3(comes.translationPart[0],0,comes.translationPart[2]),y,result.dives.velocity)
+    else:
+      let ahead=spin(0,y,0).aim(vec3(0,0,1))
+      var it=result
+      it.exit=result.launch # Any drive will do until it has one: these are the moments before.
+      result.lunge=planted((proc(t:float32):seq[Vec3]=it.backWheels(t)),go,result.left-0.001'f32,ahead,every=1'f32/60)
+      off.starts(result.rest2+ahead*result.lunge.at(result.left),y)
     # His leg is lying two lengths behind it. It backs off across the road, so its nose comes
     # round past us, and goes out by the far end of the leg.
-    off.jTurn(y+95,left=true,vec3(0,0,-100),back=1.4,whip=0.2)
+    off.jTurn(y+95,left=true,(when busy:vec3(outBy[0],0,outBy[1]) else:vec3(0,0,-100)),back=1.4,whip=0.2)
+    when busy:
+      off.looks(4.0,vec3(outBy[0],0,outBy[1]))
+      off.looks(4.2,vec3(1.9,0,-140))
     result.exit=off.bake(dir/"exit",keep=keep)
     let driving=result.exit
     for q in illegalMoves((proc(t:float32):Pose=driving.at(t)),0,off.seconds,grip=1.9,wheelbase=3.23,length=5.5):
@@ -842,6 +1024,37 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
       result.street.cars[own].given(flung.later(parked),parked)
       result.street.cars[own].wrecks[^1]=(flung.later(contact),contact,flung.seconds)
       for q in result.street.cars.mitems:q.settle(all)
+      # From when it is out from under him the solver has a block that slides on, and it is not
+      # there. A car that waits in its way, or behind one that does, never felt it.
+      var phantom= @[racerId]
+      let (final,freed)=(result.cuts[^1],result.clear)
+      for f in final.take.flashes(least=1):
+        if final.start+f.t<freed:continue
+        for (a,b) in [(f.a,f.b),(f.b,f.a)]:
+          if a notin phantom or b in phantom:continue
+          for q in result.street.cars.mitems:
+            if q.name!=b or q.moves or not q.standing(freed):continue
+            phantom.add b
+            let stood=result.carAt(q,freed)
+            q.still=q.still.filterIt(it.start<freed)
+            for k in q.still.mitems:k.past=min(k.past,freed)
+            q.still.add (start:freed,past:1e9'f32,at:stood)
+            echo "  ",b," never felt what slid on out of it"
+      # Whatever of it comes down first as it changes shape, all of it rests on that.
+      let unrested=result
+      proc lowest(t:float32):float32 =
+        var a:Sculpture
+        a.emit(unrested.crew.car,unrested.pose(true,t),unrested.drive(t))
+        result=9
+        for p in a.pieces:
+          if "/brace" in p.id.string:continue # Those slide up into themselves.
+          for v in p.mesh.vertices:result=min(result,p.toWorld.apply(v).rawVec3[1])
+      result.rested= @[
+        lowest.rides(result.fold-0.12'f32,result.fold+0.16'f32),
+        lowest.rides(result.folded-0.6'f32,result.folded-0.001'f32,down=true,ease=0.15),
+        lowest.rides(result.clear,result.clear+0.5'f32),
+        (when busy:lowest.rides(result.leave-0.1'f32,result.leave+springing+sailing-0.02'f32)
+         else:lowest.rides(result.left-0.95'f32,result.left-0.2'f32))]
 
 # ------------------------------------------------------------- Reading it back
 proc carAt*(m:Bout,q:Motorist,t:float32):Pose =
@@ -880,18 +1093,24 @@ proc racer(m:Bout,t:float32):Pose =
   let high=max(0'f32,at[1]-0.68)
   if t<m.clear:return moveBy(at[0],high,at[2])*spin(0,heading,0)
   if m.left>0 and t>=m.left:return m.exit.at(t-m.left)
+  when busy:
+    if m.left>0 and t>m.leave+springing:return m.dives.at(t)
   let k=m.still-m.clear
   let u=min(t-m.clear,k)
   let on=m.out2*(u-u*u/(2*k))
-  let forward=if m.left>0 and t>m.leave:m.lunge.at(t) else:0'f32
+  let forward=if not busy and m.left>0 and t>m.leave:m.lunge.at(t) else:0'f32
   moveBy(at[0]+on[0],high*(1-smoothstep(0,0.3,u)),at[2]+on[2])*spin(0,heading+heading.toward(m.face2)*smoothstep(0.02,k-0.1,u),0)*moveBy(0,0,forward)
 proc folding(m:Bout,t:float32):Carry =
   ## Its limbs go with the frame it turns in, until there are none.
   if m.clear>0 and t>=m.clear:
+    when busy:
+      if m.left>0 and t>m.leave+springing:return m.tucks[0].tucking(m.tucks[1],m.dives.roundAt(t)).moved(m.racer(t))
+      if t>=m.still:return m.down.carryAt(t)
     if m.left>0 and t>=m.left:return m.down.carryAt(m.left).moved(m.racer(t)*m.racer(m.still).invert)
     if m.left>0 and t>m.leave:return m.down.carryAt(t).moved(m.racer(t)*m.racer(m.still).invert)
     if t>=m.still:return m.down.carryAt(t)
     return m.down.carryAt(m.still-0.05).moved(m.racer(t)*m.racer(m.still).invert)
+  if m.holds!=nil and t<m.folded:return m.holds(t).moved(m.racer(t))
   m.lying.tucking(m.ball,m.roll.roundAt(t)).moved(m.racer(t))
 proc towering(m:Bout,t:float32):Carry =
   ## Him, eased into the pose the solver takes him over from. The cab drags him a stride to
@@ -902,22 +1121,70 @@ proc towering(m:Bout,t:float32):Carry =
     let there=m.after.carryAt(m.crew.bw,min(t,m.after.seconds))
     let here=result
     result=hands((proc(t:float32):Carry=here),(proc(t:float32):Carry=there),regains,contact)(t)
-proc pose*(m:Bout,gt:bool,t:float32):Carry =
+proc dived(m:var Bout,go,heading:float32):Tumble =
+  ## Off its feet at him, up under its own weight, and down on its back wheels first. All it
+  ## has to do for the height is push off fast enough to be in the air for `sailing` seconds.
+  const step=1'f32/240
+  let off=go+springing
+  let sprung=m.down.carryAt(off)
+  let frame=sprung.pelvis
+  m.tucks=[sprung.moved(frame.invert),m.crew.curled]
+  let ahead=spin(0,heading,0).aim(vec3(0,0,1))
+  let from0=frame.point(vec3(0,2.95,0))
+  let quick=3.0'f32 # Metres a second along the road.
+  let rise=(0.75'f32-from0[1]+4.905'f32*sailing*sailing)/sailing
+  var rounds:seq[float32]
+  var frames:seq[Pose]
+  for i in 0..int(round((refold-springing)/step)):
+    let s=i.float32*step
+    let way=min(1'f32,s/sailing)
+    # Over on its nose as it tucks, then the nose comes up for the landing and drops after it.
+    let past=max(0'f32,s-sailing)
+    let nose= -9'f32*smoothstep(0.35,0.95,way)*(1-smoothstep(0,0.17,past))+1.6'f32*sin(min(1'f32,max(0'f32,past-0.17'f32)/0.18'f32)*PI.float32)
+    let turned=frame.settle(spin(0,heading,0),smoothstep(0,0.55,way))
+    let at=turned.translationPart
+    let own=moveBy(-at[0],-at[1],-at[2])*turned*pitch(radians(nose*PI.float32/180))
+    let middle=lerp(2.95'f32,0.75'f32,way)
+    var place=vec3(from0[0],from0[1]+rise*s-4.905'f32*s*s,from0[2])+ahead*(quick*s)
+    place=place-own.aim(vec3(0,middle,0))
+    # Its back tyres stand on the road once they reach it, and the front ones follow.
+    if s>=sailing:place[1]=max(0'f32,sin(-nose*PI.float32/180))*1.62'f32
+    rounds.add way
+    frames.add moveBy(place[0],place[1],place[2])*own
+  let down=9.81'f32*sailing-rise
+  proc wheels(z:float32):Vec3 =
+    let q=frames[int(sailing/step)].point(vec3(0,0,z))
+    vec3(q[0],0,q[2])
+  echo "  it springs at ",rise," m/s, comes down at ",down," on ",wheels(0)
+  tracked(off,rounds,frames,@[Slap(t:off+sailing,speed:down,at:wheels(-1.62)),Slap(t:off+sailing+0.17'f32,speed:down*0.55'f32,at:wheels(1.62))],ahead*quick,0)
+func riding(m:Bout,t:float32):float32 =
+  for r in m.rested:result+=r.at(t)
+proc posed(m:Bout,gt:bool,t:float32):Carry =
   if gt and m.alone(t):return m.running(t)
   if gt and m.fold>0 and t>=m.fold:return m.folding(t)
   if not gt:return m.towering(t)
   let c {.cursor.}=m.cuts[m.cutAt(t)]
   c.take.carryAt(m.crew.gt,clamp(t-c.start,0'f32,c.take.seconds))
+proc pose*(m:Bout,gt:bool,t:float32):Carry =
+  let up=if gt:m.riding(t) else:0'f32
+  if up==0:m.posed(gt,t) else:m.posed(gt,t).moved(moveBy(0,up,0))
 proc hulls*(m:Bout,gt:bool,t:float32):seq[array[8,Vec3]] =
   let b {.cursor.}=if gt:m.crew.gt else:m.crew.bw
   if gt and (m.alone(t) or m.fold>0 and t>=m.fold):return b.hullsOf(m.pose(true,t))
   if not gt and m.after!=nil and t>regains and t<contact:return b.hullsOf(m.pose(false,t))
   let c {.cursor.}=m.cuts[m.cutAt(t)]
   c.take.hullsAt(b,clamp(t-c.start,0'f32,c.take.seconds))
+proc brow*(m:Bout,t:float32):Vec3 =
+  ## The middle of his head.
+  for q in m.hulls(false,t)[2]:result=result+q*0.125'f32
 proc centre*(m:Bout,gt:bool,t:float32):Vec3 =
   let b {.cursor.}=if gt:m.crew.gt else:m.crew.bw
   if gt and t<brakeAt:return vec3(lane,0.75,avenue(t))
   if gt and t>=dive and t<contact:return m.loop(t).point(vec3(0,2.3'f32-1.1'f32*smoothstep(dive,hips,t)*(1-smoothstep(claws,round,t)),0))
+  when busy:
+    if gt and m.left>0 and t>m.leave and t<m.left:
+      let frame=if t>m.leave+springing:m.dives.at(t) else:m.down.carryAt(t).pelvis
+      return frame.point(vec3(0,lerp(2.95'f32,0.75,m.dives.roundAt(t)),0))
   if gt and m.fold>0 and t>=m.fold:
     var up=if m.clear>0:smoothstep(m.clear,m.still+1,t) else:0'f32
     if m.left>0:up*=1-smoothstep(m.leave+0.2,m.left,t)
@@ -967,13 +1234,21 @@ proc drive*(m:Bout,t:float32):Drive =
       result.beat=if u>=1:latched(min(t-c.stop,(if k<all.high:all[k+1].start-t else:9'f32)))
                   elif u<0.12:lerp(top,5.05,u/0.12)
                   else:2.3+2.75*open
+      when busy:
+        if k==3 and u<1:
+          (result.beat,open)=(lerp(top,5.05'f32,smoothstep(0,springing,t-c.start)),1'f32)
+  when busy:result.soles=m.clear>0 and t>=m.clear
   result.scale=roadScale+(gtScale-roadScale)*smoothstep(0.2,1,open)
   result.live=smoothstep(0.13,0.40,open)
   if m.fold>0 and t>=m.fold and t<m.folded:
     let d=m.roll.roundAt(t).folding
     (result.beat,result.scale,result.live)=(d.beat,d.scale,d.live)
+  when busy:
+    if m.left>0 and t>m.leave+springing and t<m.left:
+      let d=m.dives.roundAt(t).folding
+      (result.beat,result.scale,result.live)=(d.beat,d.scale,d.live)
   for c in all:
-    if not c.opening and t>=c.start and t<c.stop+0.2:result.beat=min(result.beat,shutting(c.stop-t))
+    if not c.opening and t>=(when busy:max(c.start,c.stop-0.5'f32) else:c.start) and t<c.stop+0.2:result.beat=min(result.beat,shutting(c.stop-t))
   if t<dive:
     result.car=place(t)*moveBy(0,0,0.2)
     result.travel=90+avenue(t)
@@ -989,6 +1264,13 @@ proc drive*(m:Bout,t:float32):Drive =
         result.steer=if t>=m.left:m.exit.steer(t-m.left) else:lerp(result.steer,m.exit.steer(0),smoothstep(m.leave,m.left,t))
         if t>=m.left:result.travel=result.travel-length(result.car.translationPart-m.launch.at(s).translationPart)+
           length(m.racer(m.left).translationPart-m.launch.at(s).translationPart)+m.exit.rolled(t-m.left)
+  let up=m.riding(t)
+  if up!=0:result.car=moveBy(0,up,0)*result.car
+
+proc palmAt*(m:Bout,s:RigSide,t:float32):Vec3 =
+  ## Where one of its hands is. From `catches` until `swing.letGo` that is on the van.
+  m.pose(true,t).fore[s].point(m.crew.gt.palm(s))
+func catches*(m:Bout):float32=m.fold+catching
 
 proc backWheels(m:Bout,t:float32):seq[Vec3] =
   ## The road under each back hub, as high as its tyre is, off the drawn machine.
@@ -1010,7 +1292,7 @@ func spared*(c:Cut):seq[string] = ## Too light to break the road.
     if q.mass>0 and q.name!=racerId and q.name[0..2] notin ["bw.","gt."]:result.add q.name
 proc shaken*(m:var Bout) =
   ## Loose armour for every take, read once. The solver only has the small one in the third.
-  for i,c in m.cuts:m.loose.add [c.take.jank(m.crew.bw),(if i==2:c.take.jank(m.crew.gt) else:Jank())]
+  for i,c in m.cuts:m.loose.add [c.take.jank(m.crew.bw),(if i==2 or busy and i==3:c.take.jank(m.crew.gt) else:Jank())]
 proc rattle*(a:var Sculpture,m:var Bout,gt:bool,first:int,t:float32) =
   if gt and (t<contact or t>=m.fold):return
   let i=m.cutAt(t)

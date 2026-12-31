@@ -212,7 +212,15 @@ proc adaptShutter*(settings: Take, frame: int, probe: MotionProbe,
         longest = max(longest,travel[i])
       previous[i] = xy
   let budget = result.slices * result.samples
-  result.slices = max(result.slices, int(ceil(min(maxSlices.float32, longest/pixelsPerSlice))))
+  let needed = max(result.slices, int(ceil(min(maxSlices.float32, longest/pixelsPerSlice))))
+  # Every slice takes whole samples, so 7 slices of a budget of 16 would trace 21, and 13
+  # would trace 26. A few more that share it out evenly are smoother and can be cheaper,
+  # though starting a slice costs about as much as one and a half samples a pixel.
+  func cost(n: int): float32 = n.float32*(((budget+n-1) div n).float32+1.5'f32)
+  result.slices = needed
+  if needed > settings.slices:
+    for n in needed..min(maxSlices, needed+3):
+      if cost(n) < cost(result.slices): result.slices = n
   result.samples = (budget+result.slices-1) div result.slices
 
 proc checkOutput(issues: seq[Issue]) =
