@@ -59,7 +59,7 @@ macro drawing(root: static string): untyped =
         let target = base / (if file.endsWith(".nim"): file else: file & ".nim")
         if target.fileExists: queue.add target
     for (token, _, _) in mentions(text, "\"", {'a'..'z', 'A'..'Z', '0'..'9', '_', '.'}):
-      if token.splitFile.ext in [".c", ".cpp", ".h", ".glsl", ".comp"] and fileExists(folder / token):
+      if token.splitFile.ext in [".c", ".cpp", ".m", ".h", ".glsl", ".comp"] and fileExists(folder / token):
         queue.add folder / token
     for (token, _, after) in mentions(text, "defined(", {'a'..'z', 'A'..'Z', '0'..'9'}):
       if token.len > 0 and token[0] in {'a'..'z'} and token notin switches and after == ')':

@@ -167,7 +167,7 @@ else:
          "%, meanLumDiff=", round(relDiffPct, 2), "%"
     doAssert labelPct >= 99.0
     doAssert relDiffPct <= 2.0
-    if init.pt.device.isDiscrete:
+    if init.pt.device.isDiscrete and not defined(macosx): # Speeds expected of a desktop card.
       when compileOption("threads"):
         doAssert speedup >= 10.0  # >10x faster than 12-core parallel Ryzen 9 7900X
       else:
@@ -177,7 +177,7 @@ else:
     let prodRes = init.pt.renderGpu(sc.art, 1152, 480, sc.light, spp = 128, frameSeed = 2'u32)
     echo "GPU Production 1152x480 @ 128 spp: gpuExec=", round(prodRes.timing.gpuExecMs, 2),
          "ms, total=", round(prodRes.timing.totalMs, 2), "ms"
-    if init.pt.device.isDiscrete:
+    if init.pt.device.isDiscrete and not defined(macosx): # Speeds expected of a desktop card.
       doAssert prodRes.timing.totalMs < 3000.0
     var disp = prodRes.image
     disp.develop(0.035'f32, film = fmAgX, halation = 0.04'f32)

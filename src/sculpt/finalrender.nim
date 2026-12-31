@@ -399,7 +399,7 @@ proc renderFinal*(shot:Composition,dir:string,first,past:int,preset=finalRender(
 
 when defined(sculptDevelopment) and defined(animWithGl):
   import ./gpu_trace
-  const defaultGpuPipeline = gpuRayQueries
+  const defaultGpuPipeline = gpuRayQueries or defined(macosx)
 else:
   const defaultGpuPipeline = false
 

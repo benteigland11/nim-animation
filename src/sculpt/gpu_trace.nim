@@ -12,8 +12,17 @@ when defined(sculptProduction):
   {.error: "The GPU tracer is outside the production shot API. Use a development build".}
 
 when defined(animWithGl):
-  {.compile: "gpu_pt.c".}
-  {.passL: "-lEGL -lGL".}
+  from std/hashes import hash
+  # Nim compiles the C again when the C file or its flags change, but does not look at what
+  # that file includes. So the flags carry a mark of those.
+  const included = "-DSCULPT_INCLUDED=" & $(hash(staticRead("gpu_pt.h") & staticRead("gpu_finish.inc")) and 0xffffffff)
+  when defined(macosx):
+    # The same functions and the same shaders, over Metal.
+    {.compile("gpu_metal.m", "-fobjc-arc " & included).}
+    {.passL: "-framework Metal -framework Foundation".}
+  else:
+    {.compile("gpu_pt.c", included).}
+    {.passL: "-lEGL -lGL".}
 
 when defined(sculptRayQuery) and not (defined(animWithGl) and defined(sculptDevelopment)):
   {.error:"Ray queries require the development GL and HIP build".}
@@ -22,9 +31,9 @@ when defined(sculptCompactRays) and not defined(sculptWavefront):
 when defined(sculptGlOnly) and defined(sculptRayQuery):
   {.error:"Choose either sculptGlOnly or sculptRayQuery".}
 
-const gpuRayQueries* = defined(sculptRayQuery) or
+const gpuRayQueries* = not defined(macosx) and (defined(sculptRayQuery) or
   (defined(linux) and defined(animWithGl) and defined(sculptDevelopment) and
-   not defined(sculptGlOnly))
+   not defined(sculptGlOnly)))
   ## Linux GPU delivery defaults to Vulkan for resident work. Nonresident
   ## previews still use GL. CPU and core builds acquire no GPU dependencies.
 
@@ -3161,8 +3170,13 @@ proc openDiscreteGpu*(renderer: string): GpuPathTracer =
   when not defined(animWithGl):
     raise newException(IOError, "CAP001: GPU capture requires -d:animWithGl")
   else:
-    let wanted = renderer.strip.toLowerAscii
+    var wanted = renderer.strip.toLowerAscii
     if wanted.len == 0: raise newException(ValueError, "Specify a discrete GPU model")
+    when defined(macosx):
+      # A Mac has one GPU for films, and no film was written for it by name.
+      var only = initGpuPathTracer()
+      if only.ok: wanted = only.pt.device.renderer.toLowerAscii.split(" (",1)[0]
+      only.pt.destroy()
     for idx in 0'i32..<16'i32:
       var candidate = initGpuPathTracer(forceDeviceIdx=idx)
       if not candidate.ok: continue

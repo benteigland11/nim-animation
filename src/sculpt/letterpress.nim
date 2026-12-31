@@ -1,7 +1,12 @@
 ## Optional Cairo A8 masks. Typeset once before launching the renderer.
 ## Fixed storage allows allocation-free sampling from every shader thread.
 import std/math
-{.push dynlib:"libcairo.so.2", cdecl, importc.}
+when defined(macosx):
+  from ./maclibs import macLibrary
+  template cairo:string=macLibrary("libcairo.2.dylib")  # Asked for as the program loads, before any variable is set.
+else:
+  const cairo="libcairo.so.2"
+{.push dynlib:cairo, cdecl, importc.}
 proc cairo_image_surface_create_for_data(p:pointer,format,w,h,stride:cint):pointer
 proc cairo_create(s:pointer):pointer
 proc cairo_select_font_face(cr:pointer,family:cstring,slant,weight:cint)
