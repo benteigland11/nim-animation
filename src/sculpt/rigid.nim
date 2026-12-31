@@ -1,5 +1,6 @@
 ## Author in Sculpt, simulate once with physics/bake, seek on the audio clock.
 import std/[json, jsonutils]
+from std/math import round
 import ./forms
 from ../mesh/rig import Quat, composeTrs, slerp
 import ../../physics/protocol
@@ -81,6 +82,15 @@ template rigidPlan*(duration:Tick,scene:untyped,body:untyped):Recipe =
     body
     validateRecipe(scene)
     scene
+
+func toMicrons*(r:Recipe):Recipe =
+  ## Every place in the rig to the nearest micrometre. Sums done while compiling can end one
+  ## digit apart in another Nim, and a fight simulated from them goes another way.
+  func near(v:array[3,float32]):array[3,float32] =
+    for k in 0..2:result[k]=float32(round(v[k].float64*1e6)/1e6)
+  result=r
+  for q in result.parts.mitems:q.center=q.center.near
+  for h in result.hinges.mitems:h.point=h.point.near
 
 proc writePlan*(r:Recipe,path:string) =
   r.validateRecipe()

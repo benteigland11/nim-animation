@@ -67,8 +67,11 @@ func loadTransfer*(height:float32,before,support,after:Vec3,lift,land:Tick):Load
   if height<=0 or not isFinite(height) or not isFinite(before) or
      not isFinite(support) or not isFinite(after) or int64(lift)>=int64(land):
     raise newException(ValueError,"Invalid supported stride")
-  func floor(v:Vec3):Plane=[v[0].float64,v[2].float64]
-  LoadTransfer(height:height,before:floor(before),support:floor(support),
+  # Marks are read to the micrometre, so -1.02 is -1.02 in any Nim. 2.4 rounds it to
+  # float32 while compiling, 2.2 did not, and a fight started from the difference goes another way.
+  func near(x:float32):float64=round(x.float64*1e6)/1e6
+  func floor(v:Vec3):Plane=[near(v[0]),near(v[2])]
+  LoadTransfer(height:near(height),before:floor(before),support:floor(support),
                after:floor(after),lift:lift,land:land)
 
 func transferAt*(plan:LoadTransfer,t:Tick):TransferSample =

@@ -1,15 +1,24 @@
 #!/usr/bin/env bash
 # Run from the repo root. Build, score, render and deliver a whole fight.
 # render.sh INPUTS WORK [EXAMPLE]   EXAMPLE is rematch or underdog.
+# INPUTS holds breakwater.json and gt.json, the two machines changing shape. They are made
+# there if they are missing. QUIET=1 gives Underdog's first cut, without the traffic.
 set -euo pipefail
-inputs=${1:?folder with breakwater.json and gt.json}
+inputs=${1:?folder for breakwater.json and gt.json}
 work=${2:?new work directory}
 fight=${3:-rematch}
-for input in breakwater.json gt.json; do test -s "$inputs/$input"; done
-test -x build/rigid/ragdoll || { echo "Build the simulator first: physics/README.md" >&2; exit 1; }
+for tool in bake ragdoll drive; do
+  test -x "build/rigid/$tool" || { echo "This film needs nim-physics. Build it first: physics/README.md" >&2; exit 1; }
+done
+mkdir -p "$inputs" "$(dirname "$work")"
 mkdir "$work"
 export LD_LIBRARY_PATH="$PWD/build/oidn-2.5.1.x86_64.linux/lib:${LD_LIBRARY_PATH:-}"
 flags=(-d:release --threads:on --hints:off --warnings:off -d:sculptDevelopment)
+if [[ ! -s $inputs/breakwater.json || ! -s $inputs/gt.json ]]; then
+  nim c "${flags[@]}" --nimcache:"$work/inputCache" -o:"$work/inputs" examples/rematch/inputs.nim
+  "$work/inputs" "$inputs"
+fi
+if [[ $fight == underdog && -z ${QUIET:-} ]]; then flags+=(-d:busy); fi
 nim c "${flags[@]}" -d:animWithGl -d:sculptRayQuery --nimcache:"$work/cache" -o:"$work/play" "examples/$fight/film.nim"
 nim c "${flags[@]}" --nimcache:"$work/cueCache" -o:"$work/cues" "examples/$fight/cues.nim"
 nim c "${flags[@]}" --nimcache:"$work/voiceCache" -o:"$work/voices" examples/rematch/voices.nim

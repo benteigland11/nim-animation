@@ -9,6 +9,17 @@ const pair=rigidPlan(Tick(200),r):
   r.rigidBall("bob",vec3(0,1,0),0.1,0.24)
   r.hingeAt("anchor","bob",vec3(0,0,0),vec3(0,0,1))
 
+# The same sum, done while compiling and while running, and off by a digit or not.
+func nudged(x:float32):Recipe =
+  result=rigidScene(Tick(200))
+  result.rigidBox("a",vec3(x,0,0),vec3(1,1,1))
+  result.rigidBox("b",vec3(0,x,0),vec3(1,1,1),1)
+  result.hingeAt("a","b",vec3(0,0,x),vec3(1,0,0))
+const early=nudged(-0.10'f32+0.54'f32*0.5'f32+0.025'f32*0.5'f32).toMicrons
+doAssert nudged(0.18250001966953278'f32)!=nudged(0.18250000476837158'f32)
+doAssert nudged(0.18250001966953278'f32).toMicrons==early and nudged(0.18250000476837158'f32).toMicrons==early
+doAssert early.hinges[0].axis==vec3(1,0,0)
+
 template rejects(body:untyped) =
   block:
     var caught=false
