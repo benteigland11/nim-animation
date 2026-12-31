@@ -15,7 +15,7 @@ const stood=[(9.0'f32,-23.5'f32,184'f32,0),(-7.6,-19.0,-14,1),(6.4,-31.5,171,2),
 const kerb=11.08'f32
 const pavements* = [(-28.98'f32,28'f32,35.54'f32,29'f32),(-28.98,-28,35.54,29),(42,59.5,61.8,26),(-42,59.5,61.8,26),(42,-59.5,61.8,26),(-42,-59.5,61.8,26)] ## x, z, width, length. 0.2 m high.
 const parkZ=27.4'f32 ## The first one round the corner. The cab comes down on the pavement short of it.
-const parkedUp=[(-1'f32,55.9'f32,Body.suv,2),(-1,62.4,Body.sedan,1),(1,55.6,Body.sedan,3),(1,62.0,Body.suv,1),
+const parkedUp=[(-1'f32,55.9'f32,Body.suv,2),(-1,114.7,Body.sedan,1),(1,55.6,Body.sedan,3),(1,62.0,Body.suv,1),
   (-1,-56.0,Body.sedan,3),(-1,-62.6,Body.suv,0),(1,-55.8,Body.sedan,2),(1,-62.4,Body.van,1),
   (-1,parkZ,Body.sedan,3),(-1,parkZ+6.6,Body.suv,1),
   (-1,102,Body.sedan,2),(-1,108.3,Body.sedan,0),(-1,121,Body.suv,3),(1,104,Body.sedan,1),(1,116,Body.suv,2),
@@ -28,7 +28,7 @@ const waiting=[(-18.4'f32,3.4'f32,90'f32,Body.taxi,0),(-18.6,7.2,90,Body.suv,1),
 
 let runs=getEnv("RUNS","5.4").parseFloat.float32 ## When the van goes for the gap, and how fast.
 let vanSpeed=getEnv("VAN","12").parseFloat.float32
-let vanTo=getEnv("VANTO","-4.6").parseFloat.float32
+let vanTo=getEnv("VANTO","-5.8").parseFloat.float32
 let suvAt=(let q=getEnv("SUV","4.0,35.9").split(',');[q[0].parseFloat.float32,q[1].parseFloat.float32])
 
 # Who leans on the horn, from when to when. The last one is jammed on by what lands on it.

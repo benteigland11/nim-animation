@@ -28,6 +28,7 @@ type
   Quick* = object
     take:RigidTake
     ground:GroundedRigPlan
+    soled:GroundedRigPlan ## The same, but its soles carry it whenever they are lowest.
     rest:seq[Pose]
     trays:array[2,Pose]
     bones*:Skeleton
@@ -37,6 +38,8 @@ type
     beat*,travel*,scale*,live*:float32
     steer*:float32 ## Front wheels, degrees, left positive.
     car*:Pose
+    soles*:bool ## Goes from its tyres to its soles by whichever is lower. The study's own
+                ## handover is by the clock, and drops the body 0.4 m when run backwards.
 
 func shift(v:Vec3):Pose=moveBy(v[0],v[1],v[2])
 
@@ -103,6 +106,8 @@ proc quick*(take:RigidTake):Quick =
   result.ground=apexGrounding()
   result.ground.setApproach(proc(t:Tick):Vec3=vec3(0,0,0))
   result.ground.weightEvents.setLen(0)
+  result.soled=result.ground
+  for s in result.soled.supports.mitems:s.activeFrom=Tick(0)
   var rest:seq[Pose]
   var trays:array[2,Pose]
   var scrap:Sculpture
@@ -164,7 +169,7 @@ proc emit*(a:var Sculpture,q:Quick,c:Carry,d:Drive) =
     let nod=seat.invert*small(c.head)*home*q.rest[torso]
     crown=moveBy(0,0,0).settle(nod,live)
   let site=root().child("apex",stretch(k,k,k))
-  a.emitRunner(site,q.take,q.ground,rigTime(d.beat),autoGlassFinish(),d.beat,true,
+  a.emitRunner(site,q.take,(if d.soles:q.soled else:q.ground),rigTime(d.beat),autoGlassFinish(),d.beat,true,
     d.travel/k,d.steer*Turn/360,launchRig=d.live<=0,direct=direct,coat=blueCoat)
   a.repaint(first)
 

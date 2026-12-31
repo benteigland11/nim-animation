@@ -149,6 +149,71 @@ proc tumble*(start:float32,at:Pose,velocity,spin:Vec3,lands:Pose,outline:Outline
     kick+=0.1'f32
   raise newException(ValueError,"It only rolls " & $int(best*100) & "% of the way. Give it more speed, or an outline that tucks tighter")
 
+func tracked*(start:float32,rounds:seq[float32],frames:seq[Pose],slaps:seq[Slap],velocity:Vec3,turned:float32):Tumble =
+  ## A change worked out some other way, 240 frames a second, to read back like any other.
+  if frames.len<2 or frames.len!=rounds.len:raise newException(ValueError,"A frame for every share, and two at least")
+  Tumble(start:start,stop:start+(frames.len-1).float32*tick,rounds:rounds,frames:frames,slaps:slaps,velocity:velocity,turned:turned)
+
+proc grounded*(m:var Tumble,low:proc(t:float32):float32,every=1'f32/60,since=0'f32) =
+  ## Puts the lowest point of what is drawn on the road, from `since` seconds in. `low` says
+  ## how high that is. An outline is never quite the shape, and this takes out what is left:
+  ## up at once where it is in the road, and down gently where it hangs over it.
+  let count=int((m.stop-m.start)/every)+1
+  var off=newSeq[float32](count+1)
+  for i in 0..count:off[i]= -low(min(m.stop,m.start+i.float32*every))
+  func near(v:seq[float32],i,wide:int,most:bool):float32 =
+    var n=0
+    result=if most: -1e9'f32 else:0'f32
+    for k in max(0,i-wide)..min(v.high,i+wide):
+      if most:result=max(result,v[k])
+      else:
+        result+=v[k]
+        inc n
+    if not most:result/=n.float32
+  var high,smooth=newSeq[float32](count+1)
+  for i in 0..count:high[i]=off.near(i,3,true)
+  for i in 0..count:smooth[i]=max(off[i],high.near(i,3,false))
+  for i,f in m.frames.mpairs:
+    let s=min(i.float32*tick/every,count.float32-0.001'f32)
+    let k=int(s)
+    f=moveBy(0,lerp(smooth[k],smooth[k+1],s-k.float32)*smoothstep(-0.001,since,i.float32*tick),0)*f
+
+type Ride* = object
+  ## How far a whole body goes up, or down, to rest on whatever of it is lowest.
+  start*,stop*:float32
+  every:float32
+  up*:seq[float32]
+proc rides*(low:proc(t:float32):float32,start,stop:float32,down=false,ease=0.08'f32,every=1'f32/48):Ride =
+  ## A machine that changes shape standing still can swing a panel lower than its feet. Lift
+  ## that panel alone and it comes off its leg. This lifts all of it, from the lowest point of
+  ## what is drawn. `down` also lowers it where it hangs over the road. Nothing moves outside
+  ## the window, and what is in the road at its ends stays there: open it a little early.
+  if stop<=start or every<=0:raise newException(ValueError,"A ride needs time")
+  let count=max(2,int(ceil((stop-start)/every)))
+  result=Ride(start:start,stop:stop,every:(stop-start)/count.float32,up:newSeq[float32](count+1))
+  var off,high=newSeq[float32](count+1)
+  for i in 0..count:
+    let y=low(start+i.float32*result.every)
+    off[i]=if down: -y else:max(0'f32,-y)
+  for i in 0..count:
+    high[i]=off[i]
+    for k in max(0,i-1)..min(count,i+1):high[i]=max(high[i],off[k])
+  for i in 0..count:
+    var (sum,n)=(0'f32,0)
+    for k in max(0,i-1)..min(count,i+1):
+      sum+=high[k]
+      inc n
+    let s=i.float32*result.every
+    # Down only by degrees, and never by a jump at the ends.
+    let share=smoothstep(0,ease,s)*(if down:1'f32 else:smoothstep(0,ease,stop-start-s))
+    result.up[i]=(if i==count and down:off[i] else:sum/n.float32)*share
+func at*(r:Ride,t:float32):float32 =
+  ## Metres up at a second. None outside its window.
+  if r.up.len==0 or t<=r.start or t>=r.stop:return 0
+  let s=(t-r.start)/r.every
+  let k=min(int(s),r.up.high-1)
+  lerp(r.up[k],r.up[k+1],s-k.float32)
+
 func roundAt*(m:Tumble,t:float32):float32 =
   ## The share of the turn behind it. Drive the folding with this.
   if t<=m.start:return 0

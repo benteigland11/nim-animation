@@ -965,6 +965,21 @@ play(
     0.24,
 )
 crash(flop, -0.24, 0.089, 1.32, 5, 0.34)
+if "catch" in mark:
+    # It takes the van by the roof. Both hands clang home, the roof goes in under them, the
+    # van's tyres are dragged round squealing, and the shove that sends it off is a door slam.
+    caught_van, let_go = mark["catch"], mark["letGo"]
+    van_from, van_to = pan("gt", caught_van), pan("gt", let_go)
+    for k, late in enumerate((0, 0.07)):
+        crash(caught_van + late, float(np.clip(van_from + 0.2 * (-1) ** k, -0.9, 0.9)), 0.21 - 0.05 * k, 0.82 + 0.2 * k, 7 + k, 0.62)
+    play(hits, caught_van + 0.05, "crumple", 0.17, (van_from, van_to), (0.92, 0.7, 0.44), 0.8, 90, 6800, 2.18, 0.02, 0.3)
+    play(hits, caught_van + 0.10, "giant", 0.13, (van_from, van_to), (1.3, 0.7, 0.5), let_go - caught_van - 0.12, 55, 2600, 5.35, 0.05, 0.25)
+    for k, pitch in enumerate((0.92, 0.74)):
+        a = caught_van + 0.12 + 0.34 * k
+        play(tyre_bus, a, "skid", 0.085, (van_from, van_to), (pitch, pitch * 1.12, pitch * 0.8), 0.42, 300, 6400, 0.47 + 0.99 * k, 0.03, 0.12)
+    swipe(motion, caught_van + 0.18, let_go, (van_from, van_to), 0.07, 2)
+    crash(let_go, van_to, 0.17, 0.9, 11, 0.5)
+    play(hits, let_go - 0.01, "heavy_door_slam_1", 0.26, van_to, (0.7, 0.52), 0.45, 48, 4800, 0.0, 0.001, 0.25)
 snap(hits, wheels, -0.13, 0.106, 0.52, 1)
 
 # Layer 3d (GT): crisp exhaust overrun crackle & gear-shift bark across launch hookup.

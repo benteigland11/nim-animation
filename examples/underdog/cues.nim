@@ -34,11 +34,13 @@ let moments= %*{
   "changes":turns,
   "swings":[[struck-0.45,0.42,0.40],[pass-0.42,0.36,0.40],[contact+1.50,0.22,0.26],[contact+2.05,0.22,0.26],[contact+2.60,0.22,0.26],
     [m.caught-0.45,0.25,0.24],[m.caught+0.1,0.40,0.40],[m.trip-0.5,0.30,0.30]],
-  "passages":[[fists-0.1,fists+0.5],[pass+0.1,pass+0.6],[landed-0.05,landed+0.6],[m.over+1.3,m.over+2.0],[m.trip-0.25,m.trip+0.5]],
+  "passages":[[fists-0.1,fists+0.5],[pass+0.1,pass+0.6],[landed-0.05,landed+0.6],(when busy:[m.catches-0.1,m.catches+0.5] else:[m.over+1.3,m.over+2.0]),[m.trip-0.25,m.trip+0.5]],
   "ending":m.still-0.4,
   "marks":{"slam":fists,"halt":halt,"dive":dive,"pass":pass,"round":turned,"leap":leaves,"landed":landed,"caught":m.caught,"over":m.over,
     "fold":m.fold,"trip":m.trip,"clear":m.clear,"still":m.still,"leave":m.leave,"left":m.left}}
 when busy:
+  moments["marks"]["catch"]= %m.catches
+  moments["marks"]["letGo"]= %m.swing.letGo
   moments["horns"]=newJArray()
   for h in horns:moments["horns"].add %*[h[0],h[1],h[2],h[3]]
 include ../rematch/scoring

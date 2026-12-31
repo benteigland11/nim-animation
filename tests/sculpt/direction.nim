@@ -194,6 +194,10 @@ block:
   let adjusted = plan.adaptShutter(0,reversal,3)
   doAssert adjusted.slices == 9 and adjusted.samples == 3
   doAssert adjusted.shutter.toFloat32 == 180 and adjusted.height == 100
+  # The same 25 px at 3.8 px per slice needs 7. Of a budget of 16, 8 slices trace 16
+  # samples where 7 would trace 21.
+  let shared = take(200, 8, 2, 2, height=100, shutter=degrees(180)).adaptShutter(0,reversal,3.8)
+  doAssert shared.slices == 8 and shared.samples == 2
   doAssert plan.adaptShutter(0,reversal,1,maxSlices=8).slices == 8
   rejects: discard plan.adaptShutter(0,changed)
   rejects: discard plan.adaptShutter(0,reversal,0)

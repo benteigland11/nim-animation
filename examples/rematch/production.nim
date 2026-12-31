@@ -123,6 +123,9 @@ const brightness=15000'f32
 const fullWide {.intdefine.}=840
 const fullHigh {.intdefine.}=360
 const fullSlices {.intdefine.}=12
+# `fullStep` is how far something may move between two slices, in tenths of a pixel.
+const fullStep {.intdefine.}=30
+let stepPixels=when defined(sculptDevelopment):getEnv("STEP",$fullStep).parseFloat.float32/10 else:fullStep.float32/10
 proc emitScrap(a:var Sculpture,t:float32) =
   for i,h in hits:
     let age=t-h.t
@@ -213,12 +216,20 @@ proc probe(tick:Tick):tuple[camera:Camera,marks:seq[Point[World]]] =
   shot.photograph(lens(c.mm,24,4),metres(length(c.eye-c.aim)))
   result.camera=shot.art.camera
   result.marks= @[worldPoint(far[0],far[1],far[2])]
+  func middle(h:array[8,Vec3]):Vec3 =
+    for corner in h:result=result+corner*0.125'f32
+  # Whether a body counts is settled once, at the frame's own moment. Asked again at each end
+  # of the exposure, one on the edge of the picture leaps to the horizon and back, and a calm
+  # frame is given every slice there is.
+  let now=timeline.sourceSeconds(own)
+  let front=unit(level.aim-level.eye)
   for gt in [false,true]:
-    for h in m.hulls(gt,t):
-      var p=vec3(0,0,0)
-      for corner in h:p=p+corner*0.125'f32
-      let seen=dot(unit(p-c.eye),ahead)>0.87 and length(p-c.eye)>1.2
-      if not seen or (gt and m.drive(t).live<0.5):p=far
+    let there=m.hulls(gt,now)
+    let car=gt and m.drive(now).live<0.5
+    for i,h in m.hulls(gt,t):
+      let q=there[i].middle
+      var p=h.middle
+      if car or dot(unit(q-level.eye),front)<=0.87 or length(q-level.eye)<=1.2 or dot(p-c.eye,ahead)<0.3:p=far
       result.marks.add worldPoint(p[0],p[1],p[2])
 
 proc lensAt(tick:Tick):Exposure =
@@ -364,7 +375,10 @@ of "cost":
     if only.len>0 and q.name!=only:continue
     var took:seq[float]
     var (pieces,triangles)=(0,0)
+    var before=0
+    proc held():int=(if fileExists("/proc/self/statm"):readFile("/proc/self/statm").splitWhitespace[1].parseInt*4096 else:0)
     for k in 0..passes:
+      if k==passes div 2:before=held()
       let t=timeline.sourceSeconds(timeline.actionTick(first))+(k mod 7).float32/24/2/6
       var a:Sculpture
       let start=cpuTime()
@@ -373,29 +387,29 @@ of "cost":
       pieces=a.pieces.len
       triangles=0
       for p in a.pieces:triangles+=p.mesh.triangles.len
-    echo &"{q.name:15} {took[1..^1].sum/passes.float:7.1f} ms  first {took[0]:7.1f}  {pieces:5} pieces {triangles:8} triangles"
+    echo &"{q.name:15} {took[1..^1].sum/passes.float:7.1f} ms  first {took[0]:7.1f}  {pieces:5} pieces {triangles:8} triangles  grew {(held()-before).float/1e6/(passes-passes div 2).float:6.2f} MB a pass"
 of "slices":
   # How many shutter slices each shot will ask for, before anything is rendered.
   let cfg=settings(fullWide,16,fullHigh,2).settings
   for r in timeline.shotRanges:
     var n:seq[int]
-    for i in r.first.frame..<r.past.frame:n.add cfg.adaptShutter(i,probe,3,fullSlices).slices
+    for i in r.first.frame..<r.past.frame:n.add cfg.adaptShutter(i,probe,stepPixels,fullSlices).slices
     echo &"{$r.angle:10} {n.sum/n.len:5.1f} mean  {n}"
 of "prints":
   # What a later version compares itself with, for every so many frames. Needs no card. PIECES=1 names what differs.
   var frames:seq[int]
   for i in countup(paramStr(5).parseInt,paramStr(6).parseInt-1,paramStr(7).parseInt):frames.add i
-  make().printFrames(frames,settings(fullWide,16,fullHigh,2).followMotion(probe,3,fullSlices).withOverlay(overlayId,trails),
+  make().printFrames(frames,settings(fullWide,16,fullHigh,2).followMotion(probe,stepPixels,fullSlices).withOverlay(overlayId,trails),
     extraMaterialGlsl=shader,shaderBindings=bindings,pieces=getEnv("PIECES").len>0)
 of "film","draft":
   let first=paramStr(5).parseInt
   let past=paramStr(6).parseInt
   if first<0 or first>=past or past>timeline.actionEnd.frame:quit "Shot range outside edit"
   let final=paramStr(4)!="draft"
-  let quality=if final:settings(fullWide,16,fullHigh,2).followMotion(probe,3,fullSlices).withOverlay(overlayId,trails) else:settings(350,4,150,1).withOverlay(overlayId,trails)
+  let quality=if final:settings(fullWide,16,fullHigh,2).followMotion(probe,stepPixels,fullSlices).withOverlay(overlayId,trails) else:settings(350,4,150,1).withOverlay(overlayId,trails)
   # EARLIER lists frame folders of older versions. Their unchanged shots are not rendered again.
   make().renderGpuFinal(dir/paramStr(4),first,past,device,quality.reusing(getEnv("EARLIER").split(PathSep)),extraMaterialGlsl=shader,
-    shaderBindings=bindings,pipeline=true)
+    shaderBindings=bindings,pipeline=true,resume=getEnv("RESUME").len>0)
 of "scout":
   let edit=make()
   for i in 5..paramCount():

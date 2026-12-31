@@ -63,15 +63,50 @@ for k in 0 1 2 3 4 5; do film TRUCK.json GT.json DIR floor $k 6 > floor$k.log & 
 
 ## In traffic
 
-`-d:busy` makes the same fight in a street full of people. Without it everything is the first
+This is the finished film. `-d:busy` makes the same fight in a street full of people. Without it everything is the first
 cut, eight cars standing. The seven shots and the ending are the same; it runs 827 frames.
+In `last` the camera stands at the corner, square to the slide, and turns with it as it comes
+out from under him, opens and stands up. The same turn goes on into one slow move round the big one as he heaves
+himself up on his hands, and stops on his face with the Ford standing behind him in the sun.
+In `leaves` it crouches, springs, folds in the air as it did off the van (`dived` in
+[takes.nim](takes.nim)), lands a car, spins its nose round and drives off, all from one place.
 
 | When | Who is caught in it |
 | --- | --- |
 | 2 s | A driver stops for him. The one behind is looking at him and not at the brake lights, and four more queue up behind the crash |
-| 6 to 11 s | A cab brakes under the big one and its driver gets out. He drives a fist through the bonnet, rips it off the road and slings it over the small one. It comes down on its roof and slides away, and the camera goes with it |
-| 16 s | A van making a run for it has eighteen tonnes plough through its side, and is shoved across the road into a parked car |
+| 6 to 11 s | A cab brakes under the big one and its driver gets out. He drives a fist through the bonnet, rips it off the road and slings it over the small one. It comes down on its roof and slides out past us. One tracking shot runs beside the slide, square to the two of them as it goes under his fist, then swings in behind the small one, stops, and lets the cab come at it. The cut is on the push of the jump, to a low side view that holds the whole leap |
+| 16 s | A van making a run for it is caught by the back of its roof. The Ford digs in, swings round it, folds up while it hangs on, and shoves it off at the kerb |
 | 20 s on | The Ford goes past an SUV its driver has left, and the big one goes down against it |
+
+### Shooting a slide, a throw and a leap
+
+What working crews and previs editors say, and where it went in [coverage.nim](coverage.nim):
+
+- Map out the ground early, then protect it ([Frame.io](https://blog.frame.io/2019/01/31/editing-action-scenes/)). `beneath` opens over the small one's shoulder with him at the far end of the road.
+- Track square to the line of action, wide, slow and smooth, and hold the shot ([In Depth Cine on John Wick 4](https://www.indepthcine.com/videos/john-wick-4)). The camera runs along the kerb 8 to 12 m off on a 22 mm lens, so both are whole as it goes under his fist.
+- Put the camera where an operator could stand, so big things stay big ([fxguide on Pacific Rim](https://www.fxguide.com/?p=45223)). It is at chest height or lower for the slide and the leap.
+- Let a shot show a complete action, and cut on movement ([Third Floor's editors](https://www.provideocoalition.com/art-of-the-cut-with-the-previs-editors-of-the-third-floor/)). The leap is one picture from push to landing. The old cut was in mid-air.
+
+### One operator for the whole film
+
+The traffic cut had good shots that did not belong together: a whip here, a zoom there. These
+hold in every one of them now, and `carried` in [coverage.nim](coverage.nim) enforces the first:
+
+- The camera has weight. It follows the plan averaged over 0.4 s either side, so no move starts or stops with a jerk. Only a real cut breaks that, and `opens` to `beneath` is not one.
+- It stays on the same side of the two of them from the first frame to the last.
+- A turn takes the time it needs at one even rate. Nothing passes faster than a picture's width a second. If it would, move the camera to where the action comes at it or crosses further off, or start the turn sooner. Do not turn faster.
+- Both of them stay in the picture whenever what one does depends on the other.
+- A lens changes a few millimetres while the camera travels, and never during an event.
+- A cut turns at least 30 degrees.
+
+Measure those over all frames before rendering: eye speed, turn as a share of the picture's width, and where each one is in the picture. For half a turn round two moving things, write the rules down as costs and let a least squares solver find the smoothest path. The marks for `beneath` and `last` came out of one.
+
+Stopping the camera for the cab is our own rule. None of them covers a thing thrown at the lens.
+
+The grab is [swinground](../../src/sculpt/swinground.nim). Four settings shape it, read from the
+environment while trying things out: `VAULT` how he reaches for the van, `SWING` how long he hangs
+on, at what arm's length, and how hard he shoves, `BACK` where he passes the stopped SUV on the way
+back, and `OUT` the gap he leaves by. `CROUCH` is how low his hips go when he opens and folds at the end.
 
 Who drives where is in [traffic.nim](traffic.nim), one line for each car, and
 [motorist](../../src/sculpt/motorist.nim) finds when each has to brake. A car is parked at a
@@ -92,6 +127,14 @@ many passes each shot needs. One process takes about 3 GB; run nothing else heav
 Moving a car moves the fight. Where the small one can land and how it gets round depend on
 who is in the way, so run the animatic after every change, and look at `trip` in
 [sequence.nim](sequence.nim) if the tumble comes out longer or shorter.
+
+### Other light
+
+`light.nim` hangs the light and [hours.nim](hours.nim) holds the numbers: one row each for `lowSun`
+(the first cut), `day` (the traffic cut), `evening`, `rain` and `night`. A development build picks one with
+`LIGHT=evening`, a finished one with `-d:hour=evening`. A new light is a new row. Where the sun stands
+matters most: it has to come straight down the avenue. A few degrees off and the towers put half the
+road, and the fight, in shade.
 
 ## Sound design
 

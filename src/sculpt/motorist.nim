@@ -156,6 +156,11 @@ proc given*(m:var Motorist,take:RagdollTake,start:float32,past=0'f32) =
   m.legs.add Leg(start:start,stop:start+take.seconds,where:proc(t:float32):Pose=r.bodyAt(name,t))
   m.wrecks.add (take,start,start+take.seconds)
 
+proc carried*(m:var Motorist,start,stop:float32,where:proc(t:float32):Pose {.closure.}) =
+  ## Something has hold of it, and takes it along a path of its own on the film's clock.
+  m.legs[^1].stop=min(m.legs[^1].stop,start)
+  m.legs.add Leg(start:start,stop:stop,where:proc(t:float32):Pose=where(start+t))
+
 func has*(r:RagdollTake,name:string):bool =
   for b in r.plan.masses:
     if b.name==name:return true
@@ -190,14 +195,16 @@ proc enters*(p:var FightPlan,m:Motorist,at:Pose,velocity=vec3(0,0,0),grip=0.55'f
   let nose=at.aim(vec3(0,0,1))
   let still=m.legs.len==1 and not m.legs[0].driven
   p.prop(m.name,at.translationPart,m.body.hardPart,m.body.tonnage,(if still:m.legs[0].faces else:arctan2(nose[0],nose[2])*180/PI.float32),grip,velocity=velocity)
-proc park*(p:var FightPlan,s:Street,after:RagdollTake=nil,upto=0'f32,reach=[-1e6'f32,1e6'f32],wide=1e6'f32,settled=false) =
+proc park*(p:var FightPlan,s:Street,after:RagdollTake=nil,upto=0'f32,reach=[-1e6'f32,1e6'f32],wide=1e6'f32,settled=false,but:openArray[string]=[]) =
   ## The solver has every car where it will have stopped, from the start: nobody is near it
   ## before it gets there. After an earlier take, which the next one takes over from at
   ## `upto`, it is where that left it, unless it has been given to another since. Cars that
   ## end up outside `reach` along z, or further than `wide` to either side, are off the edge
   ## of the road the solver has, and would drop off it. `settled` puts a car nobody has
-  ## touched back where it stopped, and not where the last take let it creep to.
+  ## touched back where it stopped, and not where the last take let it creep to. `but` leaves
+  ## out the ones that come into the take some other way.
   for m in s.cars:
+    if m.name in but:continue
     let spot=m.rests.translationPart
     if spot[2] notin reach[0]..reach[1] or abs(spot[0])>wide:continue
     let last=m.legs[^1]

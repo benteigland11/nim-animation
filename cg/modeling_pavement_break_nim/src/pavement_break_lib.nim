@@ -165,9 +165,15 @@ func wander(x, z: float32; salt: uint32): float32 =
   let b = draw(ix, iz + 1, salt) * (1 - u) + draw(ix + 1, iz + 1, salt) * u
   (a * (1 - v) + b * v) * 2 - 1
 
-func roughened(centre: V2; outline: seq[V2]; ragged: float32): seq[V2] =
+func roughened(centre: V2; outline: seq[V2]; ragged: float32; lo, hi: V2): seq[V2] =
+  ## The sheet's own border stays straight: nothing on its far side would bend along.
   for i, a in outline:
     let b = outline[(i + 1) mod outline.len]
+    var border = false
+    for k in 0..1:
+      for side in [lo[k], hi[k]]:
+        if abs(centre[k] + a[k] - side) < 0.002'f32 and abs(centre[k] + b[k] - side) < 0.002'f32: border = true
+    let ragged = if border: 0'f32 else: ragged
     let long = dist(a, b)
     let n = clamp(int(long / 0.075'f32), 1, 7)
     result.add a
@@ -303,7 +309,7 @@ func breakUp*(lo, hi: V2; blows: openArray[Blow]; coarse = 1.7'f32;
     if plate.outline.len > 3 and dist(plate.outline[0], plate.outline[^1]) <= 0.002'f32:
       plate.outline.setLen plate.outline.len - 1
     if plate.outline.len < 3: continue
-    if ragged > 0: plate.outline = p.roughened(plate.outline, ragged)
+    if ragged > 0: plate.outline = p.roughened(plate.outline, ragged, lo, hi)
     # x, z increasing is clockwise from above in a y-up right-handed frame.
     plate.outline.reverse
     for v in plate.outline: plate.size += hypot(v[0], v[1]) / plate.outline.len.float32

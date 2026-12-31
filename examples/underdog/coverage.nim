@@ -33,8 +33,15 @@ proc paced(m:Bout,t:float32):float32 =
     t+beats[^1][0]-beats[^1][1]
   else:t
 
-proc cameraAtSource*(shot:FightView,t,screen:float32,m:Bout,hits:openArray[Flash]):CameraCue =
-  var sway=0.05'f32
+proc facing(eye:Vec3,heading,rise:float32):Vec3 =
+  ## What a head on `eye` points at: 0 is down the avenue, 90 across it, 180 back up it.
+  let h=heading*PI.float32/180
+  eye+vec3(-sin(h),rise,-cos(h))*10'f32
+
+proc planned(shot:FightView,t:float32,m:Bout,sway:var float32):CameraCue =
+  ## Where the shot wants the camera, before anybody has to carry it.
+  sway=0.05
+  var steady=0'f32
   let w=m.paced(t) # The clock the later moves run on.
   let f=t-contact # Seconds since the solver took both. The later beats run on this.
   case shot
@@ -61,17 +68,21 @@ proc cameraAtSource*(shot:FightView,t,screen:float32,m:Bout,hits:openArray[Flash
     let k=look.at(t)
     result=(m.follow(t,1,0.03)+eye.at(t),m.follow(t,k[0],0.05)+vec3(0,k[1],0),k[2])
     when defined(busy):
-      # He rips the cab out of the road and slings it. We drop back and down as it goes up, so
-      # it comes over the small one at us, hits the road ahead and slides by on our left.
-      const back=line(mark(7.5,6.4,3.6,-7.4,rest),mark(8.3,5.6,3.4,-8.8),mark(8.9,4.6,2.0,-10.4),mark(9.45,4.0,1.2,-11.2),mark(9.85,4.1,1.3,-10.4),mark(10.25,4.6,3.2,-6.4,rest))
-      const heed=line(mark(7.5,0,0,0,rest),mark(8.1,0.50,0,0),mark(8.8,0.55,0,0),mark(9.4,0.52,0,0),mark(9.75,0.40,0,0),mark(10.15,0,0,0,rest))
-      let own=u(t,7.5,8.3)
-      let cab=m.carAt(m.street.cars[m.street.named("cab")],t).translationPart
-      result.eye=lerp(result.eye,back.at(t),own)
-      let here=result.eye
-      result.aim=here+unit(lerp(unit(result.aim-here),unit(cab-here),heed.at(t)[0]))*14'f32
-      result.mm=lerp(k[2],lerp(28'f32,22'f32,u(t,8.8,9.5)),own*(1-u(t,9.9,10.2)))
-    sway=0.075
+      # One tracking shot, low and wide. From behind its shoulder, where the road between them
+      # can be read, out to the kerb and along beside it. We are square to the two of them in the
+      # mouth of the side street as it goes under his fist, far enough off to hold him whole.
+      # Then on round behind it, where we stop for good. It stands on the right, he is beyond
+      # it, and the cab comes over the road at us and out past the left.
+      # There is no cut from its standing up: the camera is already there, and goes with it.
+      # Half a turn is a lot. It is taken at one even rate all the way, 47 degrees a second,
+      # on the smoothest path that never lets either of them out of the picture.
+      const rail=line(mark(4.5,5.8,4.6,44.6,rest),mark(5.1,7.0,4.2,43.2),mark(5.5,8.6,3.6,39.6),mark(5.9,10.4,2.8,33.3),mark(6.3,11.7,2.0,25.9),mark(6.7,12.1,1.6,18.5),mark(7.1,12.0,1.5,11.1),mark(7.5,11.2,1.7,3.9),mark(7.9,9.0,2.2,-2.7),mark(8.3,6.4,2.7,-8.0),mark(8.5,5.4,2.9,-9.6),mark(8.8,4.9,3.0,-10.4,rest))
+      const head=line(mark(4.5,35.5,-0.15,26,rest),mark(5.1,35,-0.13,24.5),mark(5.5,40,-0.08,23),mark(5.9,49,0.0,22),mark(6.3,62,0.08,22),mark(6.7,80,0.12,22),mark(7.1,98,0.12,22),mark(7.5,117,0.10,22),mark(7.9,136,0.05,22.4),mark(8.3,155,0,23.2),mark(8.5,164,-0.02,23.7),mark(8.8,169,-0.03,24,rest))
+      steady=u(t,7.5,8.8)
+      let turn=head.at(t)
+      let at=rail.at(t)
+      result=(at,at.facing(turn[0],turn[1]),turn[2])
+    sway=lerp(0.075'f32,0.03'f32,steady)
   of ride:
     # Off the ground with it, up to his shoulders, and all the way round the two of them
     # level with his head while it hammers, until he has it by the arm.
@@ -80,6 +91,14 @@ proc cameraAtSource*(shot:FightView,t,screen:float32,m:Bout,hits:openArray[Flash
     let k=look.at(t)
     let r=ring.at(t)
     result=(m.follow(t,0.5,0.15).around(r[0],r[1],r[2]),m.follow(t,k[0],0.05)+vec3(0,k[1],0),k[2])
+    when defined(busy):
+      # We cut on the push. Square to the jump and low, on one lens, with the road it leaves on
+      # the right and him on the left, drifting along with it. When it has landed we go up to them.
+      let near=u(t,10.75,12.1)
+      let over=2.6'f32*u(t,9.6,10.9)
+      result.eye=lerp(vec3(14.2,1.3,6.9+over),result.eye,near)
+      result.aim=lerp(vec3(0.5,4.2,8.0+over),result.aim,near)
+      result.mm=lerp(20'f32,result.mm,near)
     sway=0.06
   of thrown:
     # From up the road, so it is thrown at us. We run from it, it comes down beside us, and
@@ -90,12 +109,28 @@ proc cameraAtSource*(shot:FightView,t,screen:float32,m:Bout,hits:openArray[Flash
     # how far off he is, then on the road behind it, flat out, and through his leg.
     # In traffic there is a car stopped behind him, and the camera goes over its roof.
     const over=when defined(busy):1.9'f32 else:0'f32
-    const chase=line(mark(17.4,5.3,0.7,5.6,rest),mark(17.95,5.2,0.5,5.5),mark(18.35,4.7,0.6,6.0),mark(18.85,3.8,2.5,8.0),mark(19.35,3.4,1.2,7.6),mark(19.9,3.6,0.1+over*0.55,6.2),mark(20.4,4.6,0.1+over,4.2),mark(21.15,6.4,0.3,1.8,rest))
+    # There we stay behind it. Without one, we draw level.
+    const level=when defined(busy):0'f32 else:1'f32
+    const chase=line(mark(17.4,5.3,0.7,5.6,rest),mark(17.95,5.2,0.5,5.5),mark(18.35,4.7,0.6,6.0),mark(18.85,3.8,2.5,8.0),mark(19.35,3.4,1.2,7.6),mark(19.9,3.6-0.2*(1-level),0.1+over*0.55,6.2+1.2*(1-level)),mark(20.4,4.6-1.2*(1-level),0.1+over,4.2+3.2*(1-level)),mark(21.15,6.4-3*(1-level),0.3,1.8+5.6*(1-level),rest))
     const ahead=line(mark(17.4,0.94,0,24,rest),mark(18.35,0.92,0,23.5),mark(18.9,0.80,0.3,24),mark(19.5,0.72,0.4,22),mark(20.4,0.62,0.6,21),mark(21.15,0.66,0.4,21,rest))
     let on=u(w,17.45,18.35)
     let k=look.at(w)*(1-on)+ahead.at(w)*on
     let along=m.follow(t,1,0.03)+chase.at(w)
     result=(lerp(eye.at(w),along,on),m.follow(t,k[0],0.05)+vec3(0,k[1],0),k[2])
+    when defined(busy):
+      # It catches the van and swings round it. We run backwards in front of them, so that both
+      # of them, its hands and him down the street are in one picture, up a little as they
+      # come round, then out to the side and down to its wheels as they take the road.
+      let s=t-m.fold
+      let own=u(s,-1.0,-0.25)*(1-u(t,m.folded-0.1,m.folded+0.55))
+      if own>0:
+        const beside=line(mark(-1.0,7.4,1.4,15,rest),mark(-0.1,5.6,1.2,10.6),mark(0.45,2.6,1.5,9.4),mark(1.0,0.9,2.1,9.2),mark(1.5,3.2,1.4,7.4),mark(2.0,5.2,0.5,5.5,rest))
+        let van=m.carAt(m.street.cars[m.street.named("van")],t).translationPart
+        let with=0.48'f32*u(s,-0.6,0.1)*(1-u(t,m.swing.letGo,m.swing.letGo+0.7))
+        let mid=m.follow(t,1,0.03)
+        result.eye=lerp(result.eye,mid+beside.at(s),own)
+        result.aim=lerp(result.aim,lerp(mid,van,with)+vec3(0,0.6,0),own)
+        result.mm=lerp(result.mm,lerp(25'f32,27'f32,u(s,0.4,1.4)),own)
     sway=0.055
   of last:
     # It slides at us and opens. Round with it as it stands and turns, then back down the road
@@ -105,6 +140,16 @@ proc cameraAtSource*(shot:FightView,t,screen:float32,m:Bout,hits:openArray[Flash
     const look=line(mark(21.1,0.95,0.2,21,rest),mark(22.3,0.97,0.4,24),mark(23.2,0.92,0.3,25),mark(24.1,0.74,0.2,25),mark(25.0,0.60,0.5,28),mark(26.2,0.60,0.6,40),mark(27.5,0.62,0.6,54,rest))
     let k=look.at(w)
     result=(eye.at(w),m.follow(t,k[0],0.10)+vec3(0,k[1],0),k[2])
+    when defined(busy):
+      # We stand at the corner, square to it, and turn our head with it as it comes out from
+      # under him, slides, opens and gets up, with him behind it on the left. The same even turn
+      # goes on into one slow move round and down, until his face is in front of us with the
+      # other one standing behind him, and we stay there while it looks at him.
+      const rail=line(mark(20.40,20.3,1.5,14.8,rest),mark(20.85,20.3,1.5,14.5),mark(21.30,20.2,1.5,13.9),mark(21.74,19.9,1.5,13.9),mark(22.19,19.2,1.5,15.1),mark(22.64,18.2,1.5,17.4),mark(23.09,17.0,1.5,20.3),mark(23.54,15.6,1.5,23.7),mark(23.98,14.0,1.5,27.2),mark(24.43,12.3,1.4,30.5),mark(24.88,10.6,1.3,33.3),mark(25.33,8.8,1.1,35.4),mark(26.00,6.9,1.0,36.6,rest))
+      const head=line(mark(20.40,121,0.030,22,rest),mark(20.85,118,0.043,22),mark(21.30,106,0.057,22),mark(21.74,90,0.090,22),mark(22.19,74,0.129,22),mark(22.64,59,0.132,22),mark(23.09,45,0.135,22),mark(23.54,32,0.137,22.3),mark(23.98,24,0.140,22.9),mark(24.43,20,0.153,23.9),mark(24.88,19,0.166,25.2),mark(25.33,19,0.180,26.3),mark(26.00,19,0.200,27,rest))
+      let turn=head.at(t)
+      let at=rail.at(t)
+      result=(at,at.facing(turn[0],turn[1]),turn[2])
     sway=0.035
   of leaves:
     # The other side of it, close, with him lying behind. It folds up in front of us, backs
@@ -113,7 +158,52 @@ proc cameraAtSource*(shot:FightView,t,screen:float32,m:Bout,hits:openArray[Flash
     const look=line(mark(28.0,0.95,0.3,23,rest),mark(29.3,0.96,0.2,29),mark(30.3,1.0,0.2,26),mark(31.2,1.0,0.2,33),mark(32.2,1.0,0.3,34),mark(34.7,1.0,0.6,46,rest))
     let k=look.at(w)
     result=(eye.at(w),m.follow(t,k[0],0.04)+vec3(0,k[1],0),k[2])
+    when defined(busy):
+      # Off the end of that move and in again from the corner, square to it and eight metres
+      # off, and we do not leave it. It springs across in front of us, lands a car, backs round
+      # in its own smoke and goes away up the road.
+      result=(vec3(17.5,1.5,14),m.centre(true,t)+vec3(0,0.35,0),lerp(24'f32,28'f32,u(t,31.6,34.4)))
     sway=0.045
+
+when defined(busy):
+  const cuts=(proc():seq[float32] = # Shots that run on from each other are one, however it is scored.
+    for r in timeline.shotRanges:
+      if r.angle!=FightView.beneath:result.add r.first.frame.float32/24
+    result.add timeline.actionEnd.frame.float32/24)()
+  proc carried(t:float32,m:Bout,sway:var float32):CameraCue =
+    ## The same heavy head on every shot. What it does is the plan over the third of a second
+    ## either side, so it starts, stops and turns round without a jerk, and never late. At a
+    ## cut the time either side runs out, and it is where the plan says.
+    var (first,past)=(cuts[0],cuts[^1])
+    for i in 1..cuts.high:
+      if t<cuts[i]:
+        (first,past)=(cuts[i-1],cuts[i])
+        break
+    const steps=6
+    let reach=0.42'f32
+    var weight=0'f32
+    var look=vec3(0,0,0)
+    for k in -steps..steps:
+      let s=clamp(t+reach*k.float32/steps.float32,first,past-0.001'f32)
+      let w=exp(-2.2'f32*(k*k).float32/(steps*steps).float32)
+      var own:float32
+      let c=timeline.actionAt(Tick(int64(s*48000))).angle.planned(s,m,own)
+      result.eye=result.eye+c.eye*w
+      look=look+(c.aim-c.eye)*w
+      result.mm+=c.mm*w
+      sway+=own*w
+      weight+=w
+    result.eye=result.eye*(1/weight)
+    result.aim=result.eye+look*(1/weight)
+    result.mm/=weight
+    sway/=weight
+
+proc cameraAtSource*(shot:FightView,t,screen:float32,m:Bout,hits:openArray[Flash]):CameraCue =
+  var sway=0'f32
+  when defined(busy):
+    result=carried(t,m,sway)
+    sway=min(sway,0.04'f32)
+  else:result=shot.planned(t,m,sway)
   result.eye=result.eye+hand(screen,sway)
   let kick=hits.jolt(t,result.eye)
   result.eye=result.eye+kick
