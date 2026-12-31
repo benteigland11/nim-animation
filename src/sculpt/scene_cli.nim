@@ -4,7 +4,7 @@
 ## Replaces 100+ lines of copy-pasted flag parsing and mode dispatch in every scene with one call.
 ##
 ## Grammar & API:
-## - Flags: `--inspect`, `--playblast`, `--arcs`, `--scout`, `--light-sweep`, `--aov`, `--render`,
+## - Flags: `--inspect`, `--clay`, `--playblast`, `--arcs`, `--scout`, `--light-sweep`, `--aov`, `--render`,
 ##   `--frames=0,24,48`, `--start=0`, `--end=120` (half-open `[start, end)`), `--width=1280`,
 ##   `--height=720`, `--spp=8`, `--slices=1`, `--grade=neutral|dusk|cinema|alpine`, `--out=dir`,
 ##   `--fps=24`, `--linear`/`--no-linear`, `--json`
@@ -25,7 +25,7 @@
 ##     runSceneCli(sc, defaultFrames = [0, 24], defaultOutDir = "build/salon")
 
 import std/[cpuinfo, json, math, monotimes, os, strutils, times]
-import ./[compose, preflight, studio_pipeline, aov_comp]
+import ./[compose, preflight, studio_pipeline, aov_comp, clay]
 from std/osproc import execCmdEx, quoteShell
 import ./denoise as oidn
 when defined(sculptDevelopment) and defined(animWithGl):
@@ -41,6 +41,7 @@ type
     scmRender
     scmInspect
     scmPlayblast
+    scmClay
     scmScout
     scmLightSweep
     scmAov
@@ -49,7 +50,7 @@ type
   SceneCliArgs* = object
     mode*: SceneCliMode
     hasExplicitMode*: bool
-    inspect*, playblast*, arcs*, scout*, lightSweep*, aov*, render*, cues*: bool
+    inspect*, playblast*, clay*, arcs*, scout*, lightSweep*, aov*, render*, cues*: bool
     frames*: seq[int]
     hasFrames*: bool
     startFrame*, endFrame*: int
@@ -143,7 +144,7 @@ proc parseSceneCliArgs*(
     args: openArray[string] = commandLineParams(),
     customGrades: openArray[(string, CompGrade)] = @[]
 ): SceneCliArgs =
-  ## Parse standard Sculpt scene flags (`--inspect`, `--playblast`, `--arcs`, `--scout`,
+  ## Parse standard Sculpt scene flags (`--inspect`, `--clay`, `--playblast`, `--arcs`, `--scout`,
   ## `--light-sweep`, `--aov`, `--render`, `--cues[=path]`, `--frames`, `--start`, `--end`,
   ## `--width`, `--height`, `--spp`, `--slices`, `--workers`, `--grade`, `--out`, `--fps`,
   ## `--linear`/`--no-linear`, `--json`).
@@ -190,6 +191,9 @@ proc parseSceneCliArgs*(
       result.hasExplicitMode = true
     of "playblast":
       result.playblast = true
+      result.hasExplicitMode = true
+    of "clay":
+      result.clay = true
       result.hasExplicitMode = true
     of "arcs":
       result.arcs = true
@@ -273,6 +277,8 @@ proc parseSceneCliArgs*(
 
   if result.inspect:
     result.mode = scmInspect
+  elif result.clay:
+    result.mode = scmClay
   elif result.playblast:
     result.mode = scmPlayblast
   elif result.lightSweep:
@@ -381,7 +387,7 @@ proc runSceneCli*(
     audioDurationSec = 0.0'f32,
     totalFrames = 0
 ): JsonNode {.discardable.} =
-  ## Dispatch `sc` in one call to `auditScene` (`--inspect`), `renderPlayblast` (`--playblast`),
+  ## Dispatch `sc` in one call to `auditScene` (`--inspect`), `renderClay` (`--clay`), `renderPlayblast` (`--playblast`),
   ## `scoutScene` (`--scout`), `scoutLightSweep` (`--light-sweep`), `renderAovs` + `saveAovBundle`
   ## (`--aov`), canonical `exportCueSheet` (`--cues`), or frame-range PNG rendering (`--render`).
   ## When `defaultFrames` is omitted and `sc` has an attached `Story`, uses `sc.reviewFrames(fps)`.
@@ -434,6 +440,20 @@ proc runSceneCli*(
       "impacts": cs.impacts.len,
       "curves": cs.curves.len,
     }
+    echo result.pretty()
+
+  of scmClay:
+    # The whole film unless told otherwise: this is for watching, not for stills.
+    let whole = if totalFrames > 0: totalFrames else: int(round(sc.durationSec().float * effFps.float))
+    let first = if cliArgs.hasStart: cliArgs.startFrame elif cliArgs.hasFrames: min(cliArgs.frames) else: 0
+    let past = if cliArgs.hasEnd: cliArgs.endFrame elif cliArgs.hasFrames: max(cliArgs.frames) + 1 else: whole
+    let wide = if cliArgs.hasWidth: cliArgs.width else: 800
+    let high = if cliArgs.hasHeight: cliArgs.height else: evenAspectHeight(wide)
+    let t0 = getMonoTime()
+    let path = effOutDir / "clay.mp4"
+    sc.compileEdit().renderClay(path, first, past, wide, high, effFps)
+    result = %*{"mode": "clay", "video": path, "start": first, "end": past, "width": wide, "height": high,
+      "fps": effFps, "elapsedMs": float64((getMonoTime() - t0).inNanoseconds) / 1_000_000.0}
     echo result.pretty()
 
   of scmPlayblast:

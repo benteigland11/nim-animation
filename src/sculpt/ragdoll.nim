@@ -6,7 +6,7 @@
 ## at any time. Plates, cameras, sparks, road damage and sound share that take.
 import std/[math,json,jsonutils,tables,algorithm,os,osproc]
 import ./compose
-import ./brawl
+import ./[brawl,quickread,spread]
 from ./vehicle_shell import matrixToQuat
 from ../mesh/rig import quatToAffine,quatFromAxisAngle,slerp
 import ../../physics/ragdoll_protocol
@@ -128,20 +128,24 @@ proc buildFighter*(name:string,bones:Skeleton,dress:Dresser,mass,height:float32,
   var rest:Sculpture
   rest.dress(standing())
   var volume=0'f32
-  for l in Limb:
+  type Worn=tuple[ids:seq[string],lo,hi:Vec3,bare:bool]
+  proc turnOf(l:Limb):Pose =
+    let long=bones.tip(l)-bones.pivot(l)
+    if length(long)<1e-3:moveBy(0,0,0) else:basis(long,vec3(0,0,1))
+  # Every limb is measured by itself, so they are measured side by side.
+  let measured=spread(Limb.high.ord+1,proc(at:int):Worn =
+    let l=Limb(at)
     var c=standing()
     c.put(l,moveBy(0,64,0))
     var moved:Sculpture
     moved.dress(c)
     if moved.pieces.len!=rest.pieces.len:raise newException(ValueError,"Dressing must not depend on the pose")
-    let long=bones.tip(l)-bones.pivot(l)
-    let turn=if length(long)<1e-3:moveBy(0,0,0) else:basis(long,vec3(0,0,1))
-    let into=turn.invert
+    let into=l.turnOf.invert
     var axes:array[3,seq[float32]]
     for i,p in moved.pieces:
       let shift=p.toWorld.translationPart-rest.pieces[i].toWorld.translationPart
       if shift[1]<60:continue
-      result.wears[rest.pieces[i].id.string]=l
+      result.ids.add rest.pieces[i].id.string
       # Weigh by area, so a wheel's fine mesh does not outvote a slab.
       for tri in rest.pieces[i].mesh.triangles:
         var q:array[3,Vec3]
@@ -150,19 +154,25 @@ proc buildFighter*(name:string,bones:Skeleton,dress:Dresser,mass,height:float32,
         let mid=into.aim((q[0]+q[1]+q[2])*(1/3))
         for n in 0..<clamp(int(area*60),1,24):
           for k in 0..2:axes[k].add mid[k]
-    var lo,hi:Vec3
-    if axes[0].len<8:
+    result.bare=axes[0].len<8
+    if not result.bare:
+      for k in 0..2:
+        axes[k].sort
+        result.lo[k]=axes[k][int(axes[k].high.float32*0.06)]
+        result.hi[k]=axes[k][int(axes[k].high.float32*0.94)])
+  for l in Limb:
+    let long=bones.tip(l)-bones.pivot(l)
+    let turn=l.turnOf
+    let into=turn.invert
+    var (lo,hi)=(measured[l.ord].lo,measured[l.ord].hi)
+    for id in measured[l.ord].ids:result.wears[id]=l
+    if measured[l.ord].bare:
       # A bare strut. Give it a bar along the bone.
       if length(long)<1e-3:raise newException(ValueError,name & " wears nothing on its " & $l)
       let r=length(long)*0.16'f32
       let a=into.aim(bones.pivot(l))
       lo=a-vec3(0,r,r)
       hi=a+vec3(length(long),r,r)
-    else:
-     for k in 0..2:
-      axes[k].sort
-      lo[k]=axes[k][int(axes[k].high.float32*0.06)]
-      hi[k]=axes[k][int(axes[k].high.float32*0.94)]
     var h=Hull(turn:turn)
     for k in 0..2:h.size[k]=max(0.12'f32,(hi[k]-lo[k])*snug)
     if l in {footL,footR}: # Soles must stand where the sculpted ones do.
@@ -386,13 +396,8 @@ proc save*(p:FightPlan,path:string) =
   p.check
   writeFile(path,$toJson(p))
 
-proc readTake*(plan,take:string):RagdollTake =
-  ## Refuses a take that was not baked from this exact plan.
-  let text=readFile(plan)
-  result=RagdollTake()
-  result.plan.fromJson(parseJson(text))
-  result.take.fromJson(parseJson(readFile(take)))
-  let p=result.plan
+proc readTake(p:FightPlan,text,plan,take:string):RagdollTake =
+  result=RagdollTake(plan:p,take:take.quickRead(FightTake))
   if result.take.version!=ragdollVersion or result.take.revision!=revision or
       result.take.plan!=fingerprint(text) or result.take.rows.len!=p.rowsOf*p.masses.len*7:
     raise newException(ValueError,take & " was not baked from " & plan)
@@ -400,6 +405,10 @@ proc readTake*(plan,take:string):RagdollTake =
     result.index[m.name]=i
     let h=m.home.pose
     result.homes.add (h,h.invert)
+
+proc readTake*(plan,take:string):RagdollTake =
+  ## Refuses a take that was not baked from this exact plan.
+  readTake(plan.quickRead(FightPlan),readFile(plan),plan,take)
 
 proc bake*(p:FightPlan,path:string,baker="build/rigid/ragdoll",keep=false):RagdollTake =
   ## Simulate a plan beside `path` and read it back. An unchanged plan is not run again.
@@ -416,7 +425,7 @@ proc bake*(p:FightPlan,path:string,baker="build/rigid/ragdoll",keep=false):Ragdo
     writeFile(plan,text)
     let (said,code)=execCmdEx(quoteShellCommand([baker,plan,take]))
     if code!=0:raise newException(IOError,"The simulation failed. " & said & "\nBuild it with physics/build.sh")
-  readTake(plan,take)
+  readTake(p,text,plan,take)
 
 func touches*(r:RagdollTake):lent seq[Touch]=r.take.touches
 func gouges*(r:RagdollTake):lent seq[Gouge]=r.take.gouges

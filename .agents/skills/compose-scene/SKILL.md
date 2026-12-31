@@ -42,6 +42,7 @@ If a scene starts repeating coordinates, timing math, or plumbing, load [grow-th
 ## 4. Objective Gates Before Final Render
 
 ```sh
+./sculpt clay scene.nim --start 0 --end 96            # Movement in grey, in seconds. Iterate here first (working-mode)
 ./sculpt inspect scene.nim --frames 0,24              # Compile check + preflight/clearance audit
 ./sculpt scout scene.nim --frames 0,24,48 --meter     # Fast 2-spp OIDN stills + LookDev metering + sheet.png
 ./sculpt scout scene.nim --light-sweep --meter        # 4-azimuth sun sweep + radiometric check

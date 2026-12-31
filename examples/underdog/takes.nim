@@ -4,7 +4,7 @@
 ## Each beat is planned from where the last one really left both machines.
 ## World metres, +Z up the avenue, the sun low in -Z.
 import std/[math,os,sequtils,strutils]
-import sculpt/[compose,brawl,ragdoll,tumblefold,swinground,roadcar,mocap,jank,fightcam]
+import sculpt/[compose,brawl,ragdoll,tumblefold,swinground,roadcar,mocap,jank,fightcam,spread]
 from sculpt/wreckage import flashes
 import ../rematch/fighters
 import ./traffic
@@ -669,15 +669,14 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
           f.reaches[s]= @[Reach(start: -2,hit: -1,hold:9,back:10,open:true,goal:proc(t:float32):Vec3=goal)]
         f.carryAt(0).moved(frame.invert)
       proc tucked(way:float32):float32=vaulting[4]*smoothstep(0.42,0.95,way)
-      var outline:array[41,seq[Vec3]]
-      for i in 0..40:
+      let outline=spread(41,proc(i:int):seq[Vec3] =
         var a:Sculpture
         let way=i.float32/40
         let d=way.folding
         let ahead:array[RigSide,Vec3]=[vec3(-0.5,3.2,2.6),vec3(0.5,3.2,2.6)]
         let arms=hung(ahead,way)
         a.emit(c.car,arms.tucking(ball,way.tucked),Drive(beat:d.beat,scale:d.scale,live:d.live,car:moveBy(0,0,0)))
-        outline[i]=a.silhouette(give=stilts)
+        a.silhouette(give=stilts))
       result.swing=swingRound(t0+loose,result.was2,gone,whirl,tonnes[1],load,swinging[1],swinging[0],b,
         (proc(way:float32):seq[Vec3]=outline[int(way*40+0.5)]),grip=swinging[4],catches=catching,shove=swinging[2],closing=swinging[3])
       proc limbs(swing:Swing,t:float32):Carry =
@@ -739,13 +738,12 @@ proc fight*(c:Cast,dir:string,keep=false,until=99'f32):Bout =
     let cars=result.street.cars
     # What it rolls on, for every way it could land.
     when not busy:
-     var outline:array[21,seq[Vec3]]
-     for i in 0..20:
+     let outline=spread(21,proc(i:int):seq[Vec3] =
       var a:Sculpture
       let way=i.float32/20
       let d=way.folding
       a.emit(c.car,lying.tucking(ball,way),Drive(beat:d.beat,scale:d.scale,live:d.live,car:moveBy(0,0,0)))
-      outline[i]=a.silhouette(give=stilts)
+      a.silhouette(give=stilts))
     let was2=result.was2
     when not busy:
      proc rolls(heading:float32):Tumble =

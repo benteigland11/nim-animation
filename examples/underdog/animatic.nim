@@ -1,8 +1,10 @@
 ## The fight as solid blocks through the film's cameras, in seconds and without a GPU.
 ## animatic TRUCK.json GT.json DIR            the edit, one PPM a frame in DIR/animatic
+## animatic TRUCK.json GT.json DIR clay       the edit in grey clay, real shapes, as DIR/clay.mp4
+## animatic TRUCK.json GT.json DIR clay 338 492   only those frames
 ## animatic TRUCK.json GT.json DIR side 0 6   a plain view square to the action, or CLOSE=1 on the small one
 import std/[os,strutils,strformat,math]
-import sculpt/[compose,brawl,ragdoll,wreckage,fightcam]
+import sculpt/[compose,brawl,ragdoll,wreckage,fightcam,clay,forms]
 import ../breakwater/machine
 import ../ford_gt/race_gt
 import ./takes
@@ -17,12 +19,9 @@ let m=castOf(machine.machine.readRigid(paramStr(1)),apexRig.readRigid(paramStr(2
 proc box(at:Pose,size:Vec3):array[8,Vec3] =
   for k in 0..7:
     result[k]=at.point(vec3((if (k and 1)>0:0.5'f32 else: -0.5'f32)*size[0],(if (k and 2)>0:0.5'f32 else: -0.5'f32)*size[1],(if (k and 4)>0:0.5'f32 else: -0.5'f32)*size[2]))
-proc scene*(t:float32):seq[Block] =
-  for i,h in m.hulls(false,t):result.add (h,(if i==2:vec3(1,0.75,0.3) else:vec3(0.86,0.17,0.10)))
-  let d=m.drive(t)
-  if d.live<0.5:result.add (box(d.car*moveBy(0,0.75,0),vec3(2.3,1.3,5.5)),vec3(0.25,0.5,0.95))
-  else:
-    for i,h in m.hulls(true,t):result.add (h,(if i==2:vec3(0.6,0.9,1) else:vec3(0.15,0.42,0.95)))
+type Solid=tuple[at:Pose,size,dye:Vec3]
+proc solids(t:float32):seq[Solid] =
+  ## The cars, and the buildings at the corners.
   for q in m.street.cars:
     const paints=[vec3(0.93,0.62,0.10),vec3(0.75,0.76,0.77),vec3(0.24,0.30,0.38),vec3(0.55,0.52,0.46),vec3(0.42,0.12,0.10)]
     let at=m.carAt(q,t)
@@ -31,12 +30,19 @@ proc scene*(t:float32):seq[Block] =
     let paint=if q.body==Body.taxi:vec3(1,0.72,0.05) else:paints[q.paint]
     # A body with a cabin on it, so it reads as a car and shows which way it points.
     let floor0=at*moveBy(0,-q.body.seat,0)
-    if q.body==Body.van:result.add (box(floor0*moveBy(0,s[1]/2,0),s),paint)
+    if q.body==Body.van:result.add (floor0*moveBy(0,s[1]/2,0),s,paint)
     else:
-      result.add (box(floor0*moveBy(0,0.12+sill/2,0),vec3(s[0],sill-0.12,s[2])),paint)
-      result.add (box(floor0*moveBy(0,(sill+s[1])/2,(if q.body==Body.suv: -0.7'f32 else: -0.25)),vec3(s[0]*0.82,s[1]-sill,s[2]*(if q.body==Body.suv:0.62'f32 else:0.45))),paint*0.45)
+      result.add (floor0*moveBy(0,0.12+sill/2,0),vec3(s[0],sill-0.12,s[2]),paint)
+      result.add (floor0*moveBy(0,(sill+s[1])/2,(if q.body==Body.suv: -0.7'f32 else: -0.25)),vec3(s[0]*0.82,s[1]-sill,s[2]*(if q.body==Body.suv:0.62'f32 else:0.45)),paint*0.45)
   for z in [-60'f32,60]:
-    for x in [-31.5'f32,31.5]:result.add (box(moveBy(x,20,z),vec3(30,40,27)),vec3(0.6,0.5,0.42))
+    for x in [-31.5'f32,31.5]:result.add (moveBy(x,20,z),vec3(30,40,27),vec3(0.6,0.5,0.42))
+proc scene*(t:float32):seq[Block] =
+  for i,h in m.hulls(false,t):result.add (h,(if i==2:vec3(1,0.75,0.3) else:vec3(0.86,0.17,0.10)))
+  let d=m.drive(t)
+  if d.live<0.5:result.add (box(d.car*moveBy(0,0.75,0),vec3(2.3,1.3,5.5)),vec3(0.25,0.5,0.95))
+  else:
+    for i,h in m.hulls(true,t):result.add (h,(if i==2:vec3(0.6,0.9,1) else:vec3(0.15,0.42,0.95)))
+  for q in solids(t):result.add (box(q.at,q.size),q.dye)
 
 echo &"fold {m.fold:.2f} folded {m.folded:.2f} round {m.away:.2f} hit {m.strike2:.2f} torn {m.torn:.2f} clear {m.clear:.2f} still {m.still:.2f}"
 if paramCount()>3 and paramStr(4)=="side":
@@ -75,6 +81,25 @@ when declared(cameraAtSource):
       if c.start+f.t<m.past(i):
         hits.add f
         hits[^1].t+=c.start
+  if paramCount()>3 and paramStr(4)=="clay":
+    let cube=blockMesh()
+    let grey=enamel(vec3(0.5,0.5,0.5))
+    proc film(i:int):ClayFrame =
+      let tick=timeline.actionTick(i)
+      let t=timeline.sourceSeconds(tick)
+      let c=timeline.actionAt(tick).angle.cameraAtSource(t,i.float32/24,m,hits)
+      var big,small,rest:Sculpture
+      var him=m.crew.big
+      if t>=m.torn:him.severed={starboard}
+      big.emit(him,m.pose(false,t))
+      small.emit(m.crew.car,m.pose(true,t),m.drive(t))
+      for n,q in solids(t):rest.put(root(),$n,cube,grey,q.at*scaling[Local,Local](q.size[0],q.size[1],q.size[2]))
+      ((c.eye,c.aim,c.mm),@[clay(big,0.62),clay(small,0.95),clay(rest,0.42)])
+    let first=if paramCount()>4:paramStr(5).parseInt else:0
+    let past=if paramCount()>5:paramStr(6).parseInt else:timeline.actionEnd.frame
+    film.renderClay(dir/"clay.mp4",first,min(past,timeline.actionEnd.frame))
+    echo dir/"clay.mp4"
+    quit()
   let wide=getEnv("WIDE","420").parseInt
   for i in 0..<timeline.actionEnd.frame:
     let tick=timeline.actionTick(i)

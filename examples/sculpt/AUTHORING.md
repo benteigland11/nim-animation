@@ -45,13 +45,28 @@ nim c -d:release --path:src -o:/tmp/review /tmp/myshot.nim
 /tmp/pick /tmp/revision/0022 480 270
 ```
 
+## Watch the movement in clay
+
+```sh
+./sculpt clay scene.nim --start 0 --end 96
+./sculpt clay examples/underdog/animatic.nim -d:busy -- TRUCK.json GT.json DIR clay 338 492
+```
+
+This compiles with the fast compiler and draws the real shapes in grey through the film's cameras, on the processor. The clip is `build/FOLDER_SCENE_clay/clay.mp4`, or `DIR/clay.mp4` for *Underdog*. The [working-mode](../../.agents/skills/working-mode/SKILL.md) skill says when to move on from it.
+
+On a 24-thread desktop, changing *Underdog* and watching its 6.4-second fifth shot again takes about 7 seconds: 2 to compile, 5 to load and draw. The whole 34-second film takes 15. A change that needs a new simulation adds the time that takes.
+
+People in fitted clothes are the slow case. Their clothes are simulated at every start, about 50 seconds for the one in `--template character`, and clay waits for it like every other preview. Work out several timings before you run it, or block the walk with a plain stand-in.
+
+If a film is slow to start, run `gdb` or `perf` on it and look for work that is done one piece at a time. [spread](../../src/sculpt/spread.nim) does independent pieces side by side, and [quickread](../../src/sculpt/quickread.nim) keeps a packed copy of big takes. Together with a faster outline search they took *Underdog* from 17.7 seconds to 2.5 before its first frame, with every frame the same.
+
 ## Keep builds fast
 
 Nim reads the whole engine again on one core for every build, about 7 seconds for a scene, even when nothing changed. A fresh `--nimcache` folder also sends every module through the C compiler.
 
 | What you are doing | Use | After an edit to the scene |
 | --- | --- | --- |
-| Checking and looking | `./sculpt inspect`, `scout`, `turntable` | About 2 seconds. They share one incremental build, so the second of them compiles nothing |
+| Checking and looking | `./sculpt clay`, `inspect`, `scout`, `turntable` | About 2 seconds. They share one incremental build, so the second of them compiles nothing |
 | Building a film | `./sculpt build film.nim -o build/film -d:sculptDevelopment -d:animWithGl` | An ordinary build with a kept cache. With nothing changed it takes 0.1 seconds |
 | Running a linked test | `./sculpt test <topic>` | The same. The test itself always runs |
 

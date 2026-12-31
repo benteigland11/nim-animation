@@ -23,6 +23,7 @@ proc go(j: ptr RowJob) {.thread, nimcall.} =
   except ValueError as e: j.fault = "" & e.msg
 
 const most = 64
+var alone*: bool  ## Set in a copy of the program made by `spread`, where the crew does not exist.
 var crew: ptr UncheckedArray[Hand]
 var hired: int
 var crewLock: Lock  # Held by whoever has the crew. A second caller meanwhile hires its own.
@@ -44,7 +45,7 @@ proc acrossRows*(rows: int; work: RowWork; workers = 12; least = 32) =
   ## Calls `work` on bands of rows at the same time and waits for them all. A `ValueError`
   ## from any band is raised here afterwards. Pictures
   ## with fewer than `least` rows a worker use fewer workers.
-  let hands = clamp(rows div max(1, least), 1, max(1, workers))
+  let hands = if alone: 1 else: clamp(rows div max(1, least), 1, max(1, workers))
   if hands == 1:
     work(0, rows)
     return

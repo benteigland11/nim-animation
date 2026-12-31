@@ -235,6 +235,12 @@ build/underdog/animatic build/crossing/breakwater.json build/crossing/gt.json bu
 CLOSE=1 build/underdog/animatic build/crossing/breakwater.json build/crossing/gt.json build/underdog side 6 9
 ```
 
+To work on the movement, use clay. It draws the real machines in grey, one shot in about five seconds:
+
+```sh
+./sculpt clay examples/underdog/animatic.nim -d:busy -- build/crossing/breakwater.json build/crossing/gt.json build/underdog clay 338 492
+```
+
 The first run writes the edit as numbered pictures and reports shots that hide the fight
 and limbs that jump. The second is a plain side view that also lists every punch and grab
 with how close it came. `CLOSE=1` stays on the small one, to read its pose.

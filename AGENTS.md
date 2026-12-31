@@ -24,6 +24,7 @@ Treat Nim like Lisp: **keep moving up the layers of abstraction instead of manua
 - **Departments:** [lookdev](departments/lookdev/DEPARTMENT.md), [sound-design](departments/sound-design/DEPARTMENT.md), [voice](departments/voice/DEPARTMENT.md), [music](departments/music/DEPARTMENT.md).
 
 ## Keep it fast
+- **Iterate in clay.** Settle movement, timing and cameras with `./sculpt clay` (grey, seconds, no graphics card) before any draft, still or render. Load [working-mode](.agents/skills/working-mode/SKILL.md) to pick the level of detail each job needs.
 - **Hunt for speed in every job, rendering and compiling alike.** Time what you run. When a step takes longer than its work deserves, find the waste and fix it in the engine or the tools, so every later job gains. Never pay for speed with picture quality, and prove the result is unchanged.
 - Slow compile: `./sculpt build` and [Keep builds fast](examples/sculpt/AUTHORING.md#keep-builds-fast).
 

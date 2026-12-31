@@ -6,7 +6,7 @@
 ## it has come: the body speeds up as it tucks, the road drags it over, it climbs its own
 ## corners, drops off them, slaps down and rocks to rest on its wheels.
 import std/[math,algorithm]
-import ./[compose,brawl]
+import ./[compose,brawl,spread]
 from ./vehicle_shell import matrixToQuat
 from ../mesh/rig import Quat,quatFromAxisAngle,quatToAffine
 
@@ -157,10 +157,11 @@ func tracked*(start:float32,rounds:seq[float32],frames:seq[Pose],slaps:seq[Slap]
 proc grounded*(m:var Tumble,low:proc(t:float32):float32,every=1'f32/60,since=0'f32) =
   ## Puts the lowest point of what is drawn on the road, from `since` seconds in. `low` says
   ## how high that is. An outline is never quite the shape, and this takes out what is left:
-  ## up at once where it is in the road, and down gently where it hangs over it.
+  ## up at once where it is in the road, and down gently where it hangs over it. `low` is asked
+  ## in copies of the program, side by side, so it may only read.
   let count=int((m.stop-m.start)/every)+1
-  var off=newSeq[float32](count+1)
-  for i in 0..count:off[i]= -low(min(m.stop,m.start+i.float32*every))
+  let (start,stop)=(m.start,m.stop)
+  var off=spread(count+1,proc(i:int):float32= -low(min(stop,start+i.float32*every)))
   func near(v:seq[float32],i,wide:int,most:bool):float32 =
     var n=0
     result=if most: -1e9'f32 else:0'f32
@@ -188,13 +189,15 @@ proc rides*(low:proc(t:float32):float32,start,stop:float32,down=false,ease=0.08'
   ## that panel alone and it comes off its leg. This lifts all of it, from the lowest point of
   ## what is drawn. `down` also lowers it where it hangs over the road. Nothing moves outside
   ## the window, and what is in the road at its ends stays there: open it a little early.
+  ## `low` is asked in copies of the program, so it may only read.
   if stop<=start or every<=0:raise newException(ValueError,"A ride needs time")
   let count=max(2,int(ceil((stop-start)/every)))
   result=Ride(start:start,stop:stop,every:(stop-start)/count.float32,up:newSeq[float32](count+1))
-  var off,high=newSeq[float32](count+1)
-  for i in 0..count:
-    let y=low(start+i.float32*result.every)
-    off[i]=if down: -y else:max(0'f32,-y)
+  var high=newSeq[float32](count+1)
+  let every=result.every
+  let off=spread(count+1,proc(i:int):float32 =
+    let y=low(start+i.float32*every)
+    if down: -y else:max(0'f32,-y))
   for i in 0..count:
     high[i]=off[i]
     for k in max(0,i-1)..min(count,i+1):high[i]=max(high[i],off[k])
@@ -258,21 +261,42 @@ func silhouette*(a:Sculpture,give=0.012'f32,around=9):seq[Vec3] =
       cloud.add (at.apply(localPoint((if (i and 1)>0:hi[0] else:lo[0]),(if (i and 2)>0:hi[1] else:lo[1]),(if (i and 4)>0:hi[2] else:lo[2]))).rawVec3,size)
       whole+=size
   if cloud.len<8:raise newException(ValueError,"Nothing to roll")
+  var out0=newSeq[float32](cloud.len)
+  var reach:seq[tuple[d:float32,i:int]]
   for ring in 0..around div 2:
     let high= -1+2*(ring.float32+0.5)/(around div 2+1).float32
     for k in 0..<around:
       let a=(k.float32+0.5'f32*(ring mod 2).float32)*Turn/around.float32
       let flat=sqrt(1-high*high)
       let way=vec3(flat*cos(a),high,flat*sin(a))
-      var reach=newSeq[tuple[d:float32,i:int]](cloud.len)
-      for i,q in cloud:reach[i]=(dot(q.at,way),i)
-      reach.sort(SortOrder.Descending)
-      var past=0'f32
-      for r in reach:
-        past+=cloud[r.i].size
-        if past>=whole*give:
-          result.add cloud[r.i].at
-          break
+      # Only the few outermost points matter, so weigh the cloud in thin layers first and
+      # sort no deeper than the layer that settles it.
+      var (near,far)=(1e30'f32,-1e30'f32)
+      for i,q in cloud:
+        out0[i]=dot(q.at,way)
+        near=min(near,out0[i])
+        far=max(far,out0[i])
+      var layers:array[256,float32]
+      let thin=255/max(far-near,1e-9'f32)
+      for i,q in cloud:layers[int((far-out0[i])*thin)]+=q.size
+      var (deep,held)=(0,0'f32)
+      while deep<255 and held<whole*give*1.01'f32:
+        held+=layers[deep]
+        inc deep
+      var found=false
+      for depth in [deep,255]:
+        reach.setLen 0
+        for i in 0..cloud.high:
+          if int((far-out0[i])*thin)<=depth:reach.add (out0[i],i)
+        reach.sort(SortOrder.Descending)
+        var past=0'f32
+        for r in reach:
+          past+=cloud[r.i].size
+          if past>=whole*give:
+            result.add cloud[r.i].at
+            found=true
+            break
+        if found:break
 
 func spinBetween*(a,b:Pose,seconds:float32):Vec3 =
   ## Radians a second between two attitudes a moment apart.

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -235,6 +236,7 @@ BRIEF_SECTIONS = {
         "  5-Pass Order: 1) Silhouette & Fit -> 2) Dressed Clearance -> 3) Secondary Motion -> 4) Physical Light Sweep & Metering -> 5) Final Render",
         "  1. Scaffold:   ./sculpt new scene.nim --template interior|character|transformer|destruction|outdoor",
         "  2. Audit:      ./sculpt inspect scene.nim [--frames 0,24] [--audio mix.wav] [--json]  (dressed assemblyCrossings, maxExtent < 1.0, auditScene)",
+        "  Movement:      ./sculpt clay scene.nim [--start 0 --end 96]  grey, no graphics card, seconds after a change. Iterate here first (working-mode skill)",
         "  3. Scout:      ./sculpt scout scene.nim [--frames 0,24,48] [--width 608] [--spp 2] [--light-sweep] [--playblast] [--arcs] [--meter]  (2-spp OIDN + metrics.py -> meter.json + sheet.png)",
         "  4. Diff/Sheet: ./sculpt sheet --compare before.png after.png --out diff.png   |   ./sculpt sheet frames/ --out sheet.png --audit audit.json",
         "  5. Studio:     ./sculpt turntable asset.nim [--rigs overcast,rake,night] [--meter]  |  ./sculpt comp aov_dir/ --out graded.png  |  ./sculpt dailies --wipe v1.mp4 v2.mp4 --out wipe.mp4",
@@ -1848,6 +1850,42 @@ def cmd_story(plan_str, out=None, against=None, as_json=False):
     return 1 if any(n["severity"] == "problem" for n in plan["notes"]) else 0
 
 
+def cmd_clay(argv):
+    """Compile fast, then draw the movement in grey on the processor."""
+    cli = argparse.ArgumentParser(
+        prog="sculpt clay",
+        description="Watch the movement in plain grey, seconds after a change and without a graphics card. "
+                    "Draw one shot at a time while you work on it. Use this before draft, stills or a final render.",
+        epilog="Films with a program of their own take their arguments after `--`, for example: "
+               "./sculpt clay examples/underdog/animatic.nim -d:busy -- TRUCK.json GT.json DIR clay 338 492")
+    cli.add_argument("scene", help="Scene .nim file that ends in runSceneCli, or a film's animatic")
+    cli.add_argument("--start", type=int, help="First frame (default: 0)")
+    cli.add_argument("--end", type=int, help="Frame to stop before (default: the whole film)")
+    cli.add_argument("--width", type=int, default=800)
+    cli.add_argument("--out", help="Folder for clay.mp4 (default: build/FOLDER_SCENE_clay)")
+    own = argv[argv.index("--") + 1:] if "--" in argv else None
+    argv = argv[:argv.index("--")] if own is not None else argv
+    defines = [a for a in argv if a.startswith(("-d:", "--define:"))]
+    args = cli.parse_args([a for a in argv if a not in defines])
+    scene = Path(args.scene) if Path(args.scene).is_file() else ROOT / args.scene
+    if not scene.is_file():
+        cli.error(f"no such scene: {args.scene}")
+    scene = scene.resolve()
+    began = time.monotonic()
+    built = sculpt_build.build(scene, ["-d:release", "--threads:on", *defines], quick=True)
+    if not built.ok:
+        print(built.output.strip(), file=sys.stderr)
+        return 1
+    ready = time.monotonic()
+    if own is None:
+        out = Path(args.out).resolve() if args.out else ROOT / "build" / f"{scene.parent.name}_{scene.stem}_clay"
+        own = ["--clay", f"--out={out}", f"--width={args.width}"]
+        own += [f"--{n}={v}" for n, v in (("start", args.start), ("end", args.end)) if v is not None]
+    code = subprocess.run([str(built.binary), *own], cwd=ROOT).returncode
+    print(f"compile {ready - began:.1f} s, clay {time.monotonic() - ready:.1f} s", file=sys.stderr)
+    return code
+
+
 def cmd_build():
     """Everything after `build` belongs to the tool, which has its own --help."""
     sys.argv = sys.argv[1:]
@@ -2022,6 +2060,8 @@ def build_parser():
                            help="Remove source frame files after encode & verification pass")
     p_deliver.add_argument("--json", action="store_true")
 
+    commands.add_parser("clay", add_help=False,
+                        help="Watch the movement in plain grey, seconds after a change and without a graphics card. Start here")
     commands.add_parser("build", add_help=False,
                         help="Compile a film or scene, keeping the cache and skipping a build with nothing changed")
     return cli, p_sheet
@@ -2029,6 +2069,8 @@ def build_parser():
 
 def main():
     cli, p_sheet = build_parser()
+    if sys.argv[1:2] == ["clay"]:
+        return cmd_clay(sys.argv[2:])
     if sys.argv[1:2] == ["build"]:
         return cmd_build()
     args = cli.parse_args()
