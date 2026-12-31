@@ -205,14 +205,31 @@ hardest after that. Change the fight and rerun it. No times need editing.
 
 ## Rebuild
 
+This film needs [nim-physics](https://github.com/benteigland11/nim-physics). It simulates the
+fight, the throw, every car on its tyres and the machines changing shape. The results are not
+in the repository, so build it first. The version is pinned in [physics](../../physics/README.md).
+
+```sh
+git clone https://github.com/benteigland11/nim-physics.git build/nim-physics
+bash physics/build.sh build/nim-physics build/rigid
+```
+
+Then make the film, traffic and all. `QUIET=1` in front gives the first cut.
+
 ```sh
 bash examples/rematch/render.sh build/crossing build/underdog-new underdog
 ```
 
-To work on the fight itself, without a GPU:
+The first folder gets `breakwater.json` and `gt.json`, the two machines changing shape, called
+TRUCK.json and GT.json elsewhere on this page. [inputs.nim](../rematch/inputs.nim) makes them
+once from the rigs in [machine.nim](../breakwater/machine.nim) and [apex_gt.nim](../ford_gt/apex_gt.nim).
+The second gets the simulated fight, the sound and the film. Rendering needs a card with
+Vulkan ray tracing and Open Image Denoise. Name yours in `SCULPT_CARDS`, `7900 XTX` if left out.
+
+To work on the fight itself, without a GPU, once those two files are there:
 
 ```sh
-nim c -d:release --threads:on -d:sculptDevelopment -o:build/underdog/animatic examples/underdog/animatic.nim
+nim c -d:release -d:busy --threads:on -d:sculptDevelopment -o:build/underdog/animatic examples/underdog/animatic.nim
 build/underdog/animatic build/crossing/breakwater.json build/crossing/gt.json build/underdog
 build/underdog/animatic build/crossing/breakwater.json build/crossing/gt.json build/underdog side 5 10
 CLOSE=1 build/underdog/animatic build/crossing/breakwater.json build/crossing/gt.json build/underdog side 6 9

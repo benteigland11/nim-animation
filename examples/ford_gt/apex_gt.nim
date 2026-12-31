@@ -32,7 +32,7 @@ const
   # 1. 13-Body `nim-physics` Upright-Torso Supercar Kinematic Skeleton (`apexRig`).
   # Every physics body sits strictly inside the closed Ford GT bodywork at t = 0.0 s
   # and unfolds with zero self-collisions into a sleek ~3.05 m V-tapered athletic Transformer.
-  apexRig* = rigidAssembly(apexDuration):
+  apexAssembly = rigidAssembly(apexDuration):
     # Pelvis / waist core (hidden inside dark cockpit floor tub at t = 0)
     base "chassis", size = vec3(0.56, 0.20, 0.54), center = vec3(0.0, 0.34, -0.10), mass = 0.0
 
@@ -81,6 +81,8 @@ const
 
     # 2.25 .. 3.20 s: Flare iconic Mark IV Red GT40 door-wings outward & back (+32 deg)
     driveMirrored "wing",    Tick(108000), Tick(153600), target =  32.0, torque = 2200.0, frequency = 24.0
+
+  apexRig* = apexAssembly.toMicrons ## The same digits from every compiler.
 
   # Sleek racing-helmet head rising out of the upper torso collar (synced to `evPinSeat` at 3.72 s!)
   apexHeadSlide* = pinnedSlide(

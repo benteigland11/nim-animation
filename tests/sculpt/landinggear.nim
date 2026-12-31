@@ -275,6 +275,12 @@ for i in 1300..2500:
     worst=max(worst,abs(predicted.velocity[j]-q.speed[j*2].float64))
 let mid=stride.transferAt(Tick(180*2000))
 doAssert mid.centre[0] < -0.6 and worst<1e-6
+# Marks made while compiling, and marks that only look like them, are the same stride.
+block sameInAnyNim:
+  var lead= -1.02'f32
+  doAssert loadTransfer(3.88,vec3(0,0,0),vec3(lead,0,0.09),vec3(0.356,0,0.794),
+    Tick(164*2000),Tick(197*2000))==stride
+  doAssert "-1.02," in $stride and "height: 3.88," in $stride
 echo "PASS weight transfer, mid-swing displacement ",mid.centre," m, one-step residual ",worst
 
 block offsetBrake:
