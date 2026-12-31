@@ -7,6 +7,7 @@ __pycache__/
 nimcache/
 nimble.paths
 .env*
+!.env.example
 # Test programs built beside their source
 /tests/sculpt/*
 !/tests/sculpt/*.*

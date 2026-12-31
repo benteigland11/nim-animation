@@ -5,6 +5,8 @@ import json, shutil, sys
 from pathlib import Path
 
 DEPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(DEPT_DIR))
+from grok_tts import GrokTtsError, list_voices, load_local_env, xai_api_key  # noqa: E402
 
 
 def check_transformers_version() -> tuple[bool, str]:
@@ -124,23 +126,50 @@ def ensure_librosa_compat() -> str:
 
 
 def main() -> int:
+    load_local_env()
     cfg = json.loads((DEPT_DIR / "workstation.json").read_text())
     ok = True
     print(f"=== Voice Department Doctor ({DEPT_DIR}) ===")
+    print("  [OK] frontier TTS default: gemini (select Grok with --provider grok or backend = tbGrokTts)")
     for exe in ("nim", "ffmpeg", "python3", "gemini-api"):
         p = shutil.which(exe)
         print(f"  [{'OK' if p else 'WARN' if exe == 'gemini-api' else 'MISSING'}] {exe}: {p or 'not found'}")
         if not p and exe != "gemini-api":
             ok = False
 
+    gemini_ready = False
     if shutil.which("gemini-api"):
         import subprocess
         try:
             r = subprocess.run(["gemini-api", "whoami"], capture_output=True, text=True, timeout=5)
-            has_key = ("[keyring]" in r.stdout) or ("[env]" in r.stdout) or ("[config]" in r.stdout)
-            print(f"  [{'OK' if has_key else 'NOTE'}] gemini-api auth: {'authenticated (gemini-3.8-flash-tts ready)' if has_key else 'keyring hidden in sandbox (run outside sandbox for Gemini TTS)'}")
+            gemini_ready = ("[keyring]" in r.stdout) or ("[env]" in r.stdout) or ("[config]" in r.stdout)
+            print(f"  [{'OK' if gemini_ready else 'NOTE'}] gemini-api auth: {'authenticated (gemini-3.8-flash-tts ready)' if gemini_ready else 'keyring hidden in sandbox (run outside sandbox for Gemini TTS)'}")
         except Exception as e:
             print(f"  [NOTE] gemini-api whoami: {e}")
+    else:
+        print("  [NOTE] Gemini TTS: gemini-api not found (optional if you render with Grok)")
+
+    grok_key = xai_api_key()
+    if grok_key:
+        print("  [OK] Grok TTS: XAI_API_KEY is set (value hidden)")
+    else:
+        print("  [NOTE] Grok TTS: XAI_API_KEY is not set (optional; Gemini remains the default)")
+    print(f"  [{'OK' if gemini_ready else 'NOTE'}] provider gemini: {'ready' if gemini_ready else 'needs gemini-api auth'}")
+    print(f"  [{'OK' if grok_key else 'NOTE'}] provider grok: {'key present' if grok_key else 'set XAI_API_KEY to enable'}")
+
+    if "--grok" in sys.argv:
+        if not grok_key:
+            print("  [NOTE] --grok skipped: XAI_API_KEY is not set")
+        else:
+            try:
+                voices = list_voices()
+                ids = [str(v.get("voice_id") or v.get("id") or "") for v in voices]
+                ids = [v for v in ids if v]
+                preview = ", ".join(ids[:12])
+                extra = f" (+{len(ids) - 12} more)" if len(ids) > 12 else ""
+                print(f"  [OK] Grok voices ({len(ids)}): {preview}{extra}")
+            except GrokTtsError as e:
+                print(f"  [WARN] Grok voice list: {e}")
 
     shim = ensure_librosa_compat()
     print(f"  [OK] librosa mode: {shim}")
